@@ -56,9 +56,13 @@ import type {
 } from './types/video';
 import { PLATFORM_LABELS } from './types/video';
 import {
+  loadCloudHistoryCache,
+  loadCloudVideosCache,
   loadPublishedHistory,
   loadSettings,
   loadVideos,
+  saveCloudHistoryCache,
+  saveCloudVideosCache,
   savePublishedHistory,
   saveSettings,
   saveVideos,
@@ -215,6 +219,7 @@ export default function App() {
   );
   const [cloudHistory, setCloudHistory] = useState<PublishedHistoryItem[]>([]);
   const [cloudSynced, setCloudSynced] = useState(false);
+  const [cloudHistorySynced, setCloudHistorySynced] = useState(false);
   const [isMigrating, setIsMigrating] = useState(false);
   const [settings, setSettings] = useState<HubSettings>(() => loadSettings());
 
@@ -244,6 +249,7 @@ export default function App() {
   // Merge local thumbnail previews into cloud records so we don't store base64 blobs in Firestore
   const videos = useMemo(() => {
     if (!isCloudActive) return localVideos;
+    if (!cloudSynced && cloudVideos.length === 0) return localVideos;
     const thumbMap = new Map<string, string>();
     for (const lv of localVideos) {
       if (lv.thumbnailDataUrl) thumbMap.set(lv.id, lv.thumbnailDataUrl);
@@ -252,14 +258,17 @@ export default function App() {
       ...cv,
       thumbnailDataUrl: thumbMap.get(cv.id) ?? cv.thumbnailDataUrl,
     }));
-  }, [isCloudActive, localVideos, cloudVideos]);
+  }, [isCloudActive, cloudSynced, localVideos, cloudVideos]);
 
   const publishedHistory = useMemo(() => {
-    const source = isCloudActive ? cloudHistory : localHistory;
+    const source =
+      isCloudActive && (cloudHistorySynced || cloudHistory.length > 0)
+        ? cloudHistory
+        : localHistory;
     return source
       .slice()
       .sort((a, b) => new Date(b.deletedAt).getTime() - new Date(a.deletedAt).getTime());
-  }, [isCloudActive, cloudHistory, localHistory]);
+  }, [isCloudActive, cloudHistorySynced, cloudHistory, localHistory]);
 
   const playingVideo = useMemo(
     () => (playingVideoId ? videos.find((v) => v.id === playingVideoId) ?? null : null),
@@ -311,7 +320,18 @@ export default function App() {
       setCloudVideos([]);
       setCloudHistory([]);
       setCloudSynced(false);
+      setCloudHistorySynced(false);
       return;
+    }
+
+    // Immediately hydrate from persistent local cache so videos stay visible offline
+    const cachedVideos = loadCloudVideosCache(user.uid);
+    if (cachedVideos.length > 0) {
+      setCloudVideos(cachedVideos);
+    }
+    const cachedHistory = loadCloudHistoryCache(user.uid);
+    if (cachedHistory.length > 0) {
+      setCloudHistory(cachedHistory);
     }
 
     let active = true;
@@ -336,10 +356,13 @@ export default function App() {
         if (!active) return;
         setCloudVideos(items);
         setCloudSynced(true);
+        saveCloudVideosCache(user.uid, items);
       },
       () => {
         if (!active) return;
-        setToast('Ошибка синхронизации с облаком.');
+        if (typeof navigator === 'undefined' || navigator.onLine) {
+          setToast('Ошибка синхронизации с облаком.');
+        }
       },
     );
 
@@ -348,9 +371,11 @@ export default function App() {
       (items) => {
         if (!active) return;
         setCloudHistory(items);
+        setCloudHistorySynced(true);
+        saveCloudHistoryCache(user.uid, items);
       },
       () => {
-        // Non-fatal; local history remains available
+        // Non-fatal; cached/local history remains available
       },
     );
 

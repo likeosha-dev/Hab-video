@@ -56,8 +56,43 @@ export function loadVideos(): VideoItem[] {
   }
 }
 
+const CLOUD_VIDEOS_CACHE_KEY = 'kadr_cloud_videos_cache_v1';
+const CLOUD_HISTORY_CACHE_KEY = 'kadr_cloud_history_cache_v1';
+
 export function saveVideos(videos: VideoItem[]): void {
-  localStorage.setItem(VIDEOS_KEY, JSON.stringify(videos));
+  try {
+    localStorage.setItem(VIDEOS_KEY, JSON.stringify(videos));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadCloudVideosCache(uid: string): VideoItem[] {
+  try {
+    const raw = localStorage.getItem(`${CLOUD_VIDEOS_CACHE_KEY}_${uid}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return (parsed as VideoItem[]).map((item) => {
+      const platform = item.platform === 'vk' ? 'vk' : 'telegram';
+      const publishedPlatforms = normalizePublishedPlatforms({ ...item, platform });
+      return {
+        ...item,
+        platform,
+        publishedPlatforms,
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+export function saveCloudVideosCache(uid: string, videos: VideoItem[]): void {
+  try {
+    localStorage.setItem(`${CLOUD_VIDEOS_CACHE_KEY}_${uid}`, JSON.stringify(videos));
+  } catch {
+    // Ignore storage quota errors
+  }
 }
 
 export function loadPublishedHistory(): PublishedHistoryItem[] {
@@ -75,7 +110,33 @@ export function loadPublishedHistory(): PublishedHistoryItem[] {
 }
 
 export function savePublishedHistory(items: PublishedHistoryItem[]): void {
-  localStorage.setItem(HISTORY_KEY, JSON.stringify(items));
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(items));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadCloudHistoryCache(uid: string): PublishedHistoryItem[] {
+  try {
+    const raw = localStorage.getItem(`${CLOUD_HISTORY_CACHE_KEY}_${uid}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return (parsed as PublishedHistoryItem[]).filter(
+      (item) => item && typeof item.id === 'string' && typeof item.title === 'string',
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveCloudHistoryCache(uid: string, items: PublishedHistoryItem[]): void {
+  try {
+    localStorage.setItem(`${CLOUD_HISTORY_CACHE_KEY}_${uid}`, JSON.stringify(items));
+  } catch {
+    // Ignore storage quota errors
+  }
 }
 
 function parseThemeMode(value: unknown): ThemeMode {

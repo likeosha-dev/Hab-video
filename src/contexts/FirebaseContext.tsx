@@ -70,30 +70,67 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
       setAuthError(formatAuthErrorMessage(err));
     });
 
+    let profileNeedsSync = false;
+    let currentUser: User | null = null;
+
+    const isOfflineFailure = (err: unknown): boolean => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return true;
+      const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+      return (
+        msg.includes('offline') ||
+        msg.includes('unavailable') ||
+        msg.includes('network') ||
+        msg.includes('failed to fetch')
+      );
+    };
+
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
       if (!active) return;
+      currentUser = nextUser;
       setUser(nextUser);
-      setProfileReady(false);
       setAuthError(null);
 
       if (nextUser) {
+        // Immediately enable cached cloud reads while profile verification runs
+        setProfileReady(true);
         try {
           await ensureUserProfile(nextUser);
-          if (active) setProfileReady(true);
-        } catch {
-          if (active) {
+          profileNeedsSync = false;
+        } catch (err) {
+          if (!active) return;
+          if (isOfflineFailure(err)) {
+            profileNeedsSync = true;
+          } else {
             setAuthError('Не удалось подключить облачный профиль. Проверьте доступ.');
             setProfileReady(false);
           }
         }
+      } else {
+        profileNeedsSync = false;
+        setProfileReady(false);
       }
 
       if (active) setAuthReady(true);
     });
 
+    const handleOnline = () => {
+      if (!active || !currentUser || !profileNeedsSync) return;
+      ensureUserProfile(currentUser)
+        .then(() => {
+          profileNeedsSync = false;
+          if (active) setProfileReady(true);
+        })
+        .catch(() => {
+          // Will retry on next reconnect
+        });
+    };
+
+    window.addEventListener('online', handleOnline);
+
     return () => {
       active = false;
       unsubscribe();
+      window.removeEventListener('online', handleOnline);
     };
   }, []);
 
