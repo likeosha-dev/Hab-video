@@ -5,38 +5,42 @@ import {
   Circle,
   Copy,
   Download,
+  Settings,
   Trash2,
   X,
 } from 'lucide-react';
-import type { VideoItem, VideoPlatform } from '../types/video';
-import { PLATFORM_LABELS } from '../types/video';
+import type { SocialNetwork, VideoItem, VideoPlatform } from '../types/video';
+import { getNetworkLabel } from '../types/video';
 import { getVideoBlob } from '../utils/videoDb';
 import {
   copyToClipboard,
   formatDateRu,
   getPublishedPlatforms,
+  isPublishedAnywhere,
   triggerBlobDownload,
 } from '../utils/videoHelpers';
 
 interface PublishModalProps {
   video: VideoItem | null;
+  networks: SocialNetwork[];
   onClose: () => void;
+  onOpenSettings: () => void;
   onSetPlatformPublished: (
     videoId: string,
     platform: VideoPlatform,
     isPublished: boolean,
   ) => void;
-  onSetBothPublished: (videoId: string, isPublished: boolean) => void;
+  onSetAllPublished: (videoId: string, isPublished: boolean) => void;
   onDeleteAfterPublish: (video: VideoItem) => void;
 }
 
-const PLATFORMS: VideoPlatform[] = ['telegram', 'vk'];
-
 export function PublishModal({
   video,
+  networks,
   onClose,
+  onOpenSettings,
   onSetPlatformPublished,
-  onSetBothPublished,
+  onSetAllPublished,
   onDeleteAfterPublish,
 }: PublishModalProps) {
   const [copied, setCopied] = useState(false);
@@ -51,10 +55,8 @@ export function PublishModal({
   if (!video) return null;
 
   const platformMap = getPublishedPlatforms(video);
-  const tgPublishedAt = platformMap.telegram;
-  const vkPublishedAt = platformMap.vk;
-  const bothPublished = Boolean(tgPublishedAt && vkPublishedAt);
-  const anyPublished = Boolean(tgPublishedAt || vkPublishedAt);
+  const allPublished = networks.length > 0 && networks.every((n) => Boolean(platformMap[n.id]));
+  const anyPublished = isPublishedAnywhere(platformMap);
   const postText = [video.title, video.caption].filter(Boolean).join('\n\n');
 
   const handleCopyText = async () => {
@@ -75,29 +77,30 @@ export function PublishModal({
     triggerBlobDownload(blob, video.fileName || `${video.title}.mp4`);
   };
 
-  const handleTogglePlatform = (platform: VideoPlatform) => {
-    const nextPublished = !platformMap[platform];
-    onSetPlatformPublished(video.id, platform, nextPublished);
+  const handleTogglePlatform = (platformId: string) => {
+    const nextPublished = !platformMap[platformId];
+    onSetPlatformPublished(video.id, platformId, nextPublished);
     if (nextPublished) {
       void copyToClipboard(postText);
     }
+    const label = getNetworkLabel(networks, platformId);
     setNotice(
       nextPublished
-        ? `Отмечено: выложено в ${PLATFORM_LABELS[platform]}. Текст скопирован.`
-        : `Отметка «${PLATFORM_LABELS[platform]}» снята.`,
+        ? `Отмечено: выложено в ${label}. Текст скопирован.`
+        : `Отметка «${label}» снята.`,
     );
   };
 
-  const handleToggleBoth = () => {
-    const nextPublished = !bothPublished;
-    onSetBothPublished(video.id, nextPublished);
+  const handleToggleAll = () => {
+    const nextPublished = !allPublished;
+    onSetAllPublished(video.id, nextPublished);
     if (nextPublished) {
       void copyToClipboard(postText);
     }
     setNotice(
       nextPublished
-        ? 'Отмечено: выложено в Telegram и VK. Текст скопирован.'
-        : 'Отметки Telegram и VK сняты.',
+        ? 'Отмечено: выложено во все соцсети. Текст скопирован.'
+        : 'Все отметки соцсетей сняты.',
     );
   };
 
@@ -133,82 +136,117 @@ export function PublishModal({
         </div>
 
         <div className="space-y-4 overflow-y-auto px-6 py-5">
-          {/* Direct one-click platform toggles */}
-          <div className="grid grid-cols-2 gap-3">
-            {PLATFORMS.map((p) => {
-              const publishedDate = platformMap[p];
-              const isDone = Boolean(publishedDate);
-              return (
+          {networks.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-4 text-center dark:border-slate-700 dark:bg-slate-950/60">
+              <p className="text-xs text-[#475569] dark:text-slate-300">
+                Список соцсетей пуст. Добавьте нужные площадки в настройках.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenSettings();
+                }}
+                className="mt-3 inline-flex h-9 items-center gap-1.5 rounded-md bg-[#1D4ED8] px-3.5 text-xs font-semibold text-white hover:bg-[#1E40AF] dark:bg-blue-600 dark:hover:bg-blue-500"
+              >
+                <Settings className="h-3.5 w-3.5" />
+                Настроить соцсети
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-2.5">
+                {networks.map((net) => {
+                  const publishedDate = platformMap[net.id];
+                  const isDone = Boolean(publishedDate);
+                  return (
+                    <button
+                      key={net.id}
+                      type="button"
+                      onClick={() => handleTogglePlatform(net.id)}
+                      className={`flex flex-col items-start rounded-lg border p-3 text-left transition-colors ${
+                        isDone
+                          ? 'border-[#86EFAC] bg-[#F0FDF4] hover:bg-[#DCFCE7] dark:border-emerald-800 dark:bg-emerald-950/40 dark:hover:bg-emerald-950/70'
+                          : 'border-[#E4E7EC] bg-[#F8FAFC] hover:border-[#1D4ED8] hover:bg-[#EFF6FF] dark:border-slate-800 dark:bg-slate-950/60 dark:hover:border-blue-500 dark:hover:bg-blue-950/40'
+                      }`}
+                    >
+                      <div className="flex w-full items-center justify-between gap-2">
+                        <span className="truncate text-sm font-semibold text-[#0F172A] dark:text-white">
+                          {net.label}
+                        </span>
+                        {isDone ? (
+                          <CheckCircle2 className="h-4 w-4 shrink-0 text-[#15803D] dark:text-emerald-400" />
+                        ) : (
+                          <Circle className="h-4 w-4 shrink-0 text-[#94A3B8] dark:text-slate-500" />
+                        )}
+                      </div>
+                      <span
+                        className={`mt-1 text-[11px] font-medium ${
+                          isDone
+                            ? 'text-[#15803D] dark:text-emerald-400'
+                            : 'text-[#64748B] dark:text-slate-400'
+                        }`}
+                      >
+                        {isDone ? 'Выложено' : 'Нажмите, чтобы отметить'}
+                      </span>
+                      {publishedDate && (
+                        <span className="mt-0.5 font-mono text-[10px] text-[#64748B] tabular-nums dark:text-slate-400">
+                          {formatDateRu(publishedDate, false)}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {networks.length > 1 && (
                 <button
-                  key={p}
                   type="button"
-                  onClick={() => handleTogglePlatform(p)}
-                  className={`flex flex-col items-start rounded-lg border p-3.5 text-left transition-colors ${
-                    isDone
-                      ? 'border-[#86EFAC] bg-[#F0FDF4] hover:bg-[#DCFCE7] dark:border-emerald-800 dark:bg-emerald-950/40 dark:hover:bg-emerald-950/70'
-                      : 'border-[#E4E7EC] bg-[#F8FAFC] hover:border-[#1D4ED8] hover:bg-[#EFF6FF] dark:border-slate-800 dark:bg-slate-950/60 dark:hover:border-blue-500 dark:hover:bg-blue-950/40'
+                  onClick={handleToggleAll}
+                  className={`inline-flex h-11 w-full items-center justify-center gap-2 rounded-md text-sm font-semibold transition-colors ${
+                    allPublished
+                      ? 'border border-[#E4E7EC] bg-white text-[#475569] hover:bg-[#F1F5F9] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+                      : 'bg-[#1D4ED8] text-white hover:bg-[#1E40AF] dark:bg-blue-600 dark:hover:bg-blue-500'
                   }`}
                 >
-                  <div className="flex w-full items-center justify-between gap-2">
-                    <span className="text-base font-semibold text-[#0F172A] dark:text-white">
-                      {PLATFORM_LABELS[p]}
-                    </span>
-                    {isDone ? (
-                      <CheckCircle2 className="h-4 w-4 shrink-0 text-[#15803D] dark:text-emerald-400" />
-                    ) : (
-                      <Circle className="h-4 w-4 shrink-0 text-[#94A3B8] dark:text-slate-500" />
-                    )}
-                  </div>
-                  <span
-                    className={`mt-1 text-xs font-medium ${
-                      isDone
-                        ? 'text-[#15803D] dark:text-emerald-400'
-                        : 'text-[#64748B] dark:text-slate-400'
-                    }`}
-                  >
-                    {isDone ? 'Выложено' : 'Нажмите, чтобы отметить'}
-                  </span>
-                  {publishedDate && (
-                    <span className="mt-0.5 font-mono text-[10px] text-[#64748B] tabular-nums dark:text-slate-400">
-                      {formatDateRu(publishedDate, false)}
-                    </span>
+                  {allPublished ? (
+                    'Снять все отметки'
+                  ) : (
+                    <>
+                      <Check className="h-4 w-4" />
+                      Выложить во все ({networks.length})
+                    </>
                   )}
                 </button>
-              );
-            })}
-          </div>
-
-          <button
-            type="button"
-            onClick={handleToggleBoth}
-            className={`inline-flex h-11 w-full items-center justify-center gap-2 rounded-md text-sm font-semibold transition-colors ${
-              bothPublished
-                ? 'border border-[#E4E7EC] bg-white text-[#475569] hover:bg-[#F1F5F9] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
-                : 'bg-[#1D4ED8] text-white hover:bg-[#1E40AF] dark:bg-blue-600 dark:hover:bg-blue-500'
-            }`}
-          >
-            {bothPublished ? (
-              'Снять отметки TG и VK'
-            ) : (
-              <>
-                <Check className="h-4 w-4" />
-                Выложить в обе (TG и VK)
-              </>
-            )}
-          </button>
+              )}
+            </>
+          )}
 
           {/* Download file + Copy caption */}
           <div className="space-y-2.5 border-t border-[#E4E7EC] pt-4 dark:border-slate-800">
-            {video.sourceType === 'file' && (
+            <div className="flex flex-wrap items-center gap-2">
+              {video.sourceType === 'file' && (
+                <button
+                  type="button"
+                  onClick={() => void handleDownload()}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-md border border-[#E4E7EC] bg-white px-3 text-xs font-medium text-[#334155] transition-colors hover:bg-[#F8FAFC] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Скачать видео
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => void handleDownload()}
-                className="inline-flex h-9 items-center gap-1.5 rounded-md border border-[#E4E7EC] bg-white px-3 text-xs font-medium text-[#334155] transition-colors hover:bg-[#F8FAFC] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                onClick={() => {
+                  onClose();
+                  onOpenSettings();
+                }}
+                className="inline-flex h-9 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-[#64748B] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
               >
-                <Download className="h-3.5 w-3.5" />
-                Скачать видео
+                <Settings className="h-3.5 w-3.5" />
+                Соцсети
               </button>
-            )}
+            </div>
 
             <div>
               <div className="mb-1.5 flex items-center justify-between">
@@ -257,7 +295,7 @@ export function PublishModal({
               className="inline-flex h-10 items-center gap-1.5 rounded-md border border-[#FECACA] bg-white px-3.5 text-xs font-semibold text-[#DC2626] transition-colors hover:bg-[#FEF2F2] dark:border-red-900 dark:bg-slate-900 dark:text-red-400 dark:hover:bg-red-950/60"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              {bothPublished ? 'Удалить видео' : 'Удалить из хаба'}
+              {allPublished ? 'Удалить видео' : 'Удалить из хаба'}
             </button>
           ) : (
             <span />

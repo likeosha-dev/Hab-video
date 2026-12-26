@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Film, Link2, Upload, X } from 'lucide-react';
 import type {
+  PlatformPublishMap,
   PublishedHistoryItem,
+  SocialNetwork,
   VideoItem,
   VideoPlatform,
   VideoSourceType,
   VideoStatus,
 } from '../types/video';
-import { PLATFORM_LABELS } from '../types/video';
+import { getNetworkLabel } from '../types/video';
 import {
   computeFileFingerprint,
   deriveStatusFromPlatforms,
@@ -28,6 +30,7 @@ import { saveVideoBlob } from '../utils/videoDb';
 interface VideoFormModalProps {
   isOpen: boolean;
   editingVideo: VideoItem | null;
+  networks: SocialNetwork[];
   existingVideos: VideoItem[];
   publishedHistory: PublishedHistoryItem[];
   onClose: () => void;
@@ -42,8 +45,6 @@ interface PendingFile {
   contentHash?: string;
 }
 
-const PLATFORMS: VideoPlatform[] = ['telegram', 'vk'];
-
 function titleFromFileName(name: string): string {
   return name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'Видео';
 }
@@ -51,6 +52,7 @@ function titleFromFileName(name: string): string {
 export function VideoFormModal({
   isOpen,
   editingVideo,
+  networks,
   existingVideos,
   publishedHistory,
   onClose,
@@ -66,8 +68,10 @@ export function VideoFormModal({
   const [title, setTitle] = useState('');
   const [caption, setCaption] = useState('');
   const [videoUrl, setVideoUrl] = useState('');
-  const [platform, setPlatform] = useState<VideoPlatform>('telegram');
-  const [publishTarget, setPublishTarget] = useState<'telegram' | 'vk' | 'both'>('both');
+  const [platform, setPlatform] = useState<VideoPlatform>(networks[0]?.id ?? 'telegram');
+  const [selectedPublishIds, setSelectedPublishIds] = useState<string[]>(() =>
+    networks.map((n) => n.id),
+  );
   const [tagsText, setTagsText] = useState('');
   const [status, setStatus] = useState<VideoStatus>('draft');
   const [addedAtInput, setAddedAtInput] = useState('');
@@ -86,23 +90,23 @@ export function VideoFormModal({
     setIsSaving(false);
     setSaveProgress(null);
 
+    const defaultPlatform = networks[0]?.id ?? 'telegram';
+    const allIds = networks.map((n) => n.id);
+
     if (editingVideo) {
       const existingMap = getPublishedPlatforms(editingVideo);
+      const publishedActiveIds = allIds.filter((id) => Boolean(existingMap[id]));
       setSourceType(editingVideo.sourceType);
       setTitle(editingVideo.title);
       setCaption(editingVideo.caption);
       setVideoUrl(editingVideo.videoUrl ?? '');
-      setPlatform(editingVideo.platform === 'vk' ? 'vk' : 'telegram');
-      setPublishTarget(
-        existingMap.telegram && existingMap.vk
-          ? 'both'
-          : existingMap.vk
-            ? 'vk'
-            : existingMap.telegram
-              ? 'telegram'
-              : editingVideo.platform === 'vk'
-                ? 'vk'
-                : 'telegram',
+      setPlatform(editingVideo.platform || defaultPlatform);
+      setSelectedPublishIds(
+        publishedActiveIds.length > 0
+          ? publishedActiveIds
+          : allIds.includes(editingVideo.platform)
+            ? [editingVideo.platform]
+            : allIds,
       );
       setTagsText(editingVideo.tags.join(', '));
       setStatus(editingVideo.status);
@@ -113,14 +117,14 @@ export function VideoFormModal({
       setTitle('');
       setCaption('');
       setVideoUrl('');
-      setPlatform('telegram');
-      setPublishTarget('both');
+      setPlatform(defaultPlatform);
+      setSelectedPublishIds(allIds);
       setTagsText('');
       setStatus('draft');
       setAddedAtInput(toDateTimeLocalValue(new Date().toISOString()));
       setPublishedAtInput('');
     }
-  }, [isOpen, editingVideo]);
+  }, [isOpen, editingVideo, networks]);
 
   const pendingMatches = useMemo(() => {
     const map = new Map<string, DuplicateMatch | 'batch_dup'>();
@@ -341,19 +345,13 @@ export function VideoFormModal({
           const meta = await extractVideoMetadata(entry.file);
           const contentHash =
             entry.contentHash ?? (await computeFileFingerprint(entry.file).catch(() => undefined));
-          const initialMap =
-            status === 'published' && publishedAtIso
-              ? {
-                  telegram:
-                    publishTarget === 'telegram' || publishTarget === 'both'
-                      ? publishedAtIso
-                      : null,
-                  vk:
-                    publishTarget === 'vk' || publishTarget === 'both'
-                      ? publishedAtIso
-                      : null,
-                }
-              : { telegram: null, vk: null };
+          const initialMap: PlatformPublishMap = {};
+          if (status === 'published' && publishedAtIso) {
+            for (const netId of selectedPublishIds) {
+              initialMap[netId] = publishedAtIso;
+            }
+          }
+          const derived = deriveStatusFromPlatforms(initialMap);
           created.push({
             id: entry.id,
             title: entry.title.trim() || titleFromFileName(entry.file.name),
@@ -367,9 +365,9 @@ export function VideoFormModal({
             thumbnailDataUrl: meta.thumbnailDataUrl,
             platform,
             tags,
-            status,
+            status: derived.status,
             addedAt: addedAtIso,
-            publishedAt: publishedAtIso,
+            publishedAt: derived.publishedAt,
             publishedPlatforms: initialMap,
           });
         }
@@ -437,19 +435,24 @@ export function VideoFormModal({
         contentHash = undefined;
       }
 
-      let nextPublishedPlatforms = { telegram: null as string | null, vk: null as string | null };
+      const existing = editingVideo ? getPublishedPlatforms(editingVideo) : {};
+      const nextPublishedPlatforms: PlatformPublishMap = {};
       if (status === 'published' && publishedAtIso) {
-        const existing = editingVideo ? getPublishedPlatforms(editingVideo) : { telegram: null, vk: null };
-        nextPublishedPlatforms = {
-          telegram:
-            publishTarget === 'telegram' || publishTarget === 'both'
-              ? existing.telegram ?? publishedAtIso
-              : null,
-          vk:
-            publishTarget === 'vk' || publishTarget === 'both'
-              ? existing.vk ?? publishedAtIso
-              : null,
-        };
+        // Keep marks for currently hidden/removed networks intact
+        for (const [key, val] of Object.entries(existing)) {
+          if (!networks.some((n) => n.id === key) && val) {
+            nextPublishedPlatforms[key] = val;
+          }
+        }
+        for (const net of networks) {
+          nextPublishedPlatforms[net.id] = selectedPublishIds.includes(net.id)
+            ? existing[net.id] ?? publishedAtIso
+            : null;
+        }
+        // If no active networks are configured, store under selected platform
+        if (networks.length === 0 && platform) {
+          nextPublishedPlatforms[platform] = existing[platform] ?? publishedAtIso;
+        }
       }
       const derived = deriveStatusFromPlatforms(nextPublishedPlatforms);
 
@@ -469,7 +472,7 @@ export function VideoFormModal({
         tags,
         status: derived.status,
         addedAt: addedAtIso,
-        publishedAt: status === 'published' ? publishedAtIso : null,
+        publishedAt: derived.publishedAt,
         publishedPlatforms: nextPublishedPlatforms,
       };
 
@@ -702,8 +705,8 @@ export function VideoFormModal({
                                 {isBatchDup
                                   ? 'Дубликат внутри выбранной пачки файлов'
                                   : isHistory
-                                    ? `Уже было выложено${formatPlatformSummaryRu(match.matchedPlatforms) ? ` (${formatPlatformSummaryRu(match.matchedPlatforms)})` : ''}${match.matchedDate ? ` · ${formatDateRu(match.matchedDate)}` : ''} и удалено`
-                                    : `Уже в хабе: «${match.matchedTitle}»${formatPlatformSummaryRu(match.matchedPlatforms) ? ` (выложено: ${formatPlatformSummaryRu(match.matchedPlatforms)})` : ' (не выложено)'}`}
+                                    ? `Уже было выложено${formatPlatformSummaryRu(match.matchedPlatforms, networks) ? ` (${formatPlatformSummaryRu(match.matchedPlatforms, networks)})` : ''}${match.matchedDate ? ` · ${formatDateRu(match.matchedDate)}` : ''} и удалено`
+                                    : `Уже в хабе: «${match.matchedTitle}»${formatPlatformSummaryRu(match.matchedPlatforms, networks) ? ` (выложено: ${formatPlatformSummaryRu(match.matchedPlatforms, networks)})` : ' (не выложено)'}`}
                               </p>
                             )}
                           </div>
@@ -764,24 +767,46 @@ export function VideoFormModal({
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <span className="mb-1.5 block text-xs font-medium text-[#475569] dark:text-slate-300">
-                  Приложение
+                  Основная соцсеть
                 </span>
-                <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#F1F5F9] p-1 dark:bg-slate-800">
-                  {PLATFORMS.map((p) => (
-                    <button
-                      key={p}
-                      type="button"
-                      onClick={() => setPlatform(p)}
-                      className={`h-8 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
-                        platform === p
-                          ? 'bg-white text-[#0F172A] shadow-sm dark:bg-slate-950 dark:text-slate-100'
-                          : 'text-[#475569] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-slate-100'
-                      }`}
-                    >
-                      {PLATFORM_LABELS[p]}
-                    </button>
-                  ))}
-                </div>
+                {networks.length <= 2 && networks.length > 0 ? (
+                  <div
+                    className={`grid gap-1 rounded-lg bg-[#F1F5F9] p-1 dark:bg-slate-800 ${
+                      networks.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
+                    }`}
+                  >
+                    {networks.map((net) => (
+                      <button
+                        key={net.id}
+                        type="button"
+                        onClick={() => setPlatform(net.id)}
+                        className={`h-8 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                          platform === net.id
+                            ? 'bg-white text-[#0F172A] shadow-sm dark:bg-slate-950 dark:text-slate-100'
+                            : 'text-[#475569] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        {net.label}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <select
+                    aria-label="Основная соцсеть"
+                    value={platform}
+                    onChange={(e) => setPlatform(e.target.value)}
+                    className="h-10 w-full rounded-md border border-[#CBD5E1] bg-white px-3 text-sm text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  >
+                    {networks.map((net) => (
+                      <option key={net.id} value={net.id}>
+                        {net.label}
+                      </option>
+                    ))}
+                    {!networks.some((n) => n.id === platform) && (
+                      <option value={platform}>{getNetworkLabel(networks, platform)}</option>
+                    )}
+                  </select>
+                )}
               </div>
               <div>
                 <label htmlFor="video-tags" className="mb-1.5 block text-xs font-medium text-[#475569] dark:text-slate-300">
@@ -838,36 +863,59 @@ export function VideoFormModal({
               {status === 'published' && (
                 <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
-                    <span className="mb-1.5 block text-xs font-medium text-[#475569] dark:text-slate-300">
-                      Куда выложено
-                    </span>
-                    <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#F1F5F9] p-1 dark:bg-slate-800">
-                      {(
-                        [
-                          { id: 'telegram', label: 'TG' },
-                          { id: 'vk', label: 'VK' },
-                          { id: 'both', label: 'TG и VK' },
-                        ] as const
-                      ).map((opt) => (
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-[#475569] dark:text-slate-300">
+                        Куда выложено
+                      </span>
+                      {networks.length > 1 && (
                         <button
-                          key={opt.id}
                           type="button"
                           onClick={() => {
-                            setPublishTarget(opt.id);
-                            if (opt.id === 'telegram' || opt.id === 'vk') {
-                              setPlatform(opt.id);
-                            }
+                            const allSelected = networks.every((n) =>
+                              selectedPublishIds.includes(n.id),
+                            );
+                            setSelectedPublishIds(allSelected ? [] : networks.map((n) => n.id));
                           }}
-                          className={`h-8 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
-                            publishTarget === opt.id
-                              ? 'bg-white text-[#0F172A] shadow-sm dark:bg-slate-950 dark:text-slate-100'
-                              : 'text-[#475569] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-slate-100'
-                          }`}
+                          className="text-[11px] font-medium text-[#1D4ED8] hover:underline dark:text-blue-400"
                         >
-                          {opt.label}
+                          {networks.every((n) => selectedPublishIds.includes(n.id))
+                            ? 'Снять все'
+                            : 'Выбрать все'}
                         </button>
-                      ))}
+                      )}
                     </div>
+                    {networks.length > 0 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {networks.map((net) => {
+                          const active = selectedPublishIds.includes(net.id);
+                          return (
+                            <button
+                              key={net.id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedPublishIds((prev) =>
+                                  prev.includes(net.id)
+                                    ? prev.filter((id) => id !== net.id)
+                                    : [...prev, net.id],
+                                );
+                              }}
+                              aria-pressed={active}
+                              className={`inline-flex h-8 items-center rounded-md border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                                active
+                                  ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8] dark:border-blue-500 dark:bg-blue-950/60 dark:text-blue-300'
+                                  : 'border-[#E4E7EC] bg-white text-[#475569] hover:border-[#CBD5E1] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                              }`}
+                            >
+                              {net.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-[#64748B] dark:text-slate-400">
+                        Добавьте соцсети в Настройках.
+                      </p>
+                    )}
                   </div>
                   <div>
                     <label htmlFor="video-published-at" className="mb-1.5 block text-xs font-medium text-[#475569] dark:text-slate-300">
@@ -905,8 +953,8 @@ export function VideoFormModal({
                       </p>
                       <p className="opacity-90">
                         {urlOrTitleMatch.isStrong ? `Название в истории: «${urlOrTitleMatch.matchedTitle}». ` : ''}
-                        {formatPlatformSummaryRu(urlOrTitleMatch.matchedPlatforms)
-                          ? `Выложено в ${formatPlatformSummaryRu(urlOrTitleMatch.matchedPlatforms)}`
+                        {formatPlatformSummaryRu(urlOrTitleMatch.matchedPlatforms, networks)
+                          ? `Выложено в ${formatPlatformSummaryRu(urlOrTitleMatch.matchedPlatforms, networks)}`
                           : 'Было отмечено как выложенное'}
                         {urlOrTitleMatch.matchedDate
                           ? ` · ${formatDateRu(urlOrTitleMatch.matchedDate)}`
@@ -922,8 +970,8 @@ export function VideoFormModal({
                           : `В хабе уже есть видео с таким же названием: «${urlOrTitleMatch.matchedTitle}»`}
                       </p>
                       <p className="opacity-90">
-                        {formatPlatformSummaryRu(urlOrTitleMatch.matchedPlatforms)
-                          ? `Уже выложено в ${formatPlatformSummaryRu(urlOrTitleMatch.matchedPlatforms)}`
+                        {formatPlatformSummaryRu(urlOrTitleMatch.matchedPlatforms, networks)
+                          ? `Уже выложено в ${formatPlatformSummaryRu(urlOrTitleMatch.matchedPlatforms, networks)}`
                           : 'Сейчас находится в очереди «Не выложенные»'}
                         .
                       </p>

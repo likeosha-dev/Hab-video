@@ -1,6 +1,6 @@
 import { AlertTriangle, X } from 'lucide-react';
 import type { VideoItem } from '../types/video';
-import { getPublishedPlatforms } from '../utils/videoHelpers';
+import { getPublishedPlatforms, isPublishedAnywhere } from '../utils/videoHelpers';
 
 interface ConfirmDeleteModalProps {
   video: VideoItem | null;
@@ -12,7 +12,7 @@ export function ConfirmDeleteModal({ video, onCancel, onConfirm }: ConfirmDelete
   if (!video) return null;
 
   const map = getPublishedPlatforms(video);
-  const isPublished = Boolean(map.telegram || map.vk || video.status === 'published');
+  const isPublished = isPublishedAnywhere(map) || video.status === 'published';
 
   return (
     <div

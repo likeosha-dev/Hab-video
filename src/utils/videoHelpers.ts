@@ -324,74 +324,175 @@ export function parseVideoUrl(rawUrl?: string): ParsedEmbed {
   return { kind: 'external' };
 }
 
-export async function extractVideoMetadata(
-  file: File,
+function buildThumbnailCandidates(durationSec?: number): number[] {
+  if (!durationSec || !Number.isFinite(durationSec) || durationSec <= 0) {
+    return [0];
+  }
+  const safeMax = Math.max(0, durationSec - 0.15);
+  let raw: number[];
+  if (durationSec > 12) {
+    raw = [3.5, 6, durationSec * 0.35];
+  } else if (durationSec > 5) {
+    raw = [Math.min(3, durationSec * 0.4), durationSec * 0.6];
+  } else if (durationSec > 1.5) {
+    raw = [Math.min(1.5, durationSec * 0.5), durationSec * 0.72];
+  } else {
+    raw = [durationSec * 0.5];
+  }
+  const unique: number[] = [];
+  for (const t of raw) {
+    const clamped = Math.min(safeMax, Math.max(0, t));
+    if (unique.every((prev) => Math.abs(prev - clamped) > 0.25)) {
+      unique.push(clamped);
+    }
+  }
+  return unique.length > 0 ? unique : [0];
+}
+
+function isMostlyFlatOrDark(ctx: CanvasRenderingContext2D, width: number, height: number): boolean {
+  try {
+    const sampleW = 32;
+    const sampleH = 18;
+    const probe = document.createElement('canvas');
+    probe.width = sampleW;
+    probe.height = sampleH;
+    const pCtx = probe.getContext('2d');
+    if (!pCtx) return false;
+    pCtx.drawImage(ctx.canvas, 0, 0, width, height, 0, 0, sampleW, sampleH);
+    const { data } = pCtx.getImageData(0, 0, sampleW, sampleH);
+    const count = sampleW * sampleH;
+    let sum = 0;
+    let sumSq = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const luma = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+      sum += luma;
+      sumSq += luma * luma;
+    }
+    const mean = sum / count;
+    const variance = Math.max(0, sumSq / count - mean * mean);
+    const stdDev = Math.sqrt(variance);
+    return (mean < 20 && stdDev < 14) || stdDev < 4;
+  } catch {
+    return false;
+  }
+}
+
+async function captureFrameFromVideoSource(
+  src: string,
+  options: { revokeObjectUrl?: boolean; crossOrigin?: boolean },
 ): Promise<{ durationSec?: number; thumbnailDataUrl?: string }> {
   return new Promise((resolve) => {
-    const url = URL.createObjectURL(file);
     const video = document.createElement('video');
-    video.preload = 'metadata';
+    video.preload = 'auto';
     video.muted = true;
     video.playsInline = true;
+    if (options.crossOrigin) {
+      video.crossOrigin = 'anonymous';
+    }
 
     let finished = false;
+    let durationSec: number | undefined;
+    let candidates: number[] = [];
+    let attemptIndex = 0;
+    let bestDataUrl: string | undefined;
+
     const cleanup = () => {
       if (finished) return;
       finished = true;
-      URL.revokeObjectURL(url);
+      window.clearTimeout(timer);
+      if (options.revokeObjectUrl) {
+        URL.revokeObjectURL(src);
+      }
+      video.pause();
       video.removeAttribute('src');
       video.load();
     };
 
-    const timer = window.setTimeout(() => {
+    const finish = () => {
       cleanup();
-      resolve({});
-    }, 5000);
+      resolve({ durationSec, thumbnailDataUrl: bestDataUrl });
+    };
+
+    const timer = window.setTimeout(finish, 10000);
+
+    const seekNext = () => {
+      if (finished) return;
+      if (attemptIndex >= candidates.length) {
+        finish();
+        return;
+      }
+      const nextTime = candidates[attemptIndex];
+      attemptIndex += 1;
+      try {
+        video.currentTime = nextTime;
+      } catch {
+        finish();
+      }
+    };
 
     video.onloadedmetadata = () => {
-      const durationSec = Number.isFinite(video.duration) ? video.duration : undefined;
-      const targetTime = durationSec ? Math.min(1, durationSec * 0.2) : 0;
-      try {
-        video.currentTime = targetTime;
-      } catch {
-        window.clearTimeout(timer);
-        cleanup();
-        resolve({ durationSec });
+      durationSec = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : undefined;
+      candidates = buildThumbnailCandidates(durationSec);
+    };
+
+    video.onloadeddata = () => {
+      if (candidates.length === 0) {
+        durationSec = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : undefined;
+        candidates = buildThumbnailCandidates(durationSec);
+      }
+      if (attemptIndex === 0) {
+        seekNext();
       }
     };
 
     video.onseeked = () => {
-      window.clearTimeout(timer);
-      const durationSec = Number.isFinite(video.duration) ? video.duration : undefined;
-      let thumbnailDataUrl: string | undefined;
+      if (finished) return;
       try {
-        const vw = video.videoWidth || 640;
-        const vh = video.videoHeight || 360;
-        const maxWidth = 640;
-        const scale = vw > maxWidth ? maxWidth / vw : 1;
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.round(vw * scale);
-        canvas.height = Math.round(vh * scale);
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-          thumbnailDataUrl = canvas.toDataURL('image/jpeg', 0.72);
+        const vw = video.videoWidth;
+        const vh = video.videoHeight;
+        if (vw > 0 && vh > 0) {
+          const maxWidth = 640;
+          const scale = vw > maxWidth ? maxWidth / vw : 1;
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.round(vw * scale);
+          canvas.height = Math.round(vh * scale);
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
+            const isBad = isMostlyFlatOrDark(ctx, canvas.width, canvas.height);
+            if (!bestDataUrl || !isBad) {
+              bestDataUrl = dataUrl;
+            }
+            if (!isBad || attemptIndex >= candidates.length) {
+              finish();
+              return;
+            }
+          }
         }
       } catch {
-        thumbnailDataUrl = undefined;
+        finish();
+        return;
       }
-      cleanup();
-      resolve({ durationSec, thumbnailDataUrl });
+      seekNext();
     };
 
-    video.onerror = () => {
-      window.clearTimeout(timer);
-      cleanup();
-      resolve({});
-    };
-
-    video.src = url;
+    video.onerror = finish;
+    video.src = src;
   });
+}
+
+export async function extractVideoMetadata(
+  file: Blob,
+): Promise<{ durationSec?: number; thumbnailDataUrl?: string }> {
+  const url = URL.createObjectURL(file);
+  return captureFrameFromVideoSource(url, { revokeObjectUrl: true });
+}
+
+export async function captureThumbnailFromUrl(url: string): Promise<string | undefined> {
+  if (!isSafeHttpUrl(url)) return undefined;
+  const result = await captureFrameFromVideoSource(url, { crossOrigin: true });
+  return result.thumbnailDataUrl;
 }
 
 export function generateId(): string {
@@ -445,37 +546,85 @@ export function triggerBlobDownload(blob: Blob, fileName?: string): void {
 
 export function getPublishedPlatforms(video: {
   status: 'draft' | 'published';
-  platform: 'telegram' | 'vk';
+  platform: string;
   publishedAt: string | null;
   addedAt: string;
-  publishedPlatforms?: { telegram: string | null; vk: string | null };
-}): { telegram: string | null; vk: string | null } {
+  publishedPlatforms?: Record<string, string | null | undefined>;
+}): Record<string, string | null> {
   if (video.publishedPlatforms && typeof video.publishedPlatforms === 'object') {
-    return {
-      telegram: typeof video.publishedPlatforms.telegram === 'string' ? video.publishedPlatforms.telegram : null,
-      vk: typeof video.publishedPlatforms.vk === 'string' ? video.publishedPlatforms.vk : null,
-    };
+    const out: Record<string, string | null> = {};
+    for (const [key, value] of Object.entries(video.publishedPlatforms)) {
+      if (key && typeof key === 'string') {
+        out[key] = typeof value === 'string' && value.length > 0 ? value : null;
+      }
+    }
+    return out;
   }
   if (video.status === 'published') {
     const ts = video.publishedAt ?? video.addedAt;
     return {
-      telegram: video.platform === 'vk' ? null : ts,
-      vk: video.platform === 'vk' ? ts : null,
+      [video.platform || 'telegram']: ts,
     };
   }
-  return { telegram: null, vk: null };
+  return {};
 }
 
-export function deriveStatusFromPlatforms(map: {
-  telegram: string | null;
-  vk: string | null;
-}): { status: 'draft' | 'published'; publishedAt: string | null } {
-  const dates = [map.telegram, map.vk].filter((v): v is string => typeof v === 'string' && v.length > 0);
+export function getPublishedCount(
+  map: Record<string, string | null | undefined>,
+  networkIds?: string[],
+): number {
+  if (networkIds && networkIds.length > 0) {
+    return networkIds.filter((id) => Boolean(map[id])).length;
+  }
+  return Object.values(map).filter((v) => typeof v === 'string' && v.length > 0).length;
+}
+
+export function isPublishedAnywhere(map: Record<string, string | null | undefined>): boolean {
+  return Object.values(map).some((v) => typeof v === 'string' && v.length > 0);
+}
+
+export function deriveStatusFromPlatforms(map: Record<string, string | null | undefined>): {
+  status: 'draft' | 'published';
+  publishedAt: string | null;
+} {
+  const dates = Object.values(map).filter(
+    (v): v is string => typeof v === 'string' && v.length > 0,
+  );
   if (dates.length === 0) {
     return { status: 'draft', publishedAt: null };
   }
   const latest = dates.sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0];
   return { status: 'published', publishedAt: latest };
+}
+
+export function sanitizeNetworkId(raw: string): string {
+  const map: Record<string, string> = {
+    а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z',
+    и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r',
+    с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sch',
+    ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya',
+  };
+  const translit = raw
+    .trim()
+    .toLowerCase()
+    .split('')
+    .map((ch) => map[ch] ?? ch)
+    .join('');
+  const slug = translit
+    .replace(/[^a-z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 24);
+  return slug || `net_${Date.now().toString(36).slice(-6)}`;
+}
+
+export function deriveShortLabel(label: string): string {
+  const clean = label.trim();
+  if (!clean) return 'SS';
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (words.length >= 2) {
+    return (words[0][0] + words[1][0]).toUpperCase().slice(0, 3);
+  }
+  return clean.slice(0, 2).toUpperCase();
 }
 
 export function normalizeWebsiteLink(raw?: string): string {
@@ -572,16 +721,39 @@ export interface DuplicateMatch {
   source: DuplicateSource;
   reason: DuplicateReason;
   matchedTitle: string;
-  matchedPlatforms: { telegram: string | null; vk: string | null };
+  matchedPlatforms: Record<string, string | null>;
   matchedDate: string | null; // publishedAt (history/published) or addedAt (draft)
   isStrong: boolean;
 }
 
-export function formatPlatformSummaryRu(map: { telegram: string | null; vk: string | null }): string {
+const KNOWN_PLATFORM_LABELS: Record<string, string> = {
+  telegram: 'Telegram',
+  vk: 'VK',
+  youtube: 'YouTube',
+  tiktok: 'TikTok',
+  instagram: 'Instagram',
+  rutube: 'Rutube',
+  dzen: 'Дзен',
+  ok: 'Одноклассники',
+};
+
+export function formatPlatformSummaryRu(
+  map: Record<string, string | null | undefined>,
+  networks?: Array<{ id: string; label: string }>,
+): string {
   const parts: string[] = [];
-  if (map.telegram) parts.push('Telegram');
-  if (map.vk) parts.push('VK');
-  return parts.join(' и ');
+  for (const [id, date] of Object.entries(map)) {
+    if (!date) continue;
+    const label =
+      networks?.find((n) => n.id === id)?.label ??
+      KNOWN_PLATFORM_LABELS[id] ??
+      id;
+    parts.push(label);
+  }
+  if (parts.length === 0) return '';
+  if (parts.length === 1) return parts[0];
+  if (parts.length === 2) return `${parts[0]} и ${parts[1]}`;
+  return `${parts.slice(0, -1).join(', ')} и ${parts[parts.length - 1]}`;
 }
 
 interface DuplicateCandidate {
@@ -660,10 +832,10 @@ export function findDuplicateMatch(
     fileSize?: number;
     contentHash?: string;
     status: 'draft' | 'published';
-    platform: 'telegram' | 'vk';
+    platform: string;
     addedAt: string;
     publishedAt: string | null;
-    publishedPlatforms?: { telegram: string | null; vk: string | null };
+    publishedPlatforms?: Record<string, string | null>;
   }>,
   historyItems: Array<{
     id: string;
@@ -673,7 +845,7 @@ export function findDuplicateMatch(
     fileName?: string;
     fileSize?: number;
     contentHash?: string;
-    publishedPlatforms: { telegram: string | null; vk: string | null };
+    publishedPlatforms: Record<string, string | null>;
     publishedAt: string;
     deletedAt: string;
   }>,
@@ -700,8 +872,7 @@ export function findDuplicateMatch(
     const reason = matchAgainstCandidate(candidate, v);
     if (!reason) continue;
     const map = getPublishedPlatforms(v);
-    // Prioritize strong matches; slightly prefer history on equal strong score when hub video is draft
-    const score = rank(reason) * 10 + (map.telegram || map.vk ? 2 : 1);
+    const score = rank(reason) * 10 + (isPublishedAnywhere(map) ? 2 : 1);
     consider(
       {
         source: 'in_hub',
@@ -719,7 +890,7 @@ export function findDuplicateMatch(
   for (const h of historyItems) {
     const reason = matchAgainstCandidate(candidate, h);
     if (!reason) continue;
-    const score = rank(reason) * 10 + 3; // Slight priority so "already published & deleted" is loud and clear
+    const score = rank(reason) * 10 + 3;
     consider(
       {
         source: 'in_history',

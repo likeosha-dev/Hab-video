@@ -20,10 +20,13 @@ import type {
   HubSettings,
   PlatformPublishMap,
   PublishedHistoryItem,
+  SocialNetwork,
   ThemeMode,
   VideoItem,
   VideoPlatform,
 } from '../types/video';
+import { DEFAULT_SOCIAL_NETWORKS, MAX_SOCIAL_NETWORKS } from '../types/video';
+import { normalizeSocialNetworks } from '../utils/storage';
 import { getPublishedPlatforms, isSafeHttpUrl } from '../utils/videoHelpers';
 import { db, handleFirestoreError, OperationType } from './firebase';
 
@@ -42,7 +45,9 @@ const MAX_CONTENT_HASH = 128;
 const MAX_TAGS = 8;
 const MAX_TAG_LENGTH = 40;
 const MAX_DATE_ISO = 40;
+const MAX_PLATFORM_ID = 32;
 const ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
+const PLATFORM_ID_PATTERN = /^[a-zA-Z0-9_-]{1,32}$/;
 
 function isValidDocId(id: string): boolean {
   return ID_PATTERN.test(id);
@@ -73,12 +78,26 @@ function clampTheme(raw: unknown): ThemeMode {
   return 'light';
 }
 
+function clampPlatformId(raw: unknown): string {
+  const s = typeof raw === 'string' ? raw.trim().slice(0, MAX_PLATFORM_ID) : '';
+  return PLATFORM_ID_PATTERN.test(s) ? s : 'telegram';
+}
+
+function clampPlatformMap(raw: Record<string, string | null | undefined>): PlatformPublishMap {
+  const out: PlatformPublishMap = {};
+  let count = 0;
+  for (const [key, value] of Object.entries(raw)) {
+    const cleanKey = key.trim().slice(0, MAX_PLATFORM_ID);
+    if (!PLATFORM_ID_PATTERN.test(cleanKey)) continue;
+    if (count >= MAX_SOCIAL_NETWORKS) break;
+    out[cleanKey] = typeof value === 'string' && value.length > 0 ? clampIsoDate(value) : null;
+    count += 1;
+  }
+  return out;
+}
+
 function clampPublishedPlatforms(item: VideoItem): PlatformPublishMap {
-  const map = getPublishedPlatforms(item);
-  return {
-    telegram: map.telegram ? clampIsoDate(map.telegram) : null,
-    vk: map.vk ? clampIsoDate(map.vk) : null,
-  };
+  return clampPlatformMap(getPublishedPlatforms(item));
 }
 
 function buildVideoCreatePayload(ownerId: string, item: VideoItem): Record<string, unknown> {
@@ -89,7 +108,7 @@ function buildVideoCreatePayload(ownerId: string, item: VideoItem): Record<strin
     title,
     caption: clampString(item.caption, MAX_CAPTION),
     sourceType: item.sourceType === 'url' ? 'url' : 'file',
-    platform: item.platform === 'vk' ? 'vk' : 'telegram',
+    platform: clampPlatformId(item.platform),
     tags: clampTags(item.tags),
     status: item.status === 'published' ? 'published' : 'draft',
     addedAt: clampIsoDate(item.addedAt),
@@ -133,7 +152,7 @@ function buildVideoEditPayload(item: VideoItem): Record<string, unknown | FieldV
     title,
     caption: clampString(item.caption, MAX_CAPTION),
     sourceType: item.sourceType === 'url' ? 'url' : 'file',
-    platform: item.platform === 'vk' ? 'vk' : 'telegram',
+    platform: clampPlatformId(item.platform),
     tags: clampTags(item.tags),
     status: item.status === 'published' ? 'published' : 'draft',
     addedAt: clampIsoDate(item.addedAt),
@@ -204,19 +223,35 @@ export async function ensureUserProfile(user: User): Promise<void> {
 
 export async function loadCloudSettings(
   uid: string,
-): Promise<Partial<Pick<HubSettings, 'publicChannelName' | 'publicChannelUrl' | 'telegramChannelUrl' | 'theme'>> | null> {
+): Promise<
+  Partial<
+    Pick<
+      HubSettings,
+      'publicChannelName' | 'publicChannelUrl' | 'telegramChannelUrl' | 'theme' | 'socialNetworks'
+    >
+  > | null
+> {
   if (!isValidDocId(uid)) return null;
   const path = `users/${uid}/settings/preferences`;
   try {
     const snap = await getDoc(doc(db, 'users', uid, 'settings', 'preferences'));
     if (!snap.exists()) return null;
     const data = snap.data();
-    return {
+    const out: Partial<
+      Pick<
+        HubSettings,
+        'publicChannelName' | 'publicChannelUrl' | 'telegramChannelUrl' | 'theme' | 'socialNetworks'
+      >
+    > = {
       publicChannelName: clampString(data?.publicChannelName, MAX_CHANNEL_NAME),
       publicChannelUrl: clampString(data?.publicChannelUrl, MAX_CHANNEL_URL),
       telegramChannelUrl: clampString(data?.telegramChannelUrl, MAX_CHANNEL_URL),
       theme: clampTheme(data?.theme),
     };
+    if (Array.isArray(data?.socialNetworks)) {
+      out.socialNetworks = normalizeSocialNetworks(data.socialNetworks);
+    }
+    return out;
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }
@@ -226,11 +261,15 @@ export async function saveCloudSettings(uid: string, settings: HubSettings): Pro
   if (!isValidDocId(uid)) return;
   const path = `users/${uid}/settings/preferences`;
   const ref = doc(db, 'users', uid, 'settings', 'preferences');
+  const cleanNetworks: SocialNetwork[] = normalizeSocialNetworks(
+    settings.socialNetworks ?? DEFAULT_SOCIAL_NETWORKS,
+  );
   const payload = {
     publicChannelName: clampString(settings.publicChannelName, MAX_CHANNEL_NAME),
     publicChannelUrl: clampString(settings.publicChannelUrl, MAX_CHANNEL_URL),
     telegramChannelUrl: clampString(settings.telegramChannelUrl, MAX_CHANNEL_URL),
     theme: clampTheme(settings.theme),
+    socialNetworks: cleanNetworks,
     updatedAt: serverTimestamp(),
   };
 
@@ -264,24 +303,19 @@ export function subscribeToCloudVideos(
       const items: VideoItem[] = snapshot.docs.map((d) => {
         const data = d.data();
         const status: 'draft' | 'published' = data.status === 'published' ? 'published' : 'draft';
-        const platform: VideoPlatform = data.platform === 'vk' ? 'vk' : 'telegram';
+        const platform: VideoPlatform = clampPlatformId(data.platform);
         const addedAt = typeof data.addedAt === 'string' ? data.addedAt : new Date().toISOString();
         const publishedAt = typeof data.publishedAt === 'string' ? data.publishedAt : null;
         const rawMap =
           data.publishedPlatforms && typeof data.publishedPlatforms === 'object'
-            ? (data.publishedPlatforms as { telegram?: unknown; vk?: unknown })
+            ? (data.publishedPlatforms as Record<string, string | null | undefined>)
             : undefined;
         const publishedPlatforms = getPublishedPlatforms({
           status,
           platform,
           publishedAt,
           addedAt,
-          publishedPlatforms: rawMap
-            ? {
-                telegram: typeof rawMap.telegram === 'string' ? rawMap.telegram : null,
-                vk: typeof rawMap.vk === 'string' ? rawMap.vk : null,
-              }
-            : undefined,
+          publishedPlatforms: rawMap,
         });
 
         return {
@@ -370,14 +404,11 @@ export async function updateCloudVideoStatus(
   const patch: Record<string, unknown> = {
     status,
     publishedAt: status === 'published' ? clampIsoDate(publishedAt) : null,
-    publishedPlatforms: {
-      telegram: publishedPlatforms.telegram ? clampIsoDate(publishedPlatforms.telegram) : null,
-      vk: publishedPlatforms.vk ? clampIsoDate(publishedPlatforms.vk) : null,
-    },
+    publishedPlatforms: clampPlatformMap(publishedPlatforms),
     updatedAt: serverTimestamp(),
   };
   if (platform) {
-    patch.platform = platform === 'vk' ? 'vk' : 'telegram';
+    patch.platform = clampPlatformId(platform);
   }
   try {
     await updateDoc(doc(db, 'users', uid, 'videos', videoId), patch);
@@ -407,16 +438,11 @@ export async function updateCloudVideosStatusBatch(
         const patch: Record<string, unknown> = {
           status: entry.status,
           publishedAt: entry.status === 'published' ? clampIsoDate(entry.publishedAt) : null,
-          publishedPlatforms: {
-            telegram: entry.publishedPlatforms.telegram
-              ? clampIsoDate(entry.publishedPlatforms.telegram)
-              : null,
-            vk: entry.publishedPlatforms.vk ? clampIsoDate(entry.publishedPlatforms.vk) : null,
-          },
+          publishedPlatforms: clampPlatformMap(entry.publishedPlatforms),
           updatedAt: serverTimestamp(),
         };
         if (entry.platform) {
-          patch.platform = entry.platform === 'vk' ? 'vk' : 'telegram';
+          patch.platform = clampPlatformId(entry.platform);
         }
         batch.update(doc(db, 'users', uid, 'videos', entry.videoId), patch);
       }
@@ -456,8 +482,12 @@ export function subscribeToPublishedHistory(
         const data = d.data();
         const rawMap =
           data.publishedPlatforms && typeof data.publishedPlatforms === 'object'
-            ? (data.publishedPlatforms as { telegram?: unknown; vk?: unknown })
+            ? (data.publishedPlatforms as Record<string, unknown>)
             : {};
+        const cleanMap: PlatformPublishMap = {};
+        for (const [k, v] of Object.entries(rawMap)) {
+          if (typeof v === 'string' && v.length > 0) cleanMap[k] = v;
+        }
         const deletedAt =
           typeof data.deletedAt === 'string' ? data.deletedAt : new Date().toISOString();
         const publishedAt =
@@ -472,10 +502,7 @@ export function subscribeToPublishedHistory(
           fileSize: typeof data.fileSize === 'number' ? data.fileSize : undefined,
           durationSec: typeof data.durationSec === 'number' ? data.durationSec : undefined,
           contentHash: typeof data.contentHash === 'string' ? data.contentHash : undefined,
-          publishedPlatforms: {
-            telegram: typeof rawMap.telegram === 'string' ? rawMap.telegram : null,
-            vk: typeof rawMap.vk === 'string' ? rawMap.vk : null,
-          },
+          publishedPlatforms: cleanMap,
           publishedAt,
           deletedAt,
         };
@@ -502,12 +529,7 @@ export async function addPublishedHistoryEntry(
     ownerId: uid,
     title: clampString(entry.title, MAX_TITLE) || 'Видео',
     sourceType: entry.sourceType === 'url' ? 'url' : 'file',
-    publishedPlatforms: {
-      telegram: entry.publishedPlatforms.telegram
-        ? clampIsoDate(entry.publishedPlatforms.telegram)
-        : null,
-      vk: entry.publishedPlatforms.vk ? clampIsoDate(entry.publishedPlatforms.vk) : null,
-    },
+    publishedPlatforms: clampPlatformMap(entry.publishedPlatforms),
     publishedAt: clampIsoDate(entry.publishedAt),
     deletedAt: clampIsoDate(entry.deletedAt),
     createdAt: serverTimestamp(),

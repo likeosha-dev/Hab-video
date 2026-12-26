@@ -13,6 +13,7 @@ import {
   List,
   Lock,
   LogIn,
+  Palette,
   Plus,
   RotateCcw,
   Search,
@@ -23,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { ConfirmDeleteModal } from './components/ConfirmDeleteModal';
+import { CustomizationModal } from './components/CustomizationModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { OwnerSettingsModal } from './components/OwnerSettingsModal';
 import { PublishedHistoryList } from './components/PublishedHistoryList';
@@ -46,15 +48,24 @@ import {
   updateCloudVideoStatus,
   updateCloudVideosStatusBatch,
 } from './lib/firestoreSync';
+import type { CustomizationSettings, LayoutBlockId } from './types/customization';
+import {
+  ACCENT_COLORS,
+  getStylePresetMeta,
+  resolveActiveStylePreset,
+} from './types/customization';
 import type {
   HubSettings,
   HubTab,
+  PlatformPublishMap,
   PublishedHistoryItem,
+  SocialNetwork,
   ThemeMode,
   VideoItem,
   VideoPlatform,
 } from './types/video';
-import { PLATFORM_LABELS } from './types/video';
+import { getNetworkLabel } from './types/video';
+import { loadCustomization, saveCustomization } from './utils/customizationStorage';
 import {
   loadCloudHistoryCache,
   loadCloudVideosCache,
@@ -67,12 +78,14 @@ import {
   saveSettings,
   saveVideos,
 } from './utils/storage';
-import { deleteVideoBlob } from './utils/videoDb';
+import { deleteVideoBlob, saveVideoThumbnail } from './utils/videoDb';
 import {
   deriveStatusFromPlatforms,
   formatDateRu,
   generateId,
+  getPublishedCount,
   getPublishedPlatforms,
+  isPublishedAnywhere,
   normalizeUrlForMatch,
 } from './utils/videoHelpers';
 
@@ -85,16 +98,7 @@ const NAV_TABS: { id: HubTab; label: string; fullTitle: string }[] = [
   { id: 'history', label: 'История', fullTitle: 'База выложенных и удалённых' },
 ];
 
-type PublishFilter =
-  | 'all'
-  | 'none'
-  | 'both'
-  | 'tg_only'
-  | 'vk_only'
-  | 'tg_yes'
-  | 'tg_no'
-  | 'vk_yes'
-  | 'vk_no';
+type PublishFilter = string; // 'all' | 'none' | 'all_done' | 'partial' | 'yes:<id>' | 'no:<id>'
 
 type SortOption =
   | 'date_desc'
@@ -114,18 +118,6 @@ const VIEW_MODE_OPTIONS: { id: VideoViewMode; label: string; icon: typeof Layout
   { id: 'compact', label: 'Компактная сетка', icon: Grid2x2 },
   { id: 'list', label: 'Список', icon: List },
   { id: 'table', label: 'Таблица', icon: Table2 },
-];
-
-const PUBLISH_FILTER_OPTIONS: { id: PublishFilter; label: string }[] = [
-  { id: 'all', label: 'Все статусы TG/VK' },
-  { id: 'none', label: 'Не выложено нигде' },
-  { id: 'both', label: 'В TG и VK' },
-  { id: 'tg_only', label: 'Только в Telegram' },
-  { id: 'vk_only', label: 'Только в VK' },
-  { id: 'tg_yes', label: 'Есть в Telegram' },
-  { id: 'tg_no', label: 'Нет в Telegram' },
-  { id: 'vk_yes', label: 'Есть в VK' },
-  { id: 'vk_no', label: 'Нет в VK' },
 ];
 
 const SORT_OPTIONS: { id: SortOption; label: string }[] = [
@@ -160,44 +152,62 @@ function loadSavedSortBy(): SortOption {
 }
 
 function matchesPublishFilter(
-  map: { telegram: string | null; vk: string | null },
+  map: PlatformPublishMap,
   filter: PublishFilter,
+  networks: SocialNetwork[],
 ): boolean {
-  const tg = Boolean(map.telegram);
-  const vk = Boolean(map.vk);
-  switch (filter) {
-    case 'none':
-      return !tg && !vk;
-    case 'both':
-      return tg && vk;
-    case 'tg_only':
-      return tg && !vk;
-    case 'vk_only':
-      return !tg && vk;
-    case 'tg_yes':
-      return tg;
-    case 'tg_no':
-      return !tg;
-    case 'vk_yes':
-      return vk;
-    case 'vk_no':
-      return !vk;
-    default:
-      return true;
+  if (filter === 'all') return true;
+  if (filter === 'none') return !isPublishedAnywhere(map);
+  if (filter === 'all_done') {
+    return networks.length > 0 && networks.every((n) => Boolean(map[n.id]));
   }
+  if (filter === 'partial') {
+    const count = getPublishedCount(map, networks.map((n) => n.id));
+    return count > 0 && count < networks.length;
+  }
+  if (filter.startsWith('yes:')) {
+    const id = filter.slice(4);
+    return Boolean(map[id]);
+  }
+  if (filter.startsWith('no:')) {
+    const id = filter.slice(3);
+    return !map[id];
+  }
+  return true;
 }
 
-function publishRank(map: { telegram: string | null; vk: string | null }): number {
-  return (map.telegram ? 1 : 0) + (map.vk ? 1 : 0);
-}
+function applyAppearanceToDocument(theme: ThemeMode, customization: CustomizationSettings) {
+  const { presetId } = resolveActiveStylePreset(customization);
+  const preset = getStylePresetMeta(presetId);
 
-function applyThemeToDocument(theme: ThemeMode) {
   const prefersDark =
     typeof window !== 'undefined' &&
     window.matchMedia('(prefers-color-scheme: dark)').matches;
-  const isDark = theme === 'dark' || (theme === 'system' && prefersDark);
+  const isDark = preset.forcesDark
+    ? true
+    : preset.forcesLight
+      ? false
+      : theme === 'dark' || (theme === 'system' && prefersDark);
 
-  document.documentElement.classList.toggle('dark', isDark);
+  const root = document.documentElement;
+  root.classList.toggle('dark', isDark);
+  root.dataset.style = presetId;
+
+  const accentMeta = customization.accentColor
+    ? ACCENT_COLORS.find((a) => a.id === customization.accentColor)
+    : undefined;
+
+  if (accentMeta) {
+    root.style.setProperty('--kadr-accent', accentMeta.hex);
+    root.style.setProperty('--kadr-accent-hover', accentMeta.hoverHex);
+    root.style.setProperty('--kadr-accent-soft', accentMeta.softHex);
+    root.style.setProperty('--kadr-accent-text', '#ffffff');
+  } else {
+    root.style.removeProperty('--kadr-accent');
+    root.style.removeProperty('--kadr-accent-hover');
+    root.style.removeProperty('--kadr-accent-soft');
+    root.style.removeProperty('--kadr-accent-text');
+  }
 
   const themeMeta = document.querySelector('meta[name="theme-color"]');
   if (themeMeta) {
@@ -222,6 +232,9 @@ export default function App() {
   const [cloudHistorySynced, setCloudHistorySynced] = useState(false);
   const [isMigrating, setIsMigrating] = useState(false);
   const [settings, setSettings] = useState<HubSettings>(() => loadSettings());
+  const [customization, setCustomization] = useState<CustomizationSettings>(() =>
+    loadCustomization(),
+  );
 
   const [activeTab, setActiveTab] = useState<HubTab>('unpublished');
   const [searchQuery, setSearchQuery] = useState('');
@@ -232,6 +245,7 @@ export default function App() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   const [isFormOpen, setIsFormOpen] = useState(false);
+  const [isCustomizationOpen, setIsCustomizationOpen] = useState(false);
   const [editingVideo, setEditingVideo] = useState<VideoItem | null>(null);
   const [playingVideoId, setPlayingVideoId] = useState<string | null>(null);
   const [publishingVideoId, setPublishingVideoId] = useState<string | null>(null);
@@ -243,6 +257,8 @@ export default function App() {
 
   const [toast, setToast] = useState<string | null>(null);
 
+  const activeNetworks = settings.socialNetworks;
+  const activeNetworkIds = useMemo(() => activeNetworks.map((n) => n.id), [activeNetworks]);
   const isCloudActive = Boolean(user && authReady && profileReady);
   const canEdit = !settings.locked;
 
@@ -299,6 +315,10 @@ export default function App() {
   }, [settings]);
 
   useEffect(() => {
+    saveCustomization(customization);
+  }, [customization]);
+
+  useEffect(() => {
     try {
       localStorage.setItem(VIEW_MODE_KEY, viewMode);
     } catch {
@@ -344,6 +364,7 @@ export default function App() {
           publicChannelUrl: remote.publicChannelUrl ?? prev.publicChannelUrl,
           telegramChannelUrl: remote.telegramChannelUrl ?? prev.telegramChannelUrl,
           theme: remote.theme ?? prev.theme,
+          socialNetworks: remote.socialNetworks ?? prev.socialNetworks,
         }));
       })
       .catch(() => {
@@ -387,14 +408,24 @@ export default function App() {
   }, [user, authReady, profileReady]);
 
   useEffect(() => {
-    applyThemeToDocument(settings.theme);
+    applyAppearanceToDocument(settings.theme, customization);
 
     if (settings.theme !== 'system') return;
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    const handler = () => applyThemeToDocument('system');
+    const handler = () => applyAppearanceToDocument('system', customization);
     mq.addEventListener('change', handler);
     return () => mq.removeEventListener('change', handler);
-  }, [settings.theme]);
+  }, [settings.theme, customization]);
+
+  // Reset publishFilter if user removed the currently selected network
+  useEffect(() => {
+    if (
+      (publishFilter.startsWith('yes:') || publishFilter.startsWith('no:')) &&
+      !activeNetworkIds.includes(publishFilter.slice(publishFilter.indexOf(':') + 1))
+    ) {
+      setPublishFilter('all');
+    }
+  }, [publishFilter, activeNetworkIds]);
 
   useEffect(() => {
     if (!toast) return;
@@ -432,10 +463,42 @@ export default function App() {
     };
   }, [stats, publishedHistory.length]);
 
+  const visibleNavTabs = useMemo(() => {
+    const ordered = customization.tabOrder
+      .map((id) => NAV_TABS.find((t) => t.id === id))
+      .filter((t): t is (typeof NAV_TABS)[number] => Boolean(t));
+    const filtered = ordered.filter((t) => !customization.hiddenTabs.includes(t.id));
+    return filtered.length > 0 ? filtered : [NAV_TABS[0]];
+  }, [customization.tabOrder, customization.hiddenTabs]);
+
+  useEffect(() => {
+    if (!visibleNavTabs.some((t) => t.id === activeTab)) {
+      setActiveTab(visibleNavTabs[0].id);
+    }
+  }, [visibleNavTabs, activeTab]);
+
+  const publishFilterOptions = useMemo(() => {
+    const opts: { id: PublishFilter; label: string }[] = [
+      { id: 'all', label: 'Все статусы' },
+      { id: 'none', label: 'Не выложено нигде' },
+    ];
+    if (activeNetworks.length > 1) {
+      opts.push({ id: 'all_done', label: `Во всех (${activeNetworks.length})` });
+      opts.push({ id: 'partial', label: 'Частично выложено' });
+    }
+    for (const net of activeNetworks) {
+      opts.push({ id: `yes:${net.id}`, label: `Есть в ${net.label}` });
+      opts.push({ id: `no:${net.id}`, label: `Нет в ${net.label}` });
+    }
+    return opts;
+  }, [activeNetworks]);
+
   const filteredHistory = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return publishedHistory.filter((item) => {
-      if (!matchesPublishFilter(item.publishedPlatforms, publishFilter)) return false;
+      if (!matchesPublishFilter(item.publishedPlatforms, publishFilter, activeNetworks)) {
+        return false;
+      }
       if (q) {
         const haystack = [item.title, item.fileName ?? '', item.videoUrl ?? '']
           .join(' ')
@@ -444,22 +507,22 @@ export default function App() {
       }
       return true;
     });
-  }, [publishedHistory, searchQuery, publishFilter]);
+  }, [publishedHistory, searchQuery, publishFilter, activeNetworks]);
 
   const filteredVideos = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
 
     const list = videos.filter((video) => {
       const map = getPublishedPlatforms(video);
-      const anyDone = Boolean(map.telegram || map.vk);
+      const anyDone = isPublishedAnywhere(map);
       if (activeTab === 'unpublished' && anyDone) return false;
       if (activeTab === 'published' && !anyDone) return false;
-      if (!matchesPublishFilter(map, publishFilter)) return false;
+      if (!matchesPublishFilter(map, publishFilter, activeNetworks)) return false;
       if (q) {
         const haystack = [
           video.title,
           video.caption,
-          PLATFORM_LABELS[video.platform],
+          getNetworkLabel(activeNetworks, video.platform),
           ...video.tags,
         ]
           .join(' ')
@@ -482,14 +545,21 @@ export default function App() {
         return bd - ad;
       }
       if (sortBy === 'duration_asc') {
-        const ad = typeof a.durationSec === 'number' && a.durationSec > 0 ? a.durationSec : Number.POSITIVE_INFINITY;
-        const bd = typeof b.durationSec === 'number' && b.durationSec > 0 ? b.durationSec : Number.POSITIVE_INFINITY;
+        const ad =
+          typeof a.durationSec === 'number' && a.durationSec > 0
+            ? a.durationSec
+            : Number.POSITIVE_INFINITY;
+        const bd =
+          typeof b.durationSec === 'number' && b.durationSec > 0
+            ? b.durationSec
+            : Number.POSITIVE_INFINITY;
         return ad - bd;
       }
       if (sortBy === 'status_desc' || sortBy === 'status_asc') {
         const am = getPublishedPlatforms(a);
         const bm = getPublishedPlatforms(b);
-        const diff = publishRank(bm) - publishRank(am);
+        const diff =
+          getPublishedCount(bm, activeNetworkIds) - getPublishedCount(am, activeNetworkIds);
         if (diff !== 0) return sortBy === 'status_desc' ? diff : -diff;
         return new Date(b.addedAt).getTime() - new Date(a.addedAt).getTime();
       }
@@ -504,7 +574,7 @@ export default function App() {
       }
       return new Date(b.addedAt).getTime() - new Date(a.addedAt).getTime();
     });
-  }, [videos, activeTab, publishFilter, searchQuery, sortBy]);
+  }, [videos, activeTab, publishFilter, searchQuery, sortBy, activeNetworks, activeNetworkIds]);
 
   const handleSelectTab = (tabId: HubTab) => {
     setActiveTab(tabId);
@@ -523,24 +593,25 @@ export default function App() {
     () =>
       videos.filter((v) => {
         const m = getPublishedPlatforms(v);
-        return !m.telegram || !m.vk;
+        if (activeNetworks.length === 0) return !isPublishedAnywhere(m);
+        return activeNetworks.some((n) => !m[n.id]);
       }).length,
-    [videos],
+    [videos, activeNetworks],
   );
 
   const handlePickRandomUnpublished = () => {
     const completelyUnpublished = videos.filter((v) => {
       const m = getPublishedPlatforms(v);
-      return !m.telegram && !m.vk;
+      return !isPublishedAnywhere(m);
     });
     const partiallyUnpublished = videos.filter((v) => {
       const m = getPublishedPlatforms(v);
-      return !m.telegram || !m.vk;
+      return activeNetworks.some((n) => !m[n.id]);
     });
 
     const pool = completelyUnpublished.length > 0 ? completelyUnpublished : partiallyUnpublished;
     if (pool.length === 0) {
-      showToast('Все видео уже выложены и в Telegram, и в VK.');
+      showToast('Все видео уже выложены во все выбранные соцсети.');
       return;
     }
 
@@ -568,6 +639,9 @@ export default function App() {
     setLocalVideos((prev) =>
       isEdit ? prev.map((v) => (v.id === saved.id ? saved : v)) : [saved, ...prev],
     );
+    if (!isEdit && saved.thumbnailDataUrl) {
+      void saveVideoThumbnail(saved.id, saved.thumbnailDataUrl).catch(() => {});
+    }
 
     if (isCloudActive && user) {
       const op = isEdit ? updateCloudVideo(user.uid, saved) : createCloudVideo(user.uid, saved);
@@ -580,6 +654,11 @@ export default function App() {
   const handleSavedVideosBatch = (items: VideoItem[]) => {
     if (items.length === 0) return;
     setLocalVideos((prev) => [...items.slice().reverse(), ...prev]);
+    for (const item of items) {
+      if (item.thumbnailDataUrl) {
+        void saveVideoThumbnail(item.id, item.thumbnailDataUrl).catch(() => {});
+      }
+    }
 
     if (isCloudActive && user) {
       createCloudVideosBatch(user.uid, items).catch(() =>
@@ -603,18 +682,21 @@ export default function App() {
     }
   };
 
-  const handleSetBothPlatforms = (videoId: string, isPublished: boolean) => {
+  const handleSetAllPlatforms = (videoId: string, isPublished: boolean) => {
     const target = videos.find((v) => v.id === videoId);
     if (!target) return;
 
     const nowIso = new Date().toISOString();
     const currentMap = getPublishedPlatforms(target);
-    const nextMap = isPublished
-      ? {
-          telegram: currentMap.telegram ?? nowIso,
-          vk: currentMap.vk ?? nowIso,
-        }
-      : { telegram: null, vk: null };
+    const nextMap: PlatformPublishMap = { ...currentMap };
+    for (const net of activeNetworks) {
+      nextMap[net.id] = isPublished ? currentMap[net.id] ?? nowIso : null;
+    }
+    if (!isPublished) {
+      for (const key of Object.keys(nextMap)) {
+        nextMap[key] = null;
+      }
+    }
     const { status, publishedAt } = deriveStatusFromPlatforms(nextMap);
 
     setLocalVideos((prev) =>
@@ -646,7 +728,7 @@ export default function App() {
     if (!target) return;
 
     const currentMap = getPublishedPlatforms(target);
-    const nextMap = {
+    const nextMap: PlatformPublishMap = {
       ...currentMap,
       [platform]: isPublished ? currentMap[platform] ?? new Date().toISOString() : null,
     };
@@ -682,11 +764,12 @@ export default function App() {
     if (!canEdit) return;
     const currentMap = getPublishedPlatforms(video);
     const nextPublished = !currentMap[platform];
+    const netLabel = getNetworkLabel(activeNetworks, platform);
     handleSetPlatformPublished(video.id, platform, nextPublished);
     showToast(
       nextPublished
-        ? `Отмечено: выложено в ${PLATFORM_LABELS[platform]}.`
-        : `Снята отметка для ${PLATFORM_LABELS[platform]}.`,
+        ? `Отмечено: выложено в ${netLabel}.`
+        : `Снята отметка для ${netLabel}.`,
     );
   };
 
@@ -712,7 +795,7 @@ export default function App() {
     }
   };
 
-  const handleBatchSetPlatforms = (target: 'telegram' | 'vk' | 'both' | 'clear') => {
+  const handleBatchSetPlatforms = (target: string) => {
     if (!canEdit || selectedIds.length === 0) return;
 
     const idSet = new Set(selectedIds);
@@ -725,27 +808,31 @@ export default function App() {
       {
         status: 'draft' | 'published';
         publishedAt: string | null;
-        publishedPlatforms: { telegram: string | null; vk: string | null };
+        publishedPlatforms: PlatformPublishMap;
         platform?: VideoPlatform;
       }
     >();
 
     for (const video of targets) {
       const current = getPublishedPlatforms(video);
-      const nextMap =
-        target === 'clear'
-          ? { telegram: null, vk: null }
-          : {
-              telegram:
-                target === 'telegram' || target === 'both' ? current.telegram ?? nowIso : current.telegram,
-              vk: target === 'vk' || target === 'both' ? current.vk ?? nowIso : current.vk,
-            };
+      const nextMap: PlatformPublishMap = { ...current };
+      if (target === 'clear') {
+        for (const key of Object.keys(nextMap)) {
+          nextMap[key] = null;
+        }
+      } else if (target === 'all') {
+        for (const net of activeNetworks) {
+          nextMap[net.id] = current[net.id] ?? nowIso;
+        }
+      } else {
+        nextMap[target] = current[target] ?? nowIso;
+      }
       const derived = deriveStatusFromPlatforms(nextMap);
       updateMap.set(video.id, {
         status: derived.status,
         publishedAt: derived.publishedAt,
         publishedPlatforms: nextMap,
-        platform: target === 'telegram' || target === 'vk' ? target : undefined,
+        platform: target !== 'clear' && target !== 'all' ? target : undefined,
       });
     }
 
@@ -779,21 +866,33 @@ export default function App() {
 
     if (target === 'clear') {
       showToast(`Сняты отметки публикации: ${count} видео.`);
-    } else if (target === 'both') {
-      showToast(`Отмечено в Telegram и VK: ${count} видео.`);
+    } else if (target === 'all') {
+      showToast(`Отмечено во всех соцсетях: ${count} видео.`);
     } else {
-      showToast(`Отмечено в ${PLATFORM_LABELS[target]}: ${count} видео.`);
+      showToast(`Отмечено в ${getNetworkLabel(activeNetworks, target)}: ${count} видео.`);
     }
+  };
+
+  const handleReorderNetworks = (next: SocialNetwork[]) => {
+    setSettings((prev) => {
+      const updated = { ...prev, socialNetworks: next };
+      if (isCloudActive && user) {
+        saveCloudSettings(user.uid, updated).catch(() => {
+          // Saved locally even if offline
+        });
+      }
+      return updated;
+    });
   };
 
   const handleDeleteConfirmed = async (video: VideoItem) => {
     const map = getPublishedPlatforms(video);
-    const wasPublished = Boolean(map.telegram || map.vk || video.status === 'published');
+    const wasPublished = isPublishedAnywhere(map) || video.status === 'published';
 
     if (wasPublished) {
       const nowIso = new Date().toISOString();
-      const publishedAt =
-        video.publishedAt ?? map.telegram ?? map.vk ?? video.addedAt ?? nowIso;
+      const firstDate = Object.values(map).find((v): v is string => Boolean(v));
+      const publishedAt = video.publishedAt ?? firstDate ?? video.addedAt ?? nowIso;
 
       // Avoid storing duplicate archive records for the exact same file/URL
       const normUrl = normalizeUrlForMatch(video.videoUrl);
@@ -890,77 +989,23 @@ export default function App() {
   const currentTabInfo = NAV_TABS.find((t) => t.id === activeTab) ?? NAV_TABS[0];
   const hasFilters = searchQuery.trim().length > 0 || publishFilter !== 'all';
 
-  return (
-    <div className="min-h-screen bg-[#F6F7F9] text-[#0F172A] transition-colors duration-150 dark:bg-[#0B1120] dark:text-slate-100">
-      {/* Strict 3-zone Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-[#E4E7EC] bg-white/95 backdrop-blur-sm dark:border-slate-800 dark:bg-[#0B1120]/95">
-        <div className="mx-auto flex h-16 max-w-[1280px] items-center justify-between gap-8 px-4 sm:px-6">
-          <button
-            type="button"
-            onClick={() => handleSelectTab('unpublished')}
-            className="text-xl font-bold tracking-tight text-[#0F172A] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] dark:text-white"
-          >
-            Кадр
-          </button>
+  const renderBlock = (blockId: LayoutBlockId) => {
+    if (blockId !== 'content' && customization.hiddenBlocks.includes(blockId)) {
+      return null;
+    }
 
-          <nav
-            aria-label="Разделы видео"
-            className="hidden items-center gap-6 md:flex"
-          >
-            {NAV_TABS.map((tab) => {
-              const isActive = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => handleSelectTab(tab.id)}
-                  className={`relative py-2 text-sm transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] ${
-                    isActive
-                      ? 'font-semibold text-[#0F172A] dark:text-white'
-                      : 'font-medium text-[#64748B] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-slate-100'
-                  }`}
-                >
-                  {tab.label}
-                  {isActive && (
-                    <span className="absolute right-0 bottom-0 left-0 h-0.5 rounded-full bg-[#1D4ED8] dark:bg-blue-500" />
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-
-          <div className="flex shrink-0 items-center">
-            {canEdit ? (
-              <button
-                type="button"
-                onClick={handleOpenAdd}
-                className="inline-flex h-10 items-center gap-2 rounded-md bg-[#1D4ED8] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#1E40AF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap shrink-0"
-              >
-                <Plus className="h-4 w-4" />
-                Добавить видео
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setOwnerModal({ open: true, mode: 'unlock' })}
-                className="inline-flex h-10 items-center gap-2 rounded-md border border-[#CBD5E1] bg-white px-4 text-sm font-semibold text-[#0F172A] transition-colors hover:bg-[#F8FAFC] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
-              >
-                <Unlock className="h-4 w-4" />
-                Вход автора
-              </button>
-            )}
-          </div>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-[1280px] px-4 py-6 sm:px-6 sm:py-8">
-        <div className="flex flex-col gap-5 border-b border-[#E4E7EC] pb-6 dark:border-slate-800 lg:flex-row lg:items-end lg:justify-between">
+    if (blockId === 'summary') {
+      return (
+        <div
+          key="summary"
+          className="mt-6 flex flex-col gap-5 border-b border-[#E4E7EC] pb-6 first:mt-0 dark:border-slate-800 lg:flex-row lg:items-end lg:justify-between"
+        >
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-[#0F172A] dark:text-white sm:text-[28px]">
+            <h1 className="text-2xl font-bold tracking-tight sm:text-[28px]">
               {currentTabInfo.fullTitle}
             </h1>
             <p className="mt-1 text-sm text-[#64748B] dark:text-slate-400">
-              {activeTab === 'unpublished' && 'Очередь роликов, готовых к публикации в ваш паблик.'}
+              {activeTab === 'unpublished' && 'Очередь роликов, готовых к публикации в ваши соцсети.'}
               {activeTab === 'published' && 'Уже опубликованные ролики с датой выхода и быстрым снятием отметки.'}
               {activeTab === 'recent' && 'Все ролики от новых к более ранним по дате добавления.'}
               {activeTab === 'oldest' && 'Ролики, которые дольше всего ждут в вашем хабе.'}
@@ -973,7 +1018,7 @@ export default function App() {
           <div className="grid grid-cols-2 gap-x-8 gap-y-3 sm:flex sm:items-center sm:divide-x sm:divide-[#E4E7EC] dark:sm:divide-slate-800">
             <div className="sm:pr-6">
               <p className="text-xs text-[#64748B] dark:text-slate-400">Всего</p>
-              <p className="mt-0.5 font-mono text-xl font-semibold text-[#0F172A] tabular-nums dark:text-white">
+              <p className="mt-0.5 font-mono text-xl font-semibold tabular-nums">
                 {stats.total}
               </p>
             </div>
@@ -991,43 +1036,69 @@ export default function App() {
             </div>
             <div className="sm:pl-6">
               <p className="text-xs text-[#64748B] dark:text-slate-400">Последняя публикация</p>
-              <p className="mt-1 font-mono text-sm font-medium text-[#334155] tabular-nums dark:text-slate-200">
+              <p className="mt-1 font-mono text-sm font-medium tabular-nums">
                 {stats.latestPublishedAt ? formatDateRu(stats.latestPublishedAt) : '—'}
               </p>
             </div>
           </div>
         </div>
+      );
+    }
 
-        {/* Mobile tab strip */}
-        <div className="mt-5 flex gap-1.5 overflow-x-auto pb-1 md:hidden">
-          {NAV_TABS.map((tab) => {
-            const isActive = activeTab === tab.id;
+    if (blockId === 'network_tabs') {
+      return (
+        <div key="network_tabs" className="mt-4 flex items-center gap-1.5 overflow-x-auto pb-1">
+          <button
+            type="button"
+            onClick={() => setPublishFilter('all')}
+            className={`inline-flex h-8 shrink-0 items-center rounded-md border px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
+              publishFilter === 'all'
+                ? 'kadr-accent-pill border-[#1D4ED8] bg-[#1D4ED8] text-white'
+                : 'kadr-surface-control border-[#E4E7EC] bg-white text-[#475569] hover:border-[#CBD5E1] dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
+            }`}
+          >
+            Все сети
+          </button>
+          {activeNetworks.map((net) => {
+            const filterKey = `yes:${net.id}`;
+            const isActive = publishFilter === filterKey;
+            const count = videos.filter((v) => Boolean(getPublishedPlatforms(v)[net.id])).length;
             return (
               <button
-                key={tab.id}
+                key={net.id}
                 type="button"
-                onClick={() => handleSelectTab(tab.id)}
-                className={`inline-flex h-10 items-center gap-1.5 rounded-md px-3.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                onClick={() => setPublishFilter(isActive ? 'all' : filterKey)}
+                className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
                   isActive
-                    ? 'bg-[#0F172A] text-white dark:bg-blue-600'
-                    : 'border border-[#E4E7EC] bg-white text-[#475569] dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
+                    ? 'kadr-accent-pill border-[#1D4ED8] bg-[#1D4ED8] text-white'
+                    : 'kadr-surface-control border-[#E4E7EC] bg-white text-[#475569] hover:border-[#CBD5E1] dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
                 }`}
               >
-                <span>{tab.label}</span>
-                <span
-                  className={`font-mono tabular-nums ${
-                    isActive ? 'text-slate-300 dark:text-blue-100' : 'text-[#94A3B8] dark:text-slate-500'
-                  }`}
-                >
-                  {tabCounts[tab.id]}
+                <span>{net.label}</span>
+                <span className={`font-mono text-[11px] tabular-nums ${isActive ? 'opacity-85' : 'text-[#94A3B8] dark:text-slate-500'}`}>
+                  {count}
                 </span>
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={() => setOwnerModal({ open: true, mode: 'settings' })}
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-dashed border-[#CBD5E1] px-2.5 text-xs font-medium text-[#64748B] transition-colors hover:border-[#1D4ED8] hover:text-[#1D4ED8] dark:border-slate-700 dark:text-slate-400 dark:hover:border-blue-500 dark:hover:text-blue-400 whitespace-nowrap"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Соцсети
+          </button>
         </div>
+      );
+    }
 
-        {/* Workspace Toolbar */}
-        <div className="mt-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+    if (blockId === 'toolbar') {
+      return (
+        <div
+          key="toolbar"
+          className="mt-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between"
+        >
           <div className="flex flex-1 flex-col gap-2.5 sm:flex-row sm:items-center">
             <div className="relative flex-1 sm:max-w-sm">
               <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#94A3B8] dark:text-slate-500" />
@@ -1037,17 +1108,17 @@ export default function App() {
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Поиск по названию, тексту или тегам..."
                 aria-label="Поиск видео"
-                className="h-10 w-full rounded-md border border-[#E4E7EC] bg-white pr-3 pl-9 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
+                className="kadr-surface-control h-10 w-full rounded-md border border-[#E4E7EC] bg-white pr-3 pl-9 text-sm placeholder:text-[#94A3B8] focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:border-slate-800 dark:bg-slate-900 dark:placeholder:text-slate-500"
               />
             </div>
 
             <select
               value={publishFilter}
-              onChange={(e) => setPublishFilter(e.target.value as PublishFilter)}
-              aria-label="Фильтр по выложенности в Telegram и VK"
-              className="h-10 rounded-md border border-[#E4E7EC] bg-white px-3 text-sm text-[#334155] focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 sm:w-48"
+              onChange={(e) => setPublishFilter(e.target.value)}
+              aria-label="Фильтр по соцсетям"
+              className="kadr-surface-control h-10 rounded-md border border-[#E4E7EC] bg-white px-3 text-sm focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:border-slate-800 dark:bg-slate-900 sm:w-48"
             >
-              {PUBLISH_FILTER_OPTIONS.map((opt) => (
+              {publishFilterOptions.map((opt) => (
                 <option key={opt.id} value={opt.id}>
                   {opt.label}
                 </option>
@@ -1059,7 +1130,7 @@ export default function App() {
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as SortOption)}
                 aria-label="Сортировка видео"
-                className="h-10 rounded-md border border-[#E4E7EC] bg-white px-3 text-sm text-[#334155] focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 sm:w-52"
+                className="kadr-surface-control h-10 rounded-md border border-[#E4E7EC] bg-white px-3 text-sm focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:border-slate-800 dark:bg-slate-900 sm:w-52"
               >
                 {SORT_OPTIONS.map((opt) => (
                   <option key={opt.id} value={opt.id}>
@@ -1075,7 +1146,7 @@ export default function App() {
               <div
                 role="group"
                 aria-label="Способ показа видео"
-                className="inline-flex h-10 items-center rounded-md border border-[#E4E7EC] bg-white p-1 dark:border-slate-800 dark:bg-slate-900"
+                className="kadr-surface-control inline-flex h-10 items-center rounded-md border border-[#E4E7EC] bg-white p-1 dark:border-slate-800 dark:bg-slate-900"
               >
                 {VIEW_MODE_OPTIONS.map((opt) => {
                   const Icon = opt.icon;
@@ -1109,11 +1180,11 @@ export default function App() {
                 title={
                   unpublishedPoolCount > 0
                     ? 'Открыть случайный не выложенный клип'
-                    : 'Все видео уже выложены в TG и VK'
+                    : 'Все видео уже выложены во все выбранные соцсети'
                 }
-                className="inline-flex h-10 items-center gap-1.5 rounded-md border border-[#E4E7EC] bg-white px-3 text-xs font-semibold text-[#334155] transition-colors hover:bg-[#F8FAFC] disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                className="kadr-surface-control inline-flex h-10 items-center gap-1.5 rounded-md border border-[#E4E7EC] bg-white px-3 text-xs font-semibold transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-800 dark:bg-slate-900 whitespace-nowrap shrink-0"
               >
-                <Shuffle className="h-4 w-4 text-[#1D4ED8] dark:text-blue-400" />
+                <Shuffle className="kadr-accent-text h-4 w-4" />
                 Случайный
               </button>
             )}
@@ -1131,8 +1202,8 @@ export default function App() {
                 aria-pressed={selectionMode}
                 className={`inline-flex h-10 items-center gap-1.5 rounded-md border px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   selectionMode
-                    ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8] dark:border-blue-500 dark:bg-blue-950/50 dark:text-blue-300'
-                    : 'border-[#E4E7EC] bg-white text-[#334155] hover:bg-[#F8FAFC] dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
+                    ? 'kadr-accent-pill border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8]'
+                    : 'kadr-surface-control border-[#E4E7EC] bg-white hover:opacity-90 dark:border-slate-800 dark:bg-slate-900'
                 }`}
               >
                 <CheckSquare className="h-4 w-4" />
@@ -1144,8 +1215,17 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => setIsCustomizationOpen(true)}
+              className="kadr-surface-control inline-flex h-10 items-center gap-1.5 rounded-md border border-[#E4E7EC] bg-white px-3 text-xs font-medium transition-colors hover:opacity-90 dark:border-slate-800 dark:bg-slate-900 whitespace-nowrap shrink-0"
+            >
+              <Palette className="kadr-accent-text h-4 w-4" />
+              Стили
+            </button>
+
+            <button
+              type="button"
               onClick={() => setOwnerModal({ open: true, mode: 'settings' })}
-              className="inline-flex h-10 items-center gap-1.5 rounded-md border border-[#E4E7EC] bg-white px-3 text-xs font-medium text-[#334155] transition-colors hover:bg-[#F8FAFC] dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+              className="kadr-surface-control inline-flex h-10 items-center gap-1.5 rounded-md border border-[#E4E7EC] bg-white px-3 text-xs font-medium transition-colors hover:opacity-90 dark:border-slate-800 dark:bg-slate-900 whitespace-nowrap shrink-0"
             >
               <Settings className="h-4 w-4 text-[#64748B] dark:text-slate-400" />
               Настройки
@@ -1160,7 +1240,7 @@ export default function App() {
                 className={`inline-flex h-10 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   settings.locked
                     ? 'border-[#FDE68A] bg-[#FFFBEB] text-[#B45309] hover:bg-[#FEF3C7] dark:border-amber-800/70 dark:bg-amber-950/50 dark:text-amber-300 dark:hover:bg-amber-900/60'
-                    : 'border-[#E4E7EC] bg-white text-[#334155] hover:bg-[#F8FAFC] dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
+                    : 'kadr-surface-control border-[#E4E7EC] bg-white hover:opacity-90 dark:border-slate-800 dark:bg-slate-900'
                 }`}
               >
                 {settings.locked ? (
@@ -1178,6 +1258,281 @@ export default function App() {
             )}
           </div>
         </div>
+      );
+    }
+
+    return null;
+  };
+
+  const renderContentSection = () => (
+    <section key="content" className="mt-6" aria-label={currentTabInfo.fullTitle}>
+      {activeTab === 'history' ? (
+        <PublishedHistoryList
+          items={filteredHistory}
+          networks={activeNetworks}
+          canEdit={canEdit}
+          onRemove={handleRemoveHistoryEntry}
+        />
+      ) : filteredVideos.length === 0 ? (
+        <div className="kadr-card flex flex-col items-center justify-center rounded-xl border border-dashed border-[#CBD5E1] bg-white px-6 py-16 text-center dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#F1F5F9] text-[#64748B] dark:bg-slate-800 dark:text-slate-400">
+            <Film className="h-6 w-6" />
+          </div>
+          <h2 className="mt-4 text-base font-semibold">
+            {videos.length === 0
+              ? 'В хабе пока нет видео'
+              : hasFilters
+                ? 'По вашему запросу ничего не найдено'
+                : activeTab === 'unpublished'
+                  ? 'Все видео уже выложены'
+                  : activeTab === 'published'
+                    ? 'Выложенных видео пока нет'
+                    : 'Список пуст'}
+          </h2>
+          <p className="mt-1.5 max-w-md text-sm text-[#64748B] dark:text-slate-400">
+            {videos.length === 0
+              ? 'Загрузите файл с устройства или добавьте ссылку на ролик — хаб сохранит дату добавления, текст поста и поможет выложить его в ваши соцсети.'
+              : hasFilters
+                ? 'Попробуйте изменить поисковый запрос или выбрать другую площадку.'
+                : activeTab === 'unpublished'
+                  ? 'Добавьте новый ролик или переключитесь во вкладку «Выложенные», чтобы управлять опубликованными видео.'
+                  : 'Когда вы выложите ролик из хаба или отметите его вручную, он появится здесь с датой публикации.'}
+          </p>
+
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+            {hasFilters && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setPublishFilter('all');
+                }}
+                className="h-10 rounded-md border border-[#E4E7EC] bg-white px-4 text-sm font-medium text-[#334155] hover:bg-[#F8FAFC] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                Сбросить фильтры
+              </button>
+            )}
+            {canEdit && (activeTab !== 'published' || videos.length === 0) && (
+              <button
+                type="button"
+                onClick={handleOpenAdd}
+                className="kadr-btn-primary inline-flex h-10 items-center gap-2 rounded-md bg-[#1D4ED8] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#1E40AF]"
+              >
+                <Plus className="h-4 w-4" />
+                Добавить первое видео
+              </button>
+            )}
+          </div>
+        </div>
+      ) : viewMode === 'grid' ? (
+        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          {filteredVideos.map((video) => (
+            <VideoCard
+              key={video.id}
+              video={video}
+              networks={activeNetworks}
+              viewMode="grid"
+              canEdit={canEdit}
+              selectionMode={selectionMode}
+              isSelected={selectedIds.includes(video.id)}
+              onToggleSelect={handleToggleSelectVideo}
+              onPlay={(v) => setPlayingVideoId(v.id)}
+              onPublish={(v) => setPublishingVideoId(v.id)}
+              onTogglePlatform={handleTogglePlatform}
+              onEdit={(v) => {
+                setEditingVideo(v);
+                setIsFormOpen(true);
+              }}
+              onDelete={(v) => setDeleteTarget(v)}
+            />
+          ))}
+        </div>
+      ) : viewMode === 'compact' ? (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+          {filteredVideos.map((video) => (
+            <VideoCard
+              key={video.id}
+              video={video}
+              networks={activeNetworks}
+              viewMode="compact"
+              canEdit={canEdit}
+              selectionMode={selectionMode}
+              isSelected={selectedIds.includes(video.id)}
+              onToggleSelect={handleToggleSelectVideo}
+              onPlay={(v) => setPlayingVideoId(v.id)}
+              onPublish={(v) => setPublishingVideoId(v.id)}
+              onTogglePlatform={handleTogglePlatform}
+              onEdit={(v) => {
+                setEditingVideo(v);
+                setIsFormOpen(true);
+              }}
+              onDelete={(v) => setDeleteTarget(v)}
+            />
+          ))}
+        </div>
+      ) : viewMode === 'table' ? (
+        <div className="kadr-card overflow-hidden rounded-[10px] border border-[#E4E7EC] bg-white dark:border-slate-800 dark:bg-slate-900">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left">
+              <thead>
+                <tr className="border-b border-[#E4E7EC] bg-[#F8FAFC] text-[11px] font-semibold tracking-wide text-[#64748B] uppercase dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
+                  {selectionMode && <th className="w-10 py-2.5 pr-1 pl-3.5" aria-label="Выбор" />}
+                  <th className="py-2.5 pr-3 pl-4">Видео</th>
+                  {activeNetworks.map((net) => (
+                    <th key={net.id} className="px-3 py-2.5 whitespace-nowrap">
+                      {net.label}
+                    </th>
+                  ))}
+                  <th className="px-3 py-2.5">Длина</th>
+                  <th className="px-3 py-2.5">Размер</th>
+                  <th className="px-3 py-2.5">Добавлено</th>
+                  {canEdit && <th className="py-2.5 pr-4 pl-2 text-right">Действия</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {filteredVideos.map((video) => (
+                  <VideoTableRow
+                    key={video.id}
+                    video={video}
+                    networks={activeNetworks}
+                    canEdit={canEdit}
+                    selectionMode={selectionMode}
+                    isSelected={selectedIds.includes(video.id)}
+                    onToggleSelect={handleToggleSelectVideo}
+                    onPlay={(v) => setPlayingVideoId(v.id)}
+                    onPublish={(v) => setPublishingVideoId(v.id)}
+                    onTogglePlatform={handleTogglePlatform}
+                    onEdit={(v) => {
+                      setEditingVideo(v);
+                      setIsFormOpen(true);
+                    }}
+                    onDelete={(v) => setDeleteTarget(v)}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
+        <div className="kadr-card overflow-hidden rounded-[10px] border border-[#E4E7EC] bg-white dark:border-slate-800 dark:bg-slate-900">
+          {filteredVideos.map((video) => (
+            <VideoCard
+              key={video.id}
+              video={video}
+              networks={activeNetworks}
+              viewMode="list"
+              canEdit={canEdit}
+              selectionMode={selectionMode}
+              isSelected={selectedIds.includes(video.id)}
+              onToggleSelect={handleToggleSelectVideo}
+              onPlay={(v) => setPlayingVideoId(v.id)}
+              onPublish={(v) => setPublishingVideoId(v.id)}
+              onTogglePlatform={handleTogglePlatform}
+              onEdit={(v) => {
+                setEditingVideo(v);
+                setIsFormOpen(true);
+              }}
+              onDelete={(v) => setDeleteTarget(v)}
+            />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+
+  return (
+    <div className="kadr-shell min-h-screen transition-colors duration-200">
+      {/* Strict 3-zone Top Bar */}
+      <header className="kadr-header sticky top-0 z-30 border-b">
+        <div className="mx-auto flex h-16 max-w-[1280px] items-center justify-between gap-8 px-4 sm:px-6">
+          <button
+            type="button"
+            onClick={() => handleSelectTab('unpublished')}
+            className="text-xl font-bold tracking-tight whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
+          >
+            Кадр
+          </button>
+
+          <nav
+            aria-label="Разделы видео"
+            className="hidden items-center gap-6 md:flex"
+          >
+            {visibleNavTabs.map((tab) => {
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => handleSelectTab(tab.id)}
+                  className={`relative py-2 text-sm transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] ${
+                    isActive
+                      ? 'font-semibold'
+                      : 'font-medium opacity-70 hover:opacity-100'
+                  }`}
+                >
+                  {tab.label}
+                  {isActive && (
+                    <span className="kadr-accent-indicator absolute right-0 bottom-0 left-0 h-0.5 rounded-full bg-[#1D4ED8]" />
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="flex shrink-0 items-center">
+            {canEdit ? (
+              <button
+                type="button"
+                onClick={handleOpenAdd}
+                className="kadr-btn-primary inline-flex h-10 items-center gap-2 rounded-md bg-[#1D4ED8] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#1E40AF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] whitespace-nowrap shrink-0"
+              >
+                <Plus className="h-4 w-4" />
+                Добавить видео
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setOwnerModal({ open: true, mode: 'unlock' })}
+                className="inline-flex h-10 items-center gap-2 rounded-md border border-[#CBD5E1] bg-white px-4 text-sm font-semibold text-[#0F172A] transition-colors hover:bg-[#F8FAFC] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
+              >
+                <Unlock className="h-4 w-4" />
+                Вход автора
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-[1280px] px-4 py-6 sm:px-6 sm:py-8">
+        {/* Mobile tab strip */}
+        <div className="mb-4 flex gap-1.5 overflow-x-auto pb-1 md:hidden">
+          {visibleNavTabs.map((tab) => {
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => handleSelectTab(tab.id)}
+                className={`inline-flex h-10 items-center gap-1.5 rounded-md px-3.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  isActive
+                    ? 'kadr-accent-pill bg-[#0F172A] text-white'
+                    : 'kadr-surface-control border border-[#E4E7EC] bg-white text-[#475569] dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
+                }`}
+              >
+                <span>{tab.label}</span>
+                <span
+                  className={`font-mono tabular-nums ${
+                    isActive ? 'opacity-85' : 'text-[#94A3B8] dark:text-slate-500'
+                  }`}
+                >
+                  {tabCounts[tab.id]}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Status banners stay right at top before customizable blocks */}
 
         {authReady && !user && (
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-[#DBEAFE] bg-[#EFF6FF] px-4 py-2.5 text-xs text-[#1E3A8A] dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-200">
@@ -1253,30 +1608,27 @@ export default function App() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={selectedIds.length === 0}
-                onClick={() => handleBatchSetPlatforms('telegram')}
-                className="inline-flex h-9 items-center gap-1.5 rounded-md border border-[#BBF7D0] bg-white px-3 text-xs font-semibold text-[#15803D] transition-colors hover:bg-[#F0FDF4] disabled:cursor-not-allowed disabled:opacity-50 dark:border-emerald-900/70 dark:bg-slate-800 dark:text-emerald-300 dark:hover:bg-emerald-950/50"
-              >
-                В Telegram
-              </button>
-              <button
-                type="button"
-                disabled={selectedIds.length === 0}
-                onClick={() => handleBatchSetPlatforms('vk')}
-                className="inline-flex h-9 items-center gap-1.5 rounded-md border border-[#BBF7D0] bg-white px-3 text-xs font-semibold text-[#15803D] transition-colors hover:bg-[#F0FDF4] disabled:cursor-not-allowed disabled:opacity-50 dark:border-emerald-900/70 dark:bg-slate-800 dark:text-emerald-300 dark:hover:bg-emerald-950/50"
-              >
-                В VK
-              </button>
-              <button
-                type="button"
-                disabled={selectedIds.length === 0}
-                onClick={() => handleBatchSetPlatforms('both')}
-                className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[#1D4ED8] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#1E40AF] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-blue-600 dark:hover:bg-blue-500"
-              >
-                В TG и VK
-              </button>
+              {activeNetworks.map((net) => (
+                <button
+                  key={net.id}
+                  type="button"
+                  disabled={selectedIds.length === 0}
+                  onClick={() => handleBatchSetPlatforms(net.id)}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-md border border-[#BBF7D0] bg-white px-3 text-xs font-semibold text-[#15803D] transition-colors hover:bg-[#F0FDF4] disabled:cursor-not-allowed disabled:opacity-50 dark:border-emerald-900/70 dark:bg-slate-800 dark:text-emerald-300 dark:hover:bg-emerald-950/50"
+                >
+                  В {net.label}
+                </button>
+              ))}
+              {activeNetworks.length > 1 && (
+                <button
+                  type="button"
+                  disabled={selectedIds.length === 0}
+                  onClick={() => handleBatchSetPlatforms('all')}
+                  className="kadr-btn-primary inline-flex h-9 items-center gap-1.5 rounded-md bg-[#1D4ED8] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#1E40AF] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Во все ({activeNetworks.length})
+                </button>
+              )}
               <button
                 type="button"
                 disabled={selectedIds.length === 0}
@@ -1299,176 +1651,16 @@ export default function App() {
           </div>
         )}
 
-        <section className="mt-6" aria-label={currentTabInfo.fullTitle}>
-          {activeTab === 'history' ? (
-            <PublishedHistoryList
-              items={filteredHistory}
-              canEdit={canEdit}
-              onRemove={handleRemoveHistoryEntry}
-            />
-          ) : filteredVideos.length === 0 ? (
-            <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[#CBD5E1] bg-white px-6 py-16 text-center dark:border-slate-800 dark:bg-slate-900">
-              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#F1F5F9] text-[#64748B] dark:bg-slate-800 dark:text-slate-400">
-                <Film className="h-6 w-6" />
-              </div>
-              <h2 className="mt-4 text-base font-semibold text-[#0F172A] dark:text-slate-100">
-                {videos.length === 0
-                  ? 'В хабе пока нет видео'
-                  : hasFilters
-                    ? 'По вашему запросу ничего не найдено'
-                    : activeTab === 'unpublished'
-                      ? 'Все видео уже выложены'
-                      : activeTab === 'published'
-                        ? 'Выложенных видео пока нет'
-                        : 'Список пуст'}
-              </h2>
-              <p className="mt-1.5 max-w-md text-sm text-[#64748B] dark:text-slate-400">
-                {videos.length === 0
-                  ? 'Загрузите файл с устройства или добавьте ссылку на ролик — хаб сохранит дату добавления, текст поста и поможет выложить его в паблик.'
-                  : hasFilters
-                    ? 'Попробуйте изменить поисковый запрос или выбрать другую площадку.'
-                    : activeTab === 'unpublished'
-                      ? 'Добавьте новый ролик или переключитесь во вкладку «Выложенные», чтобы управлять опубликованными видео.'
-                      : 'Когда вы выложите ролик из хаба или отметите его вручную, он появится здесь с датой публикации.'}
-              </p>
-
-              <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
-                {hasFilters && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearchQuery('');
-                      setPublishFilter('all');
-                    }}
-                    className="h-10 rounded-md border border-[#E4E7EC] bg-white px-4 text-sm font-medium text-[#334155] hover:bg-[#F8FAFC] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                  >
-                    Сбросить фильтры
-                  </button>
-                )}
-                {canEdit && (activeTab !== 'published' || videos.length === 0) && (
-                  <button
-                    type="button"
-                    onClick={handleOpenAdd}
-                    className="inline-flex h-10 items-center gap-2 rounded-md bg-[#1D4ED8] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#1E40AF] dark:bg-blue-600 dark:hover:bg-blue-500"
-                  >
-                    <Plus className="h-4 w-4" />
-                    Добавить первое видео
-                  </button>
-                )}
-              </div>
-            </div>
-          ) : viewMode === 'grid' ? (
-            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-              {filteredVideos.map((video) => (
-                <VideoCard
-                  key={video.id}
-                  video={video}
-                  viewMode="grid"
-                  canEdit={canEdit}
-                  selectionMode={selectionMode}
-                  isSelected={selectedIds.includes(video.id)}
-                  onToggleSelect={handleToggleSelectVideo}
-                  onPlay={(v) => setPlayingVideoId(v.id)}
-                  onPublish={(v) => setPublishingVideoId(v.id)}
-                  onTogglePlatform={handleTogglePlatform}
-                  onEdit={(v) => {
-                    setEditingVideo(v);
-                    setIsFormOpen(true);
-                  }}
-                  onDelete={(v) => setDeleteTarget(v)}
-                />
-              ))}
-            </div>
-          ) : viewMode === 'compact' ? (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-              {filteredVideos.map((video) => (
-                <VideoCard
-                  key={video.id}
-                  video={video}
-                  viewMode="compact"
-                  canEdit={canEdit}
-                  selectionMode={selectionMode}
-                  isSelected={selectedIds.includes(video.id)}
-                  onToggleSelect={handleToggleSelectVideo}
-                  onPlay={(v) => setPlayingVideoId(v.id)}
-                  onPublish={(v) => setPublishingVideoId(v.id)}
-                  onTogglePlatform={handleTogglePlatform}
-                  onEdit={(v) => {
-                    setEditingVideo(v);
-                    setIsFormOpen(true);
-                  }}
-                  onDelete={(v) => setDeleteTarget(v)}
-                />
-              ))}
-            </div>
-          ) : viewMode === 'table' ? (
-            <div className="overflow-hidden rounded-[10px] border border-[#E4E7EC] bg-white dark:border-slate-800 dark:bg-slate-900">
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left">
-                  <thead>
-                    <tr className="border-b border-[#E4E7EC] bg-[#F8FAFC] text-[11px] font-semibold tracking-wide text-[#64748B] uppercase dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
-                      {selectionMode && <th className="w-10 py-2.5 pr-1 pl-3.5" aria-label="Выбор" />}
-                      <th className="py-2.5 pr-3 pl-4">Видео</th>
-                      <th className="px-3 py-2.5">Telegram</th>
-                      <th className="px-3 py-2.5">VK</th>
-                      <th className="px-3 py-2.5">Длина</th>
-                      <th className="px-3 py-2.5">Размер</th>
-                      <th className="px-3 py-2.5">Добавлено</th>
-                      {canEdit && <th className="py-2.5 pr-4 pl-2 text-right">Действия</th>}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredVideos.map((video) => (
-                      <VideoTableRow
-                        key={video.id}
-                        video={video}
-                        canEdit={canEdit}
-                        selectionMode={selectionMode}
-                        isSelected={selectedIds.includes(video.id)}
-                        onToggleSelect={handleToggleSelectVideo}
-                        onPlay={(v) => setPlayingVideoId(v.id)}
-                        onPublish={(v) => setPublishingVideoId(v.id)}
-                        onTogglePlatform={handleTogglePlatform}
-                        onEdit={(v) => {
-                          setEditingVideo(v);
-                          setIsFormOpen(true);
-                        }}
-                        onDelete={(v) => setDeleteTarget(v)}
-                      />
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          ) : (
-            <div className="overflow-hidden rounded-[10px] border border-[#E4E7EC] bg-white dark:border-slate-800 dark:bg-slate-900">
-              {filteredVideos.map((video) => (
-                <VideoCard
-                  key={video.id}
-                  video={video}
-                  viewMode="list"
-                  canEdit={canEdit}
-                  selectionMode={selectionMode}
-                  isSelected={selectedIds.includes(video.id)}
-                  onToggleSelect={handleToggleSelectVideo}
-                  onPlay={(v) => setPlayingVideoId(v.id)}
-                  onPublish={(v) => setPublishingVideoId(v.id)}
-                  onTogglePlatform={handleTogglePlatform}
-                  onEdit={(v) => {
-                    setEditingVideo(v);
-                    setIsFormOpen(true);
-                  }}
-                  onDelete={(v) => setDeleteTarget(v)}
-                />
-              ))}
-            </div>
-          )}
-        </section>
+        {/* Customizable page block order */}
+        {customization.blockOrder.map((blockId) =>
+          blockId === 'content' ? renderContentSection() : renderBlock(blockId),
+        )}
       </main>
 
       <VideoFormModal
         isOpen={isFormOpen}
         editingVideo={editingVideo}
+        networks={activeNetworks}
         existingVideos={videos}
         publishedHistory={publishedHistory}
         onClose={() => {
@@ -1481,6 +1673,7 @@ export default function App() {
 
       <VideoPlayerModal
         video={playingVideo}
+        networks={activeNetworks}
         canEdit={canEdit}
         onClose={() => setPlayingVideoId(null)}
         onPublish={(v) => setPublishingVideoId(v.id)}
@@ -1495,10 +1688,21 @@ export default function App() {
 
       <PublishModal
         video={publishingVideo}
+        networks={activeNetworks}
         onClose={() => setPublishingVideoId(null)}
         onSetPlatformPublished={handleSetPlatformPublished}
-        onSetBothPublished={handleSetBothPlatforms}
+        onSetAllPublished={handleSetAllPlatforms}
         onDeleteAfterPublish={handleDeleteConfirmed}
+        onOpenSettings={() => setOwnerModal({ open: true, mode: 'settings' })}
+      />
+
+      <CustomizationModal
+        isOpen={isCustomizationOpen}
+        customization={customization}
+        networks={activeNetworks}
+        onClose={() => setIsCustomizationOpen(false)}
+        onChangeCustomization={setCustomization}
+        onReorderNetworks={handleReorderNetworks}
       />
 
       <ConfirmDeleteModal

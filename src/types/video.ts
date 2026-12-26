@@ -2,12 +2,15 @@ export type VideoSourceType = 'file' | 'url';
 
 export type VideoStatus = 'draft' | 'published';
 
-export type VideoPlatform = 'telegram' | 'vk';
+export type VideoPlatform = string;
 
-export interface PlatformPublishMap {
-  telegram: string | null;
-  vk: string | null;
+export interface SocialNetwork {
+  id: string; // slug id e.g. 'telegram', 'vk', 'youtube', 'tiktok', or custom
+  label: string; // Display name e.g. 'Telegram', 'YouTube'
+  shortLabel: string; // Compact badge label e.g. 'TG', 'VK', 'YT'
 }
+
+export type PlatformPublishMap = Record<string, string | null>;
 
 export type HubTab =
   | 'all'
@@ -56,17 +59,51 @@ export type ThemeMode = 'light' | 'dark' | 'system';
 
 export interface HubSettings {
   publicChannelName: string;
-  publicChannelUrl: string; // VK link
-  telegramChannelUrl: string; // Telegram link
+  publicChannelUrl: string;
+  telegramChannelUrl: string;
   ownerPinHash: string | null;
   locked: boolean;
   theme: ThemeMode;
+  socialNetworks: SocialNetwork[];
 }
 
-export const PLATFORM_LABELS: Record<VideoPlatform, string> = {
-  telegram: 'Telegram',
-  vk: 'VK',
-};
+export const MAX_SOCIAL_NETWORKS = 12;
+
+export const PRESET_SOCIAL_NETWORKS: SocialNetwork[] = [
+  { id: 'telegram', label: 'Telegram', shortLabel: 'TG' },
+  { id: 'vk', label: 'VK', shortLabel: 'VK' },
+  { id: 'youtube', label: 'YouTube', shortLabel: 'YT' },
+  { id: 'tiktok', label: 'TikTok', shortLabel: 'TT' },
+  { id: 'instagram', label: 'Instagram', shortLabel: 'IG' },
+  { id: 'rutube', label: 'Rutube', shortLabel: 'RT' },
+  { id: 'dzen', label: 'Дзен', shortLabel: 'ДЗ' },
+  { id: 'ok', label: 'Одноклассники', shortLabel: 'OK' },
+];
+
+export const DEFAULT_SOCIAL_NETWORKS: SocialNetwork[] = [
+  { id: 'telegram', label: 'Telegram', shortLabel: 'TG' },
+  { id: 'vk', label: 'VK', shortLabel: 'VK' },
+];
+
+export const PLATFORM_LABELS: Record<string, string> = Object.fromEntries(
+  PRESET_SOCIAL_NETWORKS.map((n) => [n.id, n.label]),
+);
+
+export function getNetworkLabel(networks: SocialNetwork[], id: string): string {
+  return (
+    networks.find((n) => n.id === id)?.label ??
+    PLATFORM_LABELS[id] ??
+    id
+  );
+}
+
+export function getNetworkShortLabel(networks: SocialNetwork[], id: string): string {
+  const found = networks.find((n) => n.id === id);
+  if (found) return found.shortLabel;
+  const preset = PRESET_SOCIAL_NETWORKS.find((n) => n.id === id);
+  if (preset) return preset.shortLabel;
+  return id.slice(0, 3).toUpperCase();
+}
 
 export const TAB_LABELS: Record<HubTab, string> = {
   unpublished: 'Не выложенные',

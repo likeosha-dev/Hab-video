@@ -12,14 +12,14 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { VideoItem, VideoPlatform } from '../types/video';
-import { PLATFORM_LABELS } from '../types/video';
+import type { SocialNetwork, VideoItem, VideoPlatform } from '../types/video';
 import { getVideoBlob } from '../utils/videoDb';
 import {
   copyToClipboard,
   formatDateRu,
   formatFileSize,
   getPublishedPlatforms,
+  isPublishedAnywhere,
   isSafeHttpUrl,
   parseVideoUrl,
   triggerBlobDownload,
@@ -27,6 +27,7 @@ import {
 
 interface VideoPlayerModalProps {
   video: VideoItem | null;
+  networks: SocialNetwork[];
   canEdit: boolean;
   onClose: () => void;
   onPublish: (video: VideoItem) => void;
@@ -36,10 +37,9 @@ interface VideoPlayerModalProps {
   onDelete: (video: VideoItem) => void;
 }
 
-const PLATFORMS: VideoPlatform[] = ['telegram', 'vk'];
-
 export function VideoPlayerModal({
   video,
+  networks,
   canEdit,
   onClose,
   onPublish,
@@ -91,7 +91,8 @@ export function VideoPlayerModal({
   if (!video) return null;
 
   const platformMap = getPublishedPlatforms(video);
-  const allPublished = Boolean(platformMap.telegram && platformMap.vk);
+  const allPublished = networks.length > 0 && networks.every((n) => Boolean(platformMap[n.id]));
+  const anyPublished = isPublishedAnywhere(platformMap);
   const parsed = video.sourceType === 'url' ? parseVideoUrl(video.videoUrl) : null;
   const postText = [video.title, video.caption].filter(Boolean).join('\n\n');
 
@@ -214,46 +215,50 @@ export function VideoPlayerModal({
             {video.title}
           </h2>
 
-          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {PLATFORMS.map((p) => {
-              const date = platformMap[p];
-              const done = Boolean(date);
-              return (
-                <button
-                  key={p}
-                  type="button"
-                  disabled={!canEdit}
-                  onClick={() => onTogglePlatform(video, p)}
-                  title={
-                    canEdit
-                      ? done
-                        ? `Снять отметку для ${PLATFORM_LABELS[p]}`
-                        : `Отметить выложенным в ${PLATFORM_LABELS[p]}`
-                      : undefined
-                  }
-                  className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
-                    done
-                      ? 'border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D] dark:border-emerald-900/70 dark:bg-emerald-950/35 dark:text-emerald-300'
-                      : 'border-[#E4E7EC] bg-[#F8FAFC] text-[#475569] dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300'
-                  } ${canEdit ? 'hover:opacity-85' : 'cursor-default'}`}
-                >
-                  <span className="inline-flex items-center gap-1.5 font-semibold">
-                    {done ? (
-                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                    ) : (
-                      <Circle className="h-3.5 w-3.5 shrink-0 text-[#94A3B8] dark:text-slate-500" />
-                    )}
-                    {PLATFORM_LABELS[p]}: {done ? 'выложено' : 'не выложено'}
-                  </span>
-                  {date && (
-                    <span className="shrink-0 font-mono text-[11px] opacity-80 tabular-nums">
-                      {formatDateRu(date)}
+          {networks.length > 0 && (
+            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {networks.map((net) => {
+                const date = platformMap[net.id];
+                const done = Boolean(date);
+                return (
+                  <button
+                    key={net.id}
+                    type="button"
+                    disabled={!canEdit}
+                    onClick={() => onTogglePlatform(video, net.id)}
+                    title={
+                      canEdit
+                        ? done
+                          ? `Снять отметку для ${net.label}`
+                          : `Отметить выложенным в ${net.label}`
+                        : undefined
+                    }
+                    className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
+                      done
+                        ? 'border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D] dark:border-emerald-900/70 dark:bg-emerald-950/35 dark:text-emerald-300'
+                        : 'border-[#E4E7EC] bg-[#F8FAFC] text-[#475569] dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300'
+                    } ${canEdit ? 'hover:opacity-85' : 'cursor-default'}`}
+                  >
+                    <span className="inline-flex items-center gap-1.5 font-semibold truncate">
+                      {done ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      ) : (
+                        <Circle className="h-3.5 w-3.5 shrink-0 text-[#94A3B8] dark:text-slate-500" />
+                      )}
+                      <span className="truncate">
+                        {net.label}: {done ? 'выложено' : 'не выложено'}
+                      </span>
                     </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+                    {date && (
+                      <span className="shrink-0 font-mono text-[11px] opacity-80 tabular-nums">
+                        {formatDateRu(date)}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {video.caption && (
             <div className="mt-4 rounded-lg border border-[#E4E7EC] bg-[#F8FAFC] p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
@@ -344,7 +349,7 @@ export function VideoPlayerModal({
                   className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[#1D4ED8] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#1E40AF] dark:bg-blue-600 dark:hover:bg-blue-500"
                 >
                   <Send className="h-3.5 w-3.5" />
-                  {allPublished ? 'Ссылки TG/VK' : platformMap.telegram || platformMap.vk ? 'Довыложить' : 'Выложить'}
+                  {allPublished ? 'Статус' : anyPublished ? 'Довыложить' : 'Выложить'}
                 </button>
 
                 <button

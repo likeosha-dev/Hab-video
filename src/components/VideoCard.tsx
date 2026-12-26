@@ -6,13 +6,15 @@ import {
   Send,
   Trash2,
 } from 'lucide-react';
-import type { VideoItem, VideoPlatform } from '../types/video';
+import type { SocialNetwork, VideoItem, VideoPlatform } from '../types/video';
 import {
   formatDateRu,
   formatDuration,
   formatFileSize,
+  formatPlatformSummaryRu,
   formatRelativeAgeRu,
   getPublishedPlatforms,
+  isPublishedAnywhere,
 } from '../utils/videoHelpers';
 import { VideoThumbnail } from './VideoThumbnail';
 
@@ -20,6 +22,7 @@ export type VideoViewMode = 'grid' | 'compact' | 'list' | 'table';
 
 interface VideoCardProps {
   video: VideoItem;
+  networks: SocialNetwork[];
   viewMode: Exclude<VideoViewMode, 'table'>;
   canEdit: boolean;
   selectionMode?: boolean;
@@ -32,38 +35,36 @@ interface VideoCardProps {
   onDelete: (video: VideoItem) => void;
 }
 
-const PLATFORMS: { id: VideoPlatform; shortLabel: string; fullLabel: string }[] = [
-  { id: 'telegram', shortLabel: 'TG', fullLabel: 'Telegram' },
-  { id: 'vk', shortLabel: 'VK', fullLabel: 'VK' },
-];
-
 function PlatformBadges({
   video,
+  networks,
   canEdit,
   onTogglePlatform,
 }: {
   video: VideoItem;
+  networks: SocialNetwork[];
   canEdit: boolean;
   onTogglePlatform: (video: VideoItem, platform: VideoPlatform) => void;
 }) {
   const map = getPublishedPlatforms(video);
+  if (networks.length === 0) return null;
 
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      {PLATFORMS.map((p) => {
-        const done = Boolean(map[p.id]);
+      {networks.map((net) => {
+        const done = Boolean(map[net.id]);
         const title = canEdit
           ? done
-            ? `Выложено в ${p.fullLabel} — нажмите, чтобы снять отметку`
-            : `Не выложено в ${p.fullLabel} — нажмите, чтобы отметить`
+            ? `Выложено в ${net.label} — нажмите, чтобы снять отметку`
+            : `Не выложено в ${net.label} — нажмите, чтобы отметить`
           : done
-            ? `Выложено в ${p.fullLabel}`
-            : `Не выложено в ${p.fullLabel}`;
+            ? `Выложено в ${net.label}`
+            : `Не выложено в ${net.label}`;
 
         if (!canEdit) {
           return (
             <span
-              key={p.id}
+              key={net.id}
               title={title}
               className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold ${
                 done
@@ -72,18 +73,18 @@ function PlatformBadges({
               }`}
             >
               {done ? <CheckCircle2 className="h-3 w-3" /> : <Circle className="h-3 w-3" />}
-              {p.shortLabel}
+              {net.shortLabel}
             </span>
           );
         }
 
         return (
           <button
-            key={p.id}
+            key={net.id}
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              onTogglePlatform(video, p.id);
+              onTogglePlatform(video, net.id);
             }}
             title={title}
             className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold transition-colors ${
@@ -93,7 +94,7 @@ function PlatformBadges({
             }`}
           >
             {done ? <CheckCircle2 className="h-3 w-3" /> : <Circle className="h-3 w-3" />}
-            {p.shortLabel}: {done ? 'да' : 'нет'}
+            {net.shortLabel}: {done ? 'да' : 'нет'}
           </button>
         );
       })}
@@ -103,6 +104,7 @@ function PlatformBadges({
 
 export function VideoCard({
   video,
+  networks,
   viewMode,
   canEdit,
   selectionMode = false,
@@ -115,18 +117,12 @@ export function VideoCard({
   onDelete,
 }: VideoCardProps) {
   const map = getPublishedPlatforms(video);
-  const bothDone = Boolean(map.telegram && map.vk);
-  const anyDone = Boolean(map.telegram || map.vk);
+  const allDone = networks.length > 0 && networks.every((n) => Boolean(map[n.id]));
+  const anyDone = isPublishedAnywhere(map);
   const ageLabel = formatRelativeAgeRu(video.addedAt);
   const sizeLabel = formatFileSize(video.fileSize);
 
-  const summaryStatus = bothDone
-    ? 'TG и VK'
-    : map.telegram
-      ? 'только TG'
-      : map.vk
-        ? 'только VK'
-        : 'Не выложено';
+  const summaryStatus = formatPlatformSummaryRu(map, networks) || 'Не выложено';
 
   const handlePrimaryAction = () => {
     if (selectionMode && onToggleSelect) {
@@ -173,7 +169,12 @@ export function VideoCard({
 
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <PlatformBadges video={video} canEdit={canEdit} onTogglePlatform={onTogglePlatform} />
+            <PlatformBadges
+              video={video}
+              networks={networks}
+              canEdit={canEdit}
+              onTogglePlatform={onTogglePlatform}
+            />
             {sizeLabel && (
               <span className="font-mono text-[#64748B] tabular-nums dark:text-slate-400">{sizeLabel}</span>
             )}
@@ -214,10 +215,10 @@ export function VideoCard({
             <button
               type="button"
               onClick={() => onPublish(video)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[#1D4ED8] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#1E40AF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap shrink-0"
+              className="kadr-btn-primary inline-flex h-9 items-center gap-1.5 rounded-md bg-[#1D4ED8] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#1E40AF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap shrink-0"
             >
               <Send className="h-3.5 w-3.5" />
-              {bothDone ? 'Статус' : 'Выложить'}
+              {allDone ? 'Статус' : 'Выложить'}
             </button>
 
             <button
@@ -248,11 +249,11 @@ export function VideoCard({
     return (
       <article
         onClick={selectionMode ? handlePrimaryAction : undefined}
-        className={`relative flex flex-col overflow-hidden rounded-lg border transition-colors duration-150 ${
+        className={`kadr-card relative flex flex-col overflow-hidden rounded-lg border transition-colors duration-150 ${
           selectionMode ? 'cursor-pointer' : ''
         } ${
           isSelected
-            ? 'border-[#1D4ED8] bg-[#EFF6FF]/40 ring-2 ring-[#1D4ED8]/20 dark:border-blue-500 dark:bg-blue-950/30 dark:ring-blue-500/20'
+            ? 'kadr-selected border-[#1D4ED8] bg-[#EFF6FF]/40 ring-2 ring-[#1D4ED8]/20 dark:border-blue-500 dark:bg-blue-950/30 dark:ring-blue-500/20'
             : 'border-[#E4E7EC] bg-white hover:border-[#CBD5E1] dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700'
         }`}
       >
@@ -291,7 +292,12 @@ export function VideoCard({
           </button>
 
           <div className="mt-auto flex items-center justify-between gap-1.5 pt-0.5">
-            <PlatformBadges video={video} canEdit={canEdit} onTogglePlatform={onTogglePlatform} />
+            <PlatformBadges
+              video={video}
+              networks={networks}
+              canEdit={canEdit}
+              onTogglePlatform={onTogglePlatform}
+            />
             {canEdit && (
               <button
                 type="button"
@@ -300,11 +306,11 @@ export function VideoCard({
                   onPublish(video);
                 }}
                 aria-label={`Выложить «${video.title}»`}
-                title={bothDone ? 'Изменить статус' : 'Выложить'}
+                title={allDone ? 'Изменить статус' : 'Выложить'}
                 className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors ${
-                  bothDone
+                  allDone
                     ? 'border border-[#E4E7EC] bg-white text-[#475569] hover:bg-[#F8FAFC] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                    : 'bg-[#1D4ED8] text-white hover:bg-[#1E40AF] dark:bg-blue-600 dark:hover:bg-blue-500'
+                    : 'kadr-btn-primary bg-[#1D4ED8] text-white hover:bg-[#1E40AF] dark:bg-blue-600 dark:hover:bg-blue-500'
                 }`}
               >
                 <Send className="h-3 w-3" />
@@ -319,11 +325,11 @@ export function VideoCard({
   return (
     <article
       onClick={selectionMode ? handlePrimaryAction : undefined}
-      className={`relative flex flex-col overflow-hidden rounded-[10px] border transition-colors duration-150 ${
+      className={`kadr-card relative flex flex-col overflow-hidden rounded-[10px] border transition-colors duration-150 ${
         selectionMode ? 'cursor-pointer' : ''
       } ${
         isSelected
-          ? 'border-[#1D4ED8] bg-[#EFF6FF]/40 ring-2 ring-[#1D4ED8]/20 dark:border-blue-500 dark:bg-blue-950/30 dark:ring-blue-500/20'
+          ? 'kadr-selected border-[#1D4ED8] bg-[#EFF6FF]/40 ring-2 ring-[#1D4ED8]/20 dark:border-blue-500 dark:bg-blue-950/30 dark:ring-blue-500/20'
           : 'border-[#E4E7EC] bg-white hover:border-[#CBD5E1] dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700'
       }`}
     >
@@ -351,7 +357,12 @@ export function VideoCard({
 
       <div className="flex flex-1 flex-col p-4">
         <div className="flex items-center justify-between gap-2 text-xs">
-          <PlatformBadges video={video} canEdit={canEdit} onTogglePlatform={onTogglePlatform} />
+          <PlatformBadges
+            video={video}
+            networks={networks}
+            canEdit={canEdit}
+            onTogglePlatform={onTogglePlatform}
+          />
           {sizeLabel && (
             <span className="truncate font-mono text-[#64748B] tabular-nums dark:text-slate-400">
               {sizeLabel}
@@ -391,30 +402,34 @@ export function VideoCard({
               {formatDateRu(video.addedAt)}
             </span>
           </div>
-          <div className="flex items-center justify-between gap-2 text-[#64748B] dark:text-slate-400">
-            <span>Telegram</span>
-            <span
-              className={`font-mono ${
-                map.telegram
-                  ? 'text-[#15803D] dark:text-emerald-400'
-                  : 'text-[#94A3B8] dark:text-slate-500'
-              }`}
-            >
-              {map.telegram ? formatDateRu(map.telegram, false) : 'Не выложено'}
-            </span>
-          </div>
-          <div className="flex items-center justify-between gap-2 text-[#64748B] dark:text-slate-400">
-            <span>VK</span>
-            <span
-              className={`font-mono ${
-                map.vk
-                  ? 'text-[#15803D] dark:text-emerald-400'
-                  : 'text-[#94A3B8] dark:text-slate-500'
-              }`}
-            >
-              {map.vk ? formatDateRu(map.vk, false) : 'Не выложено'}
-            </span>
-          </div>
+          {networks.slice(0, 4).map((net) => {
+            const date = map[net.id];
+            return (
+              <div
+                key={net.id}
+                className="flex items-center justify-between gap-2 text-[#64748B] dark:text-slate-400"
+              >
+                <span className="truncate">{net.label}</span>
+                <span
+                  className={`shrink-0 font-mono ${
+                    date
+                      ? 'text-[#15803D] dark:text-emerald-400'
+                      : 'text-[#94A3B8] dark:text-slate-500'
+                  }`}
+                >
+                  {date ? formatDateRu(date, false) : 'Не выложено'}
+                </span>
+              </div>
+            );
+          })}
+          {networks.length > 4 && (
+            <div className="flex items-center justify-between gap-2 text-[#64748B] dark:text-slate-400">
+              <span>Ещё площадок: {networks.length - 4}</span>
+              <span className="font-mono">
+                {networks.slice(4).filter((n) => Boolean(map[n.id])).length}/{networks.length - 4}
+              </span>
+            </div>
+          )}
         </div>
 
         {canEdit && (
@@ -423,13 +438,13 @@ export function VideoCard({
               type="button"
               onClick={() => onPublish(video)}
               className={`inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] whitespace-nowrap ${
-                bothDone
+                allDone
                   ? 'border border-[#E4E7EC] bg-white text-[#334155] hover:bg-[#F8FAFC] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
-                  : 'bg-[#1D4ED8] text-white hover:bg-[#1E40AF] dark:bg-blue-600 dark:hover:bg-blue-500'
+                  : 'kadr-btn-primary bg-[#1D4ED8] text-white hover:bg-[#1E40AF] dark:bg-blue-600 dark:hover:bg-blue-500'
               }`}
             >
               <Send className="h-3.5 w-3.5 shrink-0" />
-              {bothDone ? 'Статус' : anyDone ? 'Довыложить' : 'Выложить'}
+              {allDone ? 'Статус' : anyDone ? 'Довыложить' : 'Выложить'}
             </button>
 
             <button
@@ -460,6 +475,7 @@ export function VideoCard({
 
 interface VideoTableRowProps {
   video: VideoItem;
+  networks: SocialNetwork[];
   canEdit: boolean;
   selectionMode?: boolean;
   isSelected?: boolean;
@@ -473,6 +489,7 @@ interface VideoTableRowProps {
 
 export function VideoTableRow({
   video,
+  networks,
   canEdit,
   selectionMode = false,
   isSelected = false,
@@ -484,7 +501,7 @@ export function VideoTableRow({
   onDelete,
 }: VideoTableRowProps) {
   const map = getPublishedPlatforms(video);
-  const bothDone = Boolean(map.telegram && map.vk);
+  const allDone = networks.length > 0 && networks.every((n) => Boolean(map[n.id]));
   const durationLabel = formatDuration(video.durationSec);
   const sizeLabel = formatFileSize(video.fileSize);
 
@@ -496,10 +513,9 @@ export function VideoTableRow({
     }
   };
 
-  const renderPlatformCell = (platform: VideoPlatform) => {
-    const date = map[platform];
+  const renderPlatformCell = (net: SocialNetwork) => {
+    const date = map[net.id];
     const done = Boolean(date);
-    const label = platform === 'telegram' ? 'Telegram' : 'VK';
     if (!canEdit) {
       return (
         <span
@@ -520,9 +536,9 @@ export function VideoTableRow({
         type="button"
         onClick={(e) => {
           e.stopPropagation();
-          onTogglePlatform(video, platform);
+          onTogglePlatform(video, net.id);
         }}
-        title={done ? `Снять отметку для ${label}` : `Отметить выложенным в ${label}`}
+        title={done ? `Снять отметку для ${net.label}` : `Отметить выложенным в ${net.label}`}
         className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold transition-colors whitespace-nowrap ${
           done
             ? 'bg-[#F0FDF4] text-[#15803D] hover:bg-[#DCFCE7] dark:bg-emerald-950/50 dark:text-emerald-400 dark:hover:bg-emerald-950/80'
@@ -592,8 +608,11 @@ export function VideoTableRow({
         </div>
       </td>
 
-      <td className="px-3 py-2.5 align-middle">{renderPlatformCell('telegram')}</td>
-      <td className="px-3 py-2.5 align-middle">{renderPlatformCell('vk')}</td>
+      {networks.map((net) => (
+        <td key={net.id} className="px-3 py-2.5 align-middle">
+          {renderPlatformCell(net)}
+        </td>
+      ))}
 
       <td className="px-3 py-2.5 align-middle font-mono text-xs text-[#475569] tabular-nums whitespace-nowrap dark:text-slate-300">
         {durationLabel || '—'}
@@ -616,16 +635,16 @@ export function VideoTableRow({
                 e.stopPropagation();
                 onPublish(video);
               }}
-              title={bothDone ? 'Изменить статус' : 'Выложить'}
+              title={allDone ? 'Изменить статус' : 'Выложить'}
               aria-label={`Выложить «${video.title}»`}
               className={`inline-flex h-8 items-center gap-1 rounded-md px-2.5 text-[11px] font-semibold transition-colors ${
-                bothDone
+                allDone
                   ? 'border border-[#E4E7EC] bg-white text-[#334155] hover:bg-[#F8FAFC] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
-                  : 'bg-[#1D4ED8] text-white hover:bg-[#1E40AF] dark:bg-blue-600 dark:hover:bg-blue-500'
+                  : 'kadr-btn-primary bg-[#1D4ED8] text-white hover:bg-[#1E40AF] dark:bg-blue-600 dark:hover:bg-blue-500'
               }`}
             >
               <Send className="h-3 w-3" />
-              {bothDone ? 'Статус' : 'Выложить'}
+              {allDone ? 'Статус' : 'Выложить'}
             </button>
             <button
               type="button"

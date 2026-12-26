@@ -61,6 +61,10 @@
           "enum": ["light", "dark", "system"],
           "description": "Preferred UI color theme."
         },
+        "socialNetworks": {
+          "type": "array",
+          "description": "Up to 12 configured social network entries ({ id, label, shortLabel })."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
@@ -127,8 +131,10 @@
         },
         "platform": {
           "type": "string",
-          "enum": ["telegram", "vk"],
-          "description": "Target publishing app."
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Primary target social network ID."
         },
         "tags": {
           "type": "array",
@@ -151,7 +157,7 @@
         },
         "publishedPlatforms": {
           "type": "object",
-          "description": "Per-platform ISO publish timestamps for telegram and vk (null if not yet published there)."
+          "description": "Per-network ISO publish timestamps keyed by social network ID (null if not yet published there; max 12 keys)."
         },
         "publicUrl": {
           "type": "string",
@@ -232,7 +238,7 @@
         },
         "publishedPlatforms": {
           "type": "object",
-          "description": "Per-platform ISO publish timestamps for telegram and vk (null if not published there)."
+          "description": "Per-network ISO publish timestamps keyed by social network ID (null if not published there; max 12 keys)."
         },
         "publishedAt": {
           "type": "string",
