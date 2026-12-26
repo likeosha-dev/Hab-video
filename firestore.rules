@@ -20,6 +20,13 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidHandleId(handleId) {
+      return handleId is string &&
+        handleId.size() >= 3 &&
+        handleId.size() <= 40 &&
+        handleId.matches('^[a-z0-9._\\-]+$');
+    }
+
     function isOwner(userId) {
       return isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
     }
@@ -106,13 +113,69 @@ service cloud.firestore {
       );
     }
 
+    function isValidPermissionsMap(perms) {
+      return perms is map &&
+        perms.keys().hasAll([
+          'canUpload',
+          'canDownload',
+          'canMarkStatus',
+          'canEdit',
+          'canDelete',
+          'canInvite'
+        ]) &&
+        perms.keys().hasOnly([
+          'canUpload',
+          'canDownload',
+          'canMarkStatus',
+          'canEdit',
+          'canDelete',
+          'canInvite'
+        ]) &&
+        perms.canUpload is bool &&
+        perms.canDownload is bool &&
+        perms.canMarkStatus is bool &&
+        perms.canEdit is bool &&
+        perms.canDelete is bool &&
+        perms.canInvite is bool;
+    }
+
+    // ===== Group Membership Helpers =====
+    function groupDocExists(groupId) {
+      return exists(/databases/$(database)/documents/groups/$(groupId));
+    }
+
+    function isGroupOwner(groupId) {
+      return isVerifiedUser() &&
+        groupDocExists(groupId) &&
+        get(/databases/$(database)/documents/groups/$(groupId)).data.ownerId == request.auth.uid;
+    }
+
+    function isGroupMember(groupId) {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid));
+    }
+
+    function memberPermissions(groupId) {
+      return get(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid)).data.permissions;
+    }
+
+    function canDelegatePermissions(groupId, targetPerms) {
+      return (!targetPerms.canUpload || memberPermissions(groupId).canUpload == true) &&
+        (!targetPerms.canDownload || memberPermissions(groupId).canDownload == true) &&
+        (!targetPerms.canMarkStatus || memberPermissions(groupId).canMarkStatus == true) &&
+        (!targetPerms.canEdit || memberPermissions(groupId).canEdit == true) &&
+        (!targetPerms.canDelete || memberPermissions(groupId).canDelete == true) &&
+        (!targetPerms.canInvite || memberPermissions(groupId).canInvite == true);
+    }
+
     // ===== Entity Validation Blueprints =====
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'displayName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'handle', 'createdAt', 'updatedAt']) &&
         data.uid is string && data.uid.size() <= 128 && data.uid == userId &&
         data.uid == request.auth.uid &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        (!('handle' in data) || data.handle == null || (data.handle is string && data.handle.size() >= 3 && data.handle.size() <= 40 && isValidHandleId(data.handle.lower()))) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp && data.updatedAt == request.time;
     }
@@ -226,6 +289,220 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidUserHandle(data, handleId) {
+      return data.keys().hasAll(['uid', 'handle', 'handleLower', 'displayName', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'handle', 'handleLower', 'displayName', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        data.handle is string && data.handle.size() >= 3 && data.handle.size() <= 40 &&
+        data.handle.lower() == handleId &&
+        isValidHandleId(data.handleLower) &&
+        data.handleLower == handleId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidGroupRef(data, userId, groupId) {
+      return data.keys().hasAll(['uid', 'groupId', 'name', 'role', 'ownerId', 'joinedAt']) &&
+        data.keys().hasOnly(['uid', 'groupId', 'name', 'role', 'ownerId', 'joinedAt']) &&
+        isValidId(data.uid) && data.uid == userId &&
+        isValidId(data.groupId) && data.groupId == groupId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.role is string && data.role in ['owner', 'member'] &&
+        isValidId(data.ownerId) &&
+        data.joinedAt is timestamp;
+    }
+
+    function isValidVideoGroup(data, groupId) {
+      return data.keys().hasAll([
+          'groupId',
+          'name',
+          'ownerId',
+          'ownerName',
+          'kdfSalt',
+          'keyCheck',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'groupId',
+          'name',
+          'ownerId',
+          'ownerName',
+          'kdfSalt',
+          'keyCheck',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.groupId) && data.groupId == groupId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        isValidId(data.ownerId) &&
+        data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 100 &&
+        data.kdfSalt is string && data.kdfSalt.size() >= 16 && data.kdfSalt.size() <= 64 &&
+        data.keyCheck is string && data.keyCheck.size() >= 20 && data.keyCheck.size() <= 300 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidGroupMember(data, groupId, memberId) {
+      return data.keys().hasAll([
+          'uid',
+          'groupId',
+          'displayName',
+          'handle',
+          'role',
+          'permissions',
+          'joinedAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'groupId',
+          'displayName',
+          'handle',
+          'role',
+          'permissions',
+          'inviteId',
+          'joinedAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.uid) && data.uid == memberId &&
+        isValidId(data.groupId) && data.groupId == groupId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.handle is string && data.handle.size() >= 3 && data.handle.size() <= 40 && isValidHandleId(data.handle.lower()) &&
+        data.role is string && data.role in ['owner', 'member'] &&
+        isValidPermissionsMap(data.permissions) &&
+        isValidOptionalString(data, 'inviteId', 128) &&
+        data.joinedAt is timestamp &&
+        data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidGroupInvite(data) {
+      return data.keys().hasAll([
+          'groupId',
+          'groupName',
+          'groupOwnerId',
+          'fromUid',
+          'fromName',
+          'fromHandle',
+          'toUid',
+          'toHandle',
+          'kdfSalt',
+          'keyCheck',
+          'permissions',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'groupId',
+          'groupName',
+          'groupOwnerId',
+          'fromUid',
+          'fromName',
+          'fromHandle',
+          'toUid',
+          'toHandle',
+          'kdfSalt',
+          'keyCheck',
+          'permissions',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.groupId) &&
+        data.groupName is string && data.groupName.size() >= 1 && data.groupName.size() <= 80 &&
+        isValidId(data.groupOwnerId) &&
+        isValidId(data.fromUid) &&
+        data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 100 &&
+        data.fromHandle is string && data.fromHandle.size() >= 3 && data.fromHandle.size() <= 40 && isValidHandleId(data.fromHandle.lower()) &&
+        isValidId(data.toUid) &&
+        data.toHandle is string && data.toHandle.size() >= 3 && data.toHandle.size() <= 40 && isValidHandleId(data.toHandle.lower()) &&
+        data.kdfSalt is string && data.kdfSalt.size() >= 16 && data.kdfSalt.size() <= 64 &&
+        data.keyCheck is string && data.keyCheck.size() >= 20 && data.keyCheck.size() <= 300 &&
+        isValidPermissionsMap(data.permissions) &&
+        data.status is string && data.status in ['pending', 'accepted', 'declined'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidGroupVideoRecord(data, groupId) {
+      return data.keys().hasAll([
+          'groupId',
+          'uploaderId',
+          'updatedBy',
+          'encryptedMeta',
+          'encryptedStatus',
+          'chunkCount',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'groupId',
+          'uploaderId',
+          'updatedBy',
+          'encryptedMeta',
+          'encryptedStatus',
+          'chunkCount',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.groupId) && data.groupId == groupId &&
+        isValidId(data.uploaderId) &&
+        isValidId(data.updatedBy) &&
+        data.encryptedMeta is string && data.encryptedMeta.size() >= 24 && data.encryptedMeta.size() <= 140000 &&
+        data.encryptedStatus is string && data.encryptedStatus.size() >= 24 && data.encryptedStatus.size() <= 24000 &&
+        data.chunkCount is int && data.chunkCount >= 0 && data.chunkCount <= 60 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidGroupVideoChunk(data, groupId, videoId, chunkId) {
+      return data.keys().hasAll([
+          'groupId',
+          'videoId',
+          'chunkIndex',
+          'uploaderId',
+          'cipher',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'groupId',
+          'videoId',
+          'chunkIndex',
+          'uploaderId',
+          'cipher',
+          'createdAt'
+        ]) &&
+        isValidId(data.groupId) && data.groupId == groupId &&
+        isValidId(data.videoId) && data.videoId == videoId &&
+        data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex < 60 &&
+        chunkId.matches('^(0|[1-9][0-9]?)$') &&
+        chunkId == string(data.chunkIndex) &&
+        isValidId(data.uploaderId) &&
+        data.cipher is string && data.cipher.size() >= 24 && data.cipher.size() <= 900000 &&
+        data.createdAt is timestamp;
+    }
+
+    // ===== Public Non-PII Кадр ID Directory =====
+    match /handles/{handleId} {
+      allow get: if isVerifiedUser() && isValidHandleId(handleId);
+      allow list: if false;
+      allow create: if isVerifiedUser() &&
+        isValidHandleId(handleId) &&
+        isValidUserHandle(incoming(), handleId);
+      allow update: if isVerifiedUser() &&
+        isValidHandleId(handleId) &&
+        isValidUserHandle(incoming(), handleId) &&
+        existing().uid == request.auth.uid &&
+        incoming().uid == existing().uid &&
+        incoming().handleLower == existing().handleLower &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['handle', 'displayName', 'updatedAt']);
+      allow delete: if isVerifiedUser() &&
+        isValidHandleId(handleId) &&
+        existing().uid == request.auth.uid;
+    }
+
     // ===== Parent Profile Document =====
     match /users/{userId} {
       allow get: if isOwner(userId);
@@ -237,7 +514,7 @@ service cloud.firestore {
         isValidUserProfile(incoming(), userId) &&
         incoming().uid == existing().uid &&
         incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'handle', 'updatedAt']);
       allow delete: if false;
 
       // ===== User Settings (preferences doc only) =====
@@ -321,6 +598,312 @@ service cloud.firestore {
           exists(/databases/$(database)/documents/users/$(userId));
         allow update: if false;
         allow delete: if isOwner(userId) && isValidId(historyId);
+      }
+
+      // ===== User Shared Group References =====
+      match /groupRefs/{groupId} {
+        allow get: if isOwner(userId) && isValidId(groupId);
+        allow list: if isOwner(userId) && existing().uid == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(groupId) &&
+          isValidGroupRef(incoming(), userId, groupId) &&
+          incoming().joinedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/groups/$(groupId)/members/$(userId)) &&
+          getAfter(/databases/$(database)/documents/groups/$(groupId)/members/$(userId)).data.role == incoming().role &&
+          getAfter(/databases/$(database)/documents/groups/$(groupId)).data.ownerId == incoming().ownerId;
+        allow update: if (
+          isOwner(userId) || isGroupOwner(groupId)
+        ) &&
+          isValidId(groupId) &&
+          isValidGroupRef(incoming(), userId, groupId) &&
+          incoming().uid == existing().uid &&
+          incoming().groupId == existing().groupId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().role == existing().role &&
+          incoming().joinedAt == existing().joinedAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name']);
+        allow delete: if (isOwner(userId) || isGroupOwner(groupId)) && isValidId(groupId);
+      }
+    }
+
+    // ===== Group Invitations =====
+    match /invites/{inviteId} {
+      allow get: if isVerifiedUser() &&
+        isValidId(inviteId) &&
+        (
+          existing().toUid == request.auth.uid ||
+          existing().fromUid == request.auth.uid ||
+          existing().groupOwnerId == request.auth.uid
+        );
+      allow list: if isVerifiedUser() &&
+        (
+          existing().toUid == request.auth.uid ||
+          existing().fromUid == request.auth.uid ||
+          existing().groupOwnerId == request.auth.uid
+        );
+      allow create: if isVerifiedUser() &&
+        isValidId(inviteId) &&
+        isValidGroupInvite(incoming()) &&
+        incoming().fromUid == request.auth.uid &&
+        incoming().toUid != request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        groupDocExists(incoming().groupId) &&
+        incoming().groupOwnerId == get(/databases/$(database)/documents/groups/$(incoming().groupId)).data.ownerId &&
+        incoming().kdfSalt == get(/databases/$(database)/documents/groups/$(incoming().groupId)).data.kdfSalt &&
+        incoming().keyCheck == get(/databases/$(database)/documents/groups/$(incoming().groupId)).data.keyCheck &&
+        (
+          isGroupOwner(incoming().groupId) ||
+          (
+            isGroupMember(incoming().groupId) &&
+            memberPermissions(incoming().groupId).canInvite == true &&
+            canDelegatePermissions(incoming().groupId, incoming().permissions)
+          )
+        );
+      allow update: if isVerifiedUser() &&
+        isValidId(inviteId) &&
+        isValidGroupInvite(incoming()) &&
+        existing().status == 'pending' &&
+        existing().toUid == request.auth.uid &&
+        incoming().status in ['accepted', 'declined'] &&
+        incoming().groupId == existing().groupId &&
+        incoming().groupName == existing().groupName &&
+        incoming().groupOwnerId == existing().groupOwnerId &&
+        incoming().fromUid == existing().fromUid &&
+        incoming().fromName == existing().fromName &&
+        incoming().fromHandle == existing().fromHandle &&
+        incoming().toUid == existing().toUid &&
+        incoming().toHandle == existing().toHandle &&
+        incoming().kdfSalt == existing().kdfSalt &&
+        incoming().keyCheck == existing().keyCheck &&
+        incoming().permissions == existing().permissions &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isVerifiedUser() &&
+        isValidId(inviteId) &&
+        (
+          existing().toUid == request.auth.uid ||
+          existing().fromUid == request.auth.uid ||
+          existing().groupOwnerId == request.auth.uid ||
+          isGroupOwner(existing().groupId)
+        );
+    }
+
+    // ===== Shared Encrypted Video Groups =====
+    match /groups/{groupId} {
+      allow get: if isVerifiedUser() &&
+        isValidId(groupId) &&
+        (existing().ownerId == request.auth.uid || isGroupMember(groupId));
+      allow list: if false;
+      allow create: if isVerifiedUser() &&
+        isValidId(groupId) &&
+        isValidVideoGroup(incoming(), groupId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        existsAfter(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid));
+      allow update: if isGroupOwner(groupId) &&
+        isValidId(groupId) &&
+        isValidVideoGroup(incoming(), groupId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().groupId == existing().groupId &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().kdfSalt == existing().kdfSalt &&
+        incoming().keyCheck == existing().keyCheck &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']);
+      allow delete: if isGroupOwner(groupId) && isValidId(groupId);
+
+      // ===== Group Members & Creator-Managed Permissions =====
+      match /members/{memberId} {
+        allow get: if isVerifiedUser() &&
+          isValidId(groupId) &&
+          isValidId(memberId) &&
+          (memberId == request.auth.uid || isGroupMember(groupId) || isGroupOwner(groupId));
+        allow list: if isVerifiedUser() &&
+          isValidId(groupId) &&
+          existing().groupId == groupId &&
+          (isGroupMember(groupId) || isGroupOwner(groupId));
+        allow create: if isVerifiedUser() &&
+          isValidId(groupId) &&
+          isValidId(memberId) &&
+          memberId == request.auth.uid &&
+          isValidGroupMember(incoming(), groupId, memberId) &&
+          incoming().joinedAt == request.time &&
+          (
+            // Case A: group creator creating initial owner record atomically with the group
+            (
+              incoming().role == 'owner' &&
+              getAfter(/databases/$(database)/documents/groups/$(groupId)).data.ownerId == request.auth.uid
+            ) ||
+            // Case B: invited user accepting a valid pending invite atomically
+            (
+              incoming().role == 'member' &&
+              groupDocExists(groupId) &&
+              ('inviteId' in incoming()) &&
+              isValidId(incoming().inviteId) &&
+              exists(/databases/$(database)/documents/invites/$(incoming().inviteId)) &&
+              get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.status == 'pending' &&
+              get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.toUid == request.auth.uid &&
+              get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.groupId == groupId &&
+              get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.permissions == incoming().permissions &&
+              (
+                get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.fromUid == get(/databases/$(database)/documents/groups/$(groupId)).data.ownerId ||
+                (
+                  exists(/databases/$(database)/documents/groups/$(groupId)/members/$(get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.fromUid)) &&
+                  get(/databases/$(database)/documents/groups/$(groupId)/members/$(get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.fromUid)).data.permissions.canInvite == true
+                )
+              ) &&
+              getAfter(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.status == 'accepted'
+            )
+          );
+        allow update: if isGroupOwner(groupId) &&
+          isValidId(groupId) &&
+          isValidId(memberId) &&
+          isValidGroupMember(incoming(), groupId, memberId) &&
+          existing().role == 'member' &&
+          incoming().uid == existing().uid &&
+          incoming().groupId == existing().groupId &&
+          incoming().role == existing().role &&
+          incoming().displayName == existing().displayName &&
+          incoming().handle == existing().handle &&
+          incoming().joinedAt == existing().joinedAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['permissions', 'updatedAt']);
+        allow delete: if isVerifiedUser() &&
+          isValidId(groupId) &&
+          isValidId(memberId) &&
+          (
+            (isGroupOwner(groupId) && memberId != request.auth.uid) ||
+            (memberId == request.auth.uid && existing().role == 'member')
+          );
+      }
+
+      // ===== Group Encrypted Videos =====
+      match /videos/{videoId} {
+        allow get: if isVerifiedUser() &&
+          isValidId(groupId) &&
+          isValidId(videoId) &&
+          (isGroupOwner(groupId) || isGroupMember(groupId));
+        allow list: if isVerifiedUser() &&
+          isValidId(groupId) &&
+          existing().groupId == groupId &&
+          (isGroupOwner(groupId) || isGroupMember(groupId));
+        allow create: if isVerifiedUser() &&
+          isValidId(groupId) &&
+          isValidId(videoId) &&
+          isValidGroupVideoRecord(incoming(), groupId) &&
+          incoming().uploaderId == request.auth.uid &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          groupDocExists(groupId) &&
+          (
+            isGroupOwner(groupId) ||
+            (isGroupMember(groupId) && memberPermissions(groupId).canUpload == true)
+          );
+        allow update: if isVerifiedUser() &&
+          isValidId(groupId) &&
+          isValidId(videoId) &&
+          isValidGroupVideoRecord(incoming(), groupId) &&
+          incoming().groupId == existing().groupId &&
+          incoming().uploaderId == existing().uploaderId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedBy == request.auth.uid &&
+          (
+            // Action: mark publish status only
+            (
+              (
+                isGroupOwner(groupId) ||
+                (isGroupMember(groupId) && (
+                  memberPermissions(groupId).canMarkStatus == true ||
+                  memberPermissions(groupId).canEdit == true
+                ))
+              ) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'encryptedStatus',
+                'updatedBy',
+                'updatedAt'
+              ])
+            ) ||
+            // Action: edit encrypted video metadata and/or chunks
+            (
+              (
+                isGroupOwner(groupId) ||
+                (isGroupMember(groupId) && memberPermissions(groupId).canEdit == true)
+              ) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'encryptedMeta',
+                'encryptedStatus',
+                'chunkCount',
+                'updatedBy',
+                'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isVerifiedUser() &&
+          isValidId(groupId) &&
+          isValidId(videoId) &&
+          (
+            isGroupOwner(groupId) ||
+            (isGroupMember(groupId) && memberPermissions(groupId).canDelete == true)
+          );
+
+        // ===== Encrypted Video Binary Chunks =====
+        match /chunks/{chunkId} {
+          allow get: if isVerifiedUser() &&
+            isValidId(groupId) &&
+            isValidId(videoId) &&
+            (isGroupOwner(groupId) || isGroupMember(groupId));
+          allow list: if isVerifiedUser() &&
+            isValidId(groupId) &&
+            isValidId(videoId) &&
+            existing().groupId == groupId &&
+            existing().videoId == videoId &&
+            (isGroupOwner(groupId) || isGroupMember(groupId));
+          allow create: if isVerifiedUser() &&
+            isValidId(groupId) &&
+            isValidId(videoId) &&
+            isValidGroupVideoChunk(incoming(), groupId, videoId, chunkId) &&
+            incoming().uploaderId == request.auth.uid &&
+            incoming().createdAt == request.time &&
+            (
+              (
+                exists(/databases/$(database)/documents/groups/$(groupId)/videos/$(videoId)) &&
+                get(/databases/$(database)/documents/groups/$(groupId)/videos/$(videoId)).data.chunkCount > 0 &&
+                incoming().chunkIndex < get(/databases/$(database)/documents/groups/$(groupId)/videos/$(videoId)).data.chunkCount &&
+                (
+                  isGroupOwner(groupId) ||
+                  (
+                    isGroupMember(groupId) &&
+                    (
+                      memberPermissions(groupId).canEdit == true ||
+                      (
+                        memberPermissions(groupId).canUpload == true &&
+                        get(/databases/$(database)/documents/groups/$(groupId)/videos/$(videoId)).data.uploaderId == request.auth.uid
+                      )
+                    )
+                  )
+                )
+              ) ||
+              (
+                !exists(/databases/$(database)/documents/groups/$(groupId)/videos/$(videoId)) &&
+                existsAfter(/databases/$(database)/documents/groups/$(groupId)/videos/$(videoId)) &&
+                getAfter(/databases/$(database)/documents/groups/$(groupId)/videos/$(videoId)).data.chunkCount > 0 &&
+                incoming().chunkIndex < getAfter(/databases/$(database)/documents/groups/$(groupId)/videos/$(videoId)).data.chunkCount &&
+                getAfter(/databases/$(database)/documents/groups/$(groupId)/videos/$(videoId)).data.uploaderId == request.auth.uid &&
+                (
+                  isGroupOwner(groupId) ||
+                  (isGroupMember(groupId) && memberPermissions(groupId).canUpload == true)
+                )
+              )
+            );
+          allow update: if false;
+          allow delete: if isVerifiedUser() &&
+            isValidId(groupId) &&
+            isValidId(videoId) &&
+            (
+              isGroupOwner(groupId) ||
+              (isGroupMember(groupId) && memberPermissions(groupId).canDelete == true)
+            );
+        }
       }
     }
   }

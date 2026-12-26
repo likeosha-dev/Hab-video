@@ -84,25 +84,25 @@ export const STYLE_PRESETS: StylePresetMeta[] = [
   {
     id: 'glass',
     label: 'Стеклянный',
-    description: 'Полупрозрачные матовые стёкла с размытием на градиенте',
+    description: 'Прозрачное глянцевое стекло с бликами на ярком градиенте',
     category: 'material',
-    previewBg: 'linear-gradient(135deg, #C7D2FE 0%, #E0E7FF 45%, #FBCFE8 100%)',
-    previewCard: 'rgba(255, 255, 255, 0.58)',
+    previewBg: 'linear-gradient(135deg, #A5B4FC 0%, #E0E7FF 45%, #F9A8D4 100%)',
+    previewCard: 'rgba(255, 255, 255, 0.44)',
     previewAccent: '#4F46E5',
     previewText: '#1E1B4B',
-    previewBorder: 'rgba(255, 255, 255, 0.85)',
+    previewBorder: 'rgba(255, 255, 255, 0.88)',
   },
   {
     id: 'matte',
-    label: 'Матовый',
-    description: 'Мягкие приглушённые поверхности без бликов и резкости',
+    label: 'Матовое стекло',
+    description: 'Сатинированное матовое стекло с мягким рассеиванием и глубоким размытием',
     category: 'material',
-    forcesDark: true,
-    previewBg: '#23262A',
-    previewCard: '#2D3136',
-    previewAccent: '#94A3B8',
-    previewText: '#E2E8F0',
-    previewBorder: '#3C4148',
+    previewBg:
+      'radial-gradient(circle at 20% 20%, #94A3B855, transparent 60%), linear-gradient(145deg, #E2E8F0 0%, #CBD5E1 100%)',
+    previewCard: 'rgba(248, 250, 252, 0.68)',
+    previewAccent: '#475569',
+    previewText: '#0F172A',
+    previewBorder: 'rgba(186, 198, 214, 0.85)',
   },
   {
     id: 'plaid',
@@ -245,12 +245,19 @@ export const ACCENT_COLORS: AccentColorMeta[] = [
   { id: 'crimson', label: 'Рубиновый', hex: '#B91C1C', hoverHex: '#991B1B', softHex: '#FEF2F2' },
 ];
 
+export interface GlassEffectSettings {
+  transparency: number; // 10..85 (%)
+  blur: number; // 0..28 (px)
+}
+
 export interface CustomizationSettings {
   stylePreset: StylePresetId;
   accentColor: AccentColorId | null; // null = use preset's signature accent
   autoSeasonEnabled: boolean;
   autoNewYearEnabled: boolean;
   autoHalloweenEnabled: boolean;
+  glassEffect: GlassEffectSettings;
+  matteEffect: GlassEffectSettings;
   blockOrder: LayoutBlockId[];
   hiddenBlocks: LayoutBlockId[];
   tabOrder: HubTab[];
@@ -282,12 +289,24 @@ export const LAYOUT_BLOCK_LABELS: Record<LayoutBlockId, { label: string; hint: s
   content: { label: 'Список видео', hint: 'Карточки, таблица или история публикаций' },
 };
 
+export const DEFAULT_GLASS_EFFECT: GlassEffectSettings = {
+  transparency: 55,
+  blur: 0,
+};
+
+export const DEFAULT_MATTE_EFFECT: GlassEffectSettings = {
+  transparency: 34,
+  blur: 0,
+};
+
 export const DEFAULT_CUSTOMIZATION: CustomizationSettings = {
   stylePreset: 'classic',
   accentColor: null,
   autoSeasonEnabled: false,
   autoNewYearEnabled: false,
   autoHalloweenEnabled: false,
+  glassEffect: { ...DEFAULT_GLASS_EFFECT },
+  matteEffect: { ...DEFAULT_MATTE_EFFECT },
   blockOrder: DEFAULT_BLOCK_ORDER,
   hiddenBlocks: [],
   tabOrder: DEFAULT_TAB_ORDER,

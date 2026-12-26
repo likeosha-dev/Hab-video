@@ -58,6 +58,21 @@ function clampString(raw: unknown, maxLen: number): string {
   return raw.trim().slice(0, maxLen);
 }
 
+function sanitizeFileName(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const cleaned = raw.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim().slice(0, MAX_FILE_NAME);
+  return cleaned || undefined;
+}
+
+function sanitizeMimeType(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const normalized = raw.split(';')[0].trim().toLowerCase();
+  if (/^video\/(mp4|webm|ogg|quicktime|x-m4v|x-matroska)$/.test(normalized)) {
+    return normalized;
+  }
+  return undefined;
+}
+
 function clampIsoDate(raw: unknown): string {
   const s = typeof raw === 'string' ? raw.trim() : '';
   if (s.length >= 10 && s.length <= MAX_DATE_ISO) return s;
@@ -320,24 +335,28 @@ export function subscribeToCloudVideos(
 
         return {
           id: d.id,
-          title: typeof data.title === 'string' ? data.title : 'Видео',
-          caption: typeof data.caption === 'string' ? data.caption : '',
+          title: clampString(data.title, MAX_TITLE) || 'Видео',
+          caption: clampString(data.caption, MAX_CAPTION),
           sourceType: data.sourceType === 'url' ? 'url' : 'file',
-          videoUrl: typeof data.videoUrl === 'string' ? data.videoUrl : undefined,
-          fileName: typeof data.fileName === 'string' ? data.fileName : undefined,
+          videoUrl:
+            data.sourceType === 'url' && typeof data.videoUrl === 'string' && isSafeHttpUrl(data.videoUrl)
+              ? clampString(data.videoUrl, MAX_VIDEO_URL)
+              : undefined,
+          fileName: sanitizeFileName(data.fileName),
           fileSize: typeof data.fileSize === 'number' ? data.fileSize : undefined,
-          mimeType: typeof data.mimeType === 'string' ? data.mimeType : undefined,
+          mimeType: sanitizeMimeType(data.mimeType),
           durationSec: typeof data.durationSec === 'number' ? data.durationSec : undefined,
-          contentHash: typeof data.contentHash === 'string' ? data.contentHash : undefined,
+          contentHash: typeof data.contentHash === 'string' ? clampString(data.contentHash, MAX_CONTENT_HASH) : undefined,
           platform,
-          tags: Array.isArray(data.tags)
-            ? data.tags.filter((t): t is string => typeof t === 'string')
-            : [],
+          tags: clampTags(data.tags),
           status,
           addedAt,
           publishedAt,
           publishedPlatforms,
-          publicUrl: typeof data.publicUrl === 'string' ? data.publicUrl : undefined,
+          publicUrl:
+            typeof data.publicUrl === 'string' && isSafeHttpUrl(data.publicUrl)
+              ? clampString(data.publicUrl, MAX_VIDEO_URL)
+              : undefined,
         };
       });
       onChange(items);
@@ -495,13 +514,16 @@ export function subscribeToPublishedHistory(
 
         return {
           id: d.id,
-          title: typeof data.title === 'string' ? data.title : 'Видео',
+          title: clampString(data.title, MAX_TITLE) || 'Видео',
           sourceType: data.sourceType === 'url' ? 'url' : 'file',
-          videoUrl: typeof data.videoUrl === 'string' ? data.videoUrl : undefined,
-          fileName: typeof data.fileName === 'string' ? data.fileName : undefined,
+          videoUrl:
+            data.sourceType === 'url' && typeof data.videoUrl === 'string' && isSafeHttpUrl(data.videoUrl)
+              ? clampString(data.videoUrl, MAX_VIDEO_URL)
+              : undefined,
+          fileName: sanitizeFileName(data.fileName),
           fileSize: typeof data.fileSize === 'number' ? data.fileSize : undefined,
           durationSec: typeof data.durationSec === 'number' ? data.durationSec : undefined,
-          contentHash: typeof data.contentHash === 'string' ? data.contentHash : undefined,
+          contentHash: typeof data.contentHash === 'string' ? clampString(data.contentHash, MAX_CONTENT_HASH) : undefined,
           publishedPlatforms: cleanMap,
           publishedAt,
           deletedAt,

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { Film, Play } from 'lucide-react';
 import type { VideoItem } from '../types/video';
 import { PLATFORM_LABELS } from '../types/video';
@@ -20,70 +20,144 @@ interface VideoThumbnailProps {
   video: VideoItem;
   onPlay: () => void;
   compact?: boolean;
+  storageKey?: string;
 }
 
 const memoryThumbCache = new Map<string, string>();
 const inFlightThumbTasks = new Map<string, Promise<string | undefined>>();
 
-async function resolveVideoCover(video: VideoItem): Promise<string | undefined> {
-  const existing = memoryThumbCache.get(video.id);
+export function isSafeThumbSrc(src?: string): boolean {
+  if (!src || typeof src !== 'string') return false;
+  if (/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(src)) {
+    return true;
+  }
+  try {
+    const parsed = new URL(src);
+    return parsed.protocol === 'https:' && parsed.hostname === 'i.ytimg.com';
+  } catch {
+    return false;
+  }
+}
+
+export function clearThumbMemoryCache(prefix = 'group_'): void {
+  for (const key of Array.from(memoryThumbCache.keys())) {
+    if (key.startsWith(prefix)) {
+      memoryThumbCache.delete(key);
+    }
+  }
+}
+
+const MAX_CONCURRENT_THUMB_DECODES = 2;
+let activeThumbDecodes = 0;
+const thumbDecodeQueue: Array<() => void> = [];
+
+function runThumbDecodeTask<T>(fn: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const start = () => {
+      activeThumbDecodes += 1;
+      fn()
+        .then(resolve, reject)
+        .finally(() => {
+          activeThumbDecodes = Math.max(0, activeThumbDecodes - 1);
+          const next = thumbDecodeQueue.shift();
+          if (next) next();
+        });
+    };
+
+    if (activeThumbDecodes < MAX_CONCURRENT_THUMB_DECODES) {
+      start();
+    } else {
+      thumbDecodeQueue.push(start);
+    }
+  });
+}
+
+async function resolveVideoCover(video: VideoItem, cacheKey: string): Promise<string | undefined> {
+  if (video.thumbnailDataUrl) {
+    if (!isSafeThumbSrc(video.thumbnailDataUrl)) return undefined;
+    memoryThumbCache.set(cacheKey, video.thumbnailDataUrl);
+    return video.thumbnailDataUrl;
+  }
+
+  const existing = memoryThumbCache.get(cacheKey);
   if (existing) return existing;
 
-  const running = inFlightThumbTasks.get(video.id);
+  const running = inFlightThumbTasks.get(cacheKey);
   if (running) return running;
 
   const task = (async () => {
     try {
-      const stored = await getVideoThumbnail(video.id);
+      const stored = await getVideoThumbnail(cacheKey);
       if (stored && stored.v >= THUMBNAIL_VERSION && stored.dataUrl) {
-        memoryThumbCache.set(video.id, stored.dataUrl);
+        memoryThumbCache.set(cacheKey, stored.dataUrl);
         return stored.dataUrl;
       }
 
       if (video.sourceType === 'file') {
-        const blob = await getVideoBlob(video.id);
-        if (!blob) return stored?.dataUrl;
-        const meta = await extractVideoMetadata(blob);
-        if (meta.thumbnailDataUrl) {
-          memoryThumbCache.set(video.id, meta.thumbnailDataUrl);
-          await saveVideoThumbnail(video.id, meta.thumbnailDataUrl).catch(() => {});
-          return meta.thumbnailDataUrl;
-        }
-        return stored?.dataUrl;
+        return await runThumbDecodeTask(async () => {
+          const blob = await getVideoBlob(cacheKey);
+          if (!blob) return stored?.dataUrl;
+          const meta = await extractVideoMetadata(blob);
+          if (meta.thumbnailDataUrl) {
+            memoryThumbCache.set(cacheKey, meta.thumbnailDataUrl);
+            await saveVideoThumbnail(cacheKey, meta.thumbnailDataUrl).catch(() => {});
+            return meta.thumbnailDataUrl;
+          }
+          return stored?.dataUrl;
+        });
       }
 
       const parsed = parseVideoUrl(video.videoUrl);
       if (parsed.kind === 'direct-video' && video.videoUrl) {
-        const dataUrl = await captureThumbnailFromUrl(video.videoUrl);
-        if (dataUrl) {
-          memoryThumbCache.set(video.id, dataUrl);
-          await saveVideoThumbnail(video.id, dataUrl).catch(() => {});
-          return dataUrl;
-        }
+        return await runThumbDecodeTask(async () => {
+          const dataUrl = await captureThumbnailFromUrl(video.videoUrl!);
+          if (dataUrl) {
+            memoryThumbCache.set(cacheKey, dataUrl);
+            await saveVideoThumbnail(cacheKey, dataUrl).catch(() => {});
+            return dataUrl;
+          }
+          return stored?.dataUrl;
+        });
       }
       return stored?.dataUrl;
     } catch {
       return undefined;
     } finally {
-      inFlightThumbTasks.delete(video.id);
+      inFlightThumbTasks.delete(cacheKey);
     }
   })();
 
-  inFlightThumbTasks.set(video.id, task);
+  inFlightThumbTasks.set(cacheKey, task);
   return task;
 }
 
-export function VideoThumbnail({ video, onPlay, compact = false }: VideoThumbnailProps) {
+export const VideoThumbnail = memo(function VideoThumbnail({
+  video,
+  onPlay,
+  compact = false,
+  storageKey,
+}: VideoThumbnailProps) {
+  const effectiveKey = storageKey || video.id;
   const [imgError, setImgError] = useState(false);
-  const [resolvedThumb, setResolvedThumb] = useState<string | undefined>(() =>
-    memoryThumbCache.get(video.id),
-  );
+  const [resolvedThumb, setResolvedThumb] = useState<string | undefined>(() => {
+    if (video.thumbnailDataUrl && isSafeThumbSrc(video.thumbnailDataUrl)) {
+      return video.thumbnailDataUrl;
+    }
+    return memoryThumbCache.get(effectiveKey);
+  });
 
-  const parsed = video.sourceType === 'url' ? parseVideoUrl(video.videoUrl) : null;
+  const parsed = useMemo(
+    () => (video.sourceType === 'url' ? parseVideoUrl(video.videoUrl) : null),
+    [video.sourceType, video.videoUrl],
+  );
 
   useEffect(() => {
     setImgError(false);
-    const cached = memoryThumbCache.get(video.id);
+    if (video.thumbnailDataUrl) {
+      setResolvedThumb(isSafeThumbSrc(video.thumbnailDataUrl) ? video.thumbnailDataUrl : undefined);
+      return;
+    }
+    const cached = memoryThumbCache.get(effectiveKey);
     if (cached) {
       setResolvedThumb(cached);
       return;
@@ -94,7 +168,7 @@ export function VideoThumbnail({ video, onPlay, compact = false }: VideoThumbnai
     }
 
     let cancelled = false;
-    void resolveVideoCover(video).then((dataUrl) => {
+    void resolveVideoCover(video, effectiveKey).then((dataUrl) => {
       if (!cancelled && dataUrl) {
         setResolvedThumb(dataUrl);
       }
@@ -102,11 +176,10 @@ export function VideoThumbnail({ video, onPlay, compact = false }: VideoThumbnai
     return () => {
       cancelled = true;
     };
-  }, [video.id, video.sourceType, video.videoUrl, parsed?.thumbnailUrl]);
+  }, [effectiveKey, video.id, video.sourceType, video.videoUrl, video.thumbnailDataUrl, parsed?.thumbnailUrl]);
 
-  const thumbSrc = !imgError
-    ? resolvedThumb || parsed?.thumbnailUrl || video.thumbnailDataUrl || undefined
-    : undefined;
+  const rawThumbSrc = resolvedThumb || parsed?.thumbnailUrl || video.thumbnailDataUrl || undefined;
+  const thumbSrc = !imgError && isSafeThumbSrc(rawThumbSrc) ? rawThumbSrc : undefined;
   const durationLabel = formatDuration(video.durationSec);
   const hostLabel = video.sourceType === 'url' ? getHostLabel(video.videoUrl) : '';
 
@@ -123,6 +196,8 @@ export function VideoThumbnail({ video, onPlay, compact = false }: VideoThumbnai
         <img
           src={thumbSrc}
           alt={video.title}
+          loading={thumbSrc.startsWith('http') ? 'lazy' : 'eager'}
+          decoding="async"
           referrerPolicy="no-referrer"
           onError={() => setImgError(true)}
           className="h-full w-full object-cover transition-transform duration-200 ease-out group-hover:scale-[1.02]"
@@ -158,7 +233,7 @@ export function VideoThumbnail({ video, onPlay, compact = false }: VideoThumbnai
       <div className="absolute inset-0 flex items-center justify-center">
         <span
           className={`flex items-center justify-center rounded-full text-[#0F172A] shadow-sm transition-transform duration-200 ease-out group-hover:scale-105 ${
-            thumbSrc ? 'bg-white/80 backdrop-blur-[1px] group-hover:bg-white/95' : 'bg-white/95'
+            thumbSrc ? 'bg-white/85 group-hover:bg-white' : 'bg-white/95'
           } ${compact ? 'h-8 w-8' : 'h-10 w-10'}`}
         >
           <Play
@@ -179,4 +254,4 @@ export function VideoThumbnail({ video, onPlay, compact = false }: VideoThumbnai
       </div>
     </button>
   );
-}
+});

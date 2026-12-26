@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
+  ArrowLeft,
   ArrowUp,
   CalendarDays,
   Eye,
@@ -8,18 +9,22 @@ import {
   LayoutTemplate,
   Palette,
   RotateCcw,
+  SlidersHorizontal,
   Sparkles,
   X,
 } from 'lucide-react';
 import type {
   AccentColorId,
   CustomizationSettings,
+  GlassEffectSettings,
   LayoutBlockId,
   StylePresetId,
 } from '../types/customization';
 import {
   ACCENT_COLORS,
   DEFAULT_CUSTOMIZATION,
+  DEFAULT_GLASS_EFFECT,
+  DEFAULT_MATTE_EFFECT,
   getCalendarSeason,
   getStylePresetMeta,
   isHalloweenPeriod,
@@ -63,6 +68,300 @@ function moveItem<T>(arr: T[], from: number, to: number): T[] {
   return copy;
 }
 
+type MaterialPresetId = 'glass' | 'matte';
+
+interface MaterialEffectEditorProps {
+  presetId: MaterialPresetId;
+  value: GlassEffectSettings;
+  defaultValue: GlassEffectSettings;
+  onCommit: (next: GlassEffectSettings) => void;
+  onBack: () => void;
+}
+
+function MaterialEffectEditor({
+  presetId,
+  value,
+  defaultValue,
+  onCommit,
+  onBack,
+}: MaterialEffectEditorProps) {
+  const [draft, setDraft] = useState<GlassEffectSettings>(value);
+  const draftRef = useRef<GlassEffectSettings>(value);
+  const isDraggingRef = useRef(false);
+  const commitTimerRef = useRef<number | null>(null);
+  const onCommitRef = useRef(onCommit);
+  onCommitRef.current = onCommit;
+
+  useEffect(() => {
+    if (!isDraggingRef.current) {
+      setDraft(value);
+      draftRef.current = value;
+    }
+  }, [presetId, value]);
+
+  const flushCommit = useCallback((next?: GlassEffectSettings) => {
+    if (commitTimerRef.current !== null) {
+      window.clearTimeout(commitTimerRef.current);
+      commitTimerRef.current = null;
+    }
+    const target = next ?? draftRef.current;
+    onCommitRef.current(target);
+  }, []);
+
+  const finishDrag = useCallback(() => {
+    if (!isDraggingRef.current) return;
+    isDraggingRef.current = false;
+    window.removeEventListener('pointerup', finishDrag);
+    window.removeEventListener('pointercancel', finishDrag);
+    window.removeEventListener('touchend', finishDrag);
+    flushCommit(draftRef.current);
+  }, [flushCommit]);
+
+  const startDrag = useCallback(() => {
+    if (commitTimerRef.current !== null) {
+      window.clearTimeout(commitTimerRef.current);
+      commitTimerRef.current = null;
+    }
+    if (!isDraggingRef.current) {
+      isDraggingRef.current = true;
+      window.addEventListener('pointerup', finishDrag);
+      window.addEventListener('pointercancel', finishDrag);
+      window.addEventListener('touchend', finishDrag);
+    }
+  }, [finishDrag]);
+
+  useEffect(() => {
+    return () => {
+      window.removeEventListener('pointerup', finishDrag);
+      window.removeEventListener('pointercancel', finishDrag);
+      window.removeEventListener('touchend', finishDrag);
+      if (isDraggingRef.current || commitTimerRef.current !== null) {
+        isDraggingRef.current = false;
+        if (commitTimerRef.current !== null) {
+          window.clearTimeout(commitTimerRef.current);
+          commitTimerRef.current = null;
+        }
+        onCommitRef.current(draftRef.current);
+      }
+    };
+  }, [finishDrag]);
+
+  const handleSliderChange = (patch: Partial<GlassEffectSettings>) => {
+    const next: GlassEffectSettings = { ...draftRef.current, ...patch };
+    draftRef.current = next;
+    setDraft(next);
+
+    if (!isDraggingRef.current) {
+      if (commitTimerRef.current !== null) {
+        window.clearTimeout(commitTimerRef.current);
+      }
+      commitTimerRef.current = window.setTimeout(() => {
+        commitTimerRef.current = null;
+        onCommitRef.current(draftRef.current);
+      }, 90);
+    }
+  };
+
+  const handleReset = () => {
+    isDraggingRef.current = false;
+    const next = { ...defaultValue };
+    draftRef.current = next;
+    setDraft(next);
+    flushCommit(next);
+  };
+
+  const handleBack = () => {
+    if (isDraggingRef.current || commitTimerRef.current !== null) {
+      isDraggingRef.current = false;
+      flushCommit(draftRef.current);
+    }
+    onBack();
+  };
+
+  const isDark =
+    typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
+  const surfaceAlpha = Math.min(0.9, Math.max(0.15, 1 - draft.transparency / 100));
+  const cardBg =
+    presetId === 'glass'
+      ? isDark
+        ? `rgba(20, 28, 56, ${surfaceAlpha.toFixed(2)})`
+        : `rgba(255, 255, 255, ${surfaceAlpha.toFixed(2)})`
+      : isDark
+        ? `rgba(38, 44, 54, ${surfaceAlpha.toFixed(2)})`
+        : `rgba(248, 250, 252, ${surfaceAlpha.toFixed(2)})`;
+  const previewBackdrop =
+    draft.blur > 0
+      ? `blur(${draft.blur}px) saturate(${presetId === 'glass' ? 145 : 110}%)`
+      : 'none';
+  const stageBg =
+    presetId === 'glass'
+      ? isDark
+        ? 'linear-gradient(135deg, #0b1224 0%, #1e1b4b 48%, #311042 100%)'
+        : 'linear-gradient(135deg, #c7d2fe 0%, #e9d5ff 50%, #fbcfe8 100%)'
+      : isDark
+        ? 'linear-gradient(145deg, #12151b 0%, #1e293b 52%, #141820 100%)'
+        : 'linear-gradient(145deg, #e2e8f0 0%, #cbd5e1 52%, #e2e8f0 100%)';
+
+  const title = presetId === 'glass' ? 'Стеклянный' : 'Матовое стекло';
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={handleBack}
+          className="kadr-control inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          <span>Назад к стилям</span>
+        </button>
+        <button
+          type="button"
+          onClick={handleReset}
+          className="kadr-control inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors"
+        >
+          <RotateCcw className="h-3.5 w-3.5" />
+          <span>Сбросить</span>
+        </button>
+      </div>
+
+      <div>
+        <h3 className="text-sm font-semibold">Настройка: {title}</h3>
+        <p className="kadr-muted-text mt-0.5 text-xs text-[#64748B] dark:text-slate-400">
+          Ползунки плавно меняют предпросмотр и применяются к экрану сразу после отпускания.
+        </p>
+      </div>
+
+      {/* Lightweight isolated live preview */}
+      <div
+        className="relative overflow-hidden rounded-xl border p-4 sm:p-5"
+        style={{
+          background: stageBg,
+          borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(148,163,184,0.35)',
+          contain: 'layout paint',
+        }}
+      >
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-6 -left-6 h-24 w-24 rounded-full"
+          style={{
+            background:
+              presetId === 'glass'
+                ? 'rgba(99, 102, 241, 0.7)'
+                : 'rgba(100, 116, 139, 0.55)',
+          }}
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute right-6 -bottom-6 h-24 w-24 rounded-full"
+          style={{
+            background:
+              presetId === 'glass'
+                ? 'rgba(236, 72, 153, 0.65)'
+                : 'rgba(56, 189, 248, 0.45)',
+          }}
+        />
+
+        <div
+          className="relative mx-auto flex max-w-sm flex-col gap-2 rounded-lg border p-3.5 shadow-sm"
+          style={{
+            backgroundColor: cardBg,
+            backdropFilter: previewBackdrop,
+            WebkitBackdropFilter: previewBackdrop,
+            borderColor:
+              presetId === 'glass'
+                ? isDark
+                  ? 'rgba(255,255,255,0.22)'
+                  : 'rgba(255,255,255,0.78)'
+                : isDark
+                  ? 'rgba(148,163,184,0.28)'
+                  : 'rgba(186,198,214,0.75)',
+            color: isDark ? '#F8FAFC' : '#0F172A',
+          }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold">Карточка «{title}»</span>
+            <span className="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold opacity-80">
+              {draft.transparency}% · {draft.blur}px
+            </span>
+          </div>
+          <div className="h-2 w-3/4 rounded-full bg-current opacity-20" />
+          <div className="h-2 w-1/2 rounded-full bg-current opacity-15" />
+        </div>
+      </div>
+
+      {/* Sliders */}
+      <div className="kadr-subsurface space-y-4 rounded-xl border p-4">
+        <label className="block space-y-1.5">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold">Прозрачность</span>
+            <span className="font-mono text-xs font-semibold tabular-nums">
+              {draft.transparency}%
+            </span>
+          </div>
+          <input
+            type="range"
+            min={10}
+            max={85}
+            step={1}
+            value={draft.transparency}
+            onPointerDown={startDrag}
+            onTouchStart={startDrag}
+            onPointerUp={finishDrag}
+            onTouchEnd={finishDrag}
+            onBlur={finishDrag}
+            onChange={(e) =>
+              handleSliderChange({ transparency: Number(e.target.value) })
+            }
+            aria-label="Сила прозрачности"
+            className="h-6 w-full touch-none cursor-pointer accent-[#1D4ED8] dark:accent-blue-500"
+          />
+          <div className="kadr-muted-text flex justify-between text-[11px] text-[#64748B] dark:text-slate-400">
+            <span>Плотнее (10%)</span>
+            <span>Прозрачнее (85%)</span>
+          </div>
+        </label>
+
+        <label className="kadr-divider block space-y-1.5 border-t pt-4">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold">Размытие (блюр)</span>
+            <span className="font-mono text-xs font-semibold tabular-nums">
+              {draft.blur === 0 ? 'Выкл (0 px)' : `${draft.blur} px`}
+            </span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={28}
+            step={1}
+            value={draft.blur}
+            onPointerDown={startDrag}
+            onTouchStart={startDrag}
+            onPointerUp={finishDrag}
+            onTouchEnd={finishDrag}
+            onBlur={finishDrag}
+            onChange={(e) => handleSliderChange({ blur: Number(e.target.value) })}
+            aria-label="Сила размытия"
+            className="h-6 w-full touch-none cursor-pointer accent-[#1D4ED8] dark:accent-blue-500"
+          />
+          <div className="kadr-muted-text flex justify-between text-[11px] text-[#64748B] dark:text-slate-400">
+            <span>Без нагрузки (0 px)</span>
+            <span>Сильное (28 px)</span>
+          </div>
+        </label>
+      </div>
+
+      <button
+        type="button"
+        onClick={handleBack}
+        className="kadr-btn-primary w-full rounded-lg bg-[#1D4ED8] py-2.5 text-xs font-semibold text-white hover:bg-[#1E40AF]"
+      >
+        Применить и вернуться к стилям
+      </button>
+    </div>
+  );
+}
+
 export function CustomizationModal({
   isOpen,
   customization,
@@ -72,6 +371,7 @@ export function CustomizationModal({
   onReorderNetworks,
 }: CustomizationModalProps) {
   const [tab, setTab] = useState<ModalTab>('styles');
+  const [effectEditorPreset, setEffectEditorPreset] = useState<MaterialPresetId | null>(null);
 
   if (!isOpen) return null;
 
@@ -92,6 +392,21 @@ export function CustomizationModal({
     if (resolved.reason === 'newyear') patch.autoNewYearEnabled = false;
     if (resolved.reason === 'halloween') patch.autoHalloweenEnabled = false;
     update(patch);
+  };
+
+  const handleOpenEffectEditor = (id: MaterialPresetId) => {
+    handleSelectStyle(id);
+    setEffectEditorPreset(id);
+  };
+
+  const handleCommitEffect = (id: MaterialPresetId, next: GlassEffectSettings) => {
+    const key = id === 'matte' ? 'matteEffect' : 'glassEffect';
+    update({ [key]: next });
+  };
+
+  const handleCloseModal = () => {
+    setEffectEditorPreset(null);
+    onClose();
   };
 
   const handleToggleBlockVisibility = (blockId: LayoutBlockId) => {
@@ -116,27 +431,27 @@ export function CustomizationModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-3 pt-3 pb-20 sm:px-4 sm:pt-4 sm:pb-20 dark:bg-black/60"
       role="dialog"
       aria-modal="true"
       aria-labelledby="customization-modal-title"
-      onClick={onClose}
+      onClick={handleCloseModal}
     >
       <div
-        className="kadr-card flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border bg-white shadow-xl dark:border-slate-800 dark:bg-slate-900"
+        className="kadr-modal flex max-h-[calc(100dvh-6rem)] w-full max-w-2xl flex-col overflow-hidden rounded-xl border"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-[#E4E7EC] px-5 py-4 dark:border-slate-800">
+        <div className="kadr-divider flex items-center justify-between border-b px-4 py-4 sm:px-5">
           <div className="flex items-center gap-2.5">
             <Palette className="kadr-accent-text h-5 w-5" />
             <div>
               <h2
                 id="customization-modal-title"
-                className="text-base font-semibold text-[#0F172A] dark:text-slate-100"
+                className="text-base font-semibold"
               >
                 Кастомизация и стили
               </h2>
-              <p className="text-[11px] text-[#64748B] dark:text-slate-400">
+              <p className="kadr-muted-text text-[11px] text-[#64748B] dark:text-slate-400">
                 Сейчас активен: <span className="font-semibold">{activeMeta.label}</span>
                 {resolved.reason === 'newyear' && ' (авто: Новый год)'}
                 {resolved.reason === 'halloween' && ' (авто: Хэллоуин)'}
@@ -146,16 +461,16 @@ export function CustomizationModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleCloseModal}
             aria-label="Закрыть"
-            className="rounded-md p-1.5 text-[#64748B] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+            className="rounded-md p-1.5 text-[#64748B] transition-colors hover:bg-black/5 hover:text-[#0F172A] dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-slate-100"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Sub-navigation */}
-        <div className="flex gap-1 border-b border-[#E4E7EC] bg-[#F8FAFC] px-5 py-2 dark:border-slate-800 dark:bg-slate-950/60">
+        <div className="kadr-modal-band grid grid-cols-3 gap-1 border-b px-4 py-2 sm:flex sm:px-5">
           {(
             [
               { id: 'styles', label: 'Стили', icon: Sparkles },
@@ -169,22 +484,41 @@ export function CustomizationModal({
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setTab(item.id)}
-                className={`inline-flex h-9 items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
+                onClick={() => {
+                  setTab(item.id);
+                  setEffectEditorPreset(null);
+                }}
+                className={`inline-flex flex-col items-center justify-center gap-1 rounded-md px-2.5 py-2 text-[11px] font-semibold transition-colors whitespace-nowrap sm:h-9 sm:flex-row sm:gap-1.5 sm:px-3.5 sm:py-0 sm:text-xs ${
                   active
                     ? 'kadr-btn-primary bg-[#1D4ED8] text-white'
-                    : 'text-[#475569] hover:bg-[#E2E8F0]/70 dark:text-slate-300 dark:hover:bg-slate-800'
+                    : 'text-[#475569] hover:bg-black/5 dark:text-slate-300 dark:hover:bg-white/10'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5" />
-                {item.label}
+                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <span>{item.label}</span>
               </button>
             );
           })}
         </div>
 
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
-          {tab === 'styles' && (
+          {tab === 'styles' && effectEditorPreset && (
+            <MaterialEffectEditor
+              presetId={effectEditorPreset}
+              value={
+                effectEditorPreset === 'matte'
+                  ? (customization.matteEffect ?? DEFAULT_MATTE_EFFECT)
+                  : (customization.glassEffect ?? DEFAULT_GLASS_EFFECT)
+              }
+              defaultValue={
+                effectEditorPreset === 'matte' ? DEFAULT_MATTE_EFFECT : DEFAULT_GLASS_EFFECT
+              }
+              onCommit={(next) => handleCommitEffect(effectEditorPreset, next)}
+              onBack={() => setEffectEditorPreset(null)}
+            />
+          )}
+
+          {tab === 'styles' && !effectEditorPreset && (
             <div className="space-y-5">
               {CATEGORY_TITLES.map((cat) => {
                 const items = STYLE_PRESETS.filter((p) => p.category === cat.id);
@@ -196,15 +530,104 @@ export function CustomizationModal({
                     <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3">
                       {items.map((preset) => {
                         const isSelected = resolved.presetId === preset.id;
+                        const isConfigurableMaterial =
+                          preset.id === 'glass' || preset.id === 'matte';
+                        const materialEffect =
+                          preset.id === 'glass'
+                            ? (customization.glassEffect ?? DEFAULT_GLASS_EFFECT)
+                            : preset.id === 'matte'
+                              ? (customization.matteEffect ?? DEFAULT_MATTE_EFFECT)
+                              : null;
+                        const livePreviewCard =
+                          preset.id === 'glass' && materialEffect
+                            ? `rgba(255, 255, 255, ${Math.max(0.15, Math.min(0.9, 1 - materialEffect.transparency / 100)).toFixed(2)})`
+                            : preset.id === 'matte' && materialEffect
+                              ? `rgba(248, 250, 252, ${Math.max(0.15, Math.min(0.9, 1 - materialEffect.transparency / 100)).toFixed(2)})`
+                              : preset.previewCard;
+
+                        if (isConfigurableMaterial && materialEffect) {
+                          const matId = preset.id as MaterialPresetId;
+                          return (
+                            <div
+                              key={preset.id}
+                              className={`kadr-subsurface flex flex-col overflow-hidden rounded-lg border text-left transition-colors ${
+                                isSelected
+                                  ? 'kadr-selected ring-2 ring-[#1D4ED8]/25'
+                                  : 'hover:opacity-95'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => handleSelectStyle(preset.id)}
+                                className="flex flex-1 flex-col text-left"
+                              >
+                                <div
+                                  className="flex h-16 w-full items-end justify-between p-2"
+                                  style={{ background: preset.previewBg }}
+                                >
+                                  <div
+                                    className="flex h-8 w-20 flex-col justify-center gap-1 rounded border px-1.5"
+                                    style={{
+                                      background: livePreviewCard,
+                                      borderColor: preset.previewBorder,
+                                      backdropFilter:
+                                        materialEffect.blur > 0
+                                          ? `blur(${Math.min(10, materialEffect.blur)}px)`
+                                          : 'none',
+                                    }}
+                                  >
+                                    <span
+                                      className="block h-1.5 w-10 rounded-full"
+                                      style={{ background: preset.previewText, opacity: 0.75 }}
+                                    />
+                                    <span
+                                      className="block h-1.5 w-6 rounded-full"
+                                      style={{ background: preset.previewAccent }}
+                                    />
+                                  </div>
+                                  <span
+                                    className="h-4 w-4 rounded-full border border-white/60 shadow-xs"
+                                    style={{ background: preset.previewAccent }}
+                                  />
+                                </div>
+                                <div className="flex flex-1 flex-col p-2.5">
+                                  <span className="text-xs font-semibold">
+                                    {preset.label}
+                                  </span>
+                                  <span className="kadr-muted-text mt-0.5 text-[11px] leading-snug text-[#64748B] dark:text-slate-400">
+                                    {preset.description}
+                                  </span>
+                                </div>
+                              </button>
+                              <div className="px-2.5 pb-2.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenEffectEditor(matId)}
+                                  aria-label={`Настроить стиль ${preset.label}`}
+                                  className="kadr-control inline-flex w-full items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-[11px] font-medium transition-colors"
+                                >
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+                                    <span>Настроить</span>
+                                  </span>
+                                  <span className="kadr-muted-text font-mono text-[10px] tabular-nums">
+                                    {materialEffect.transparency}% · {materialEffect.blur}px
+                                  </span>
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        }
+
                         return (
                           <button
                             key={preset.id}
                             type="button"
                             onClick={() => handleSelectStyle(preset.id)}
-                            className={`flex flex-col overflow-hidden rounded-lg border text-left transition-all ${
+                            className={`kadr-subsurface flex flex-col overflow-hidden rounded-lg border text-left transition-colors ${
                               isSelected
-                                ? 'kadr-selected border-[#1D4ED8] ring-2 ring-[#1D4ED8]/25'
-                                : 'border-[#E4E7EC] hover:border-[#94A3B8] dark:border-slate-700 dark:hover:border-slate-500'
+                                ? 'kadr-selected ring-2 ring-[#1D4ED8]/25'
+                                : 'hover:opacity-95'
                             }`}
                           >
                             <div
@@ -214,7 +637,7 @@ export function CustomizationModal({
                               <div
                                 className="flex h-8 w-20 flex-col justify-center gap-1 rounded border px-1.5"
                                 style={{
-                                  background: preset.previewCard,
+                                  background: livePreviewCard,
                                   borderColor: preset.previewBorder,
                                 }}
                               >
@@ -232,11 +655,11 @@ export function CustomizationModal({
                                 style={{ background: preset.previewAccent }}
                               />
                             </div>
-                            <div className="flex flex-1 flex-col bg-white p-2.5 dark:bg-slate-900">
-                              <span className="text-xs font-semibold text-[#0F172A] dark:text-slate-100">
+                            <div className="flex flex-1 flex-col p-2.5">
+                              <span className="text-xs font-semibold">
                                 {preset.label}
                               </span>
-                              <span className="mt-0.5 text-[11px] leading-snug text-[#64748B] dark:text-slate-400">
+                              <span className="kadr-muted-text mt-0.5 text-[11px] leading-snug text-[#64748B] dark:text-slate-400">
                                 {preset.description}
                               </span>
                             </div>
@@ -274,8 +697,8 @@ export function CustomizationModal({
                     onClick={() => update({ accentColor: null })}
                     className={`flex h-11 items-center justify-center rounded-lg border px-2 text-xs font-semibold transition-colors ${
                       customization.accentColor === null
-                        ? 'kadr-selected border-[#1D4ED8] bg-[#EFF6FF] text-[#0F172A] dark:bg-slate-800 dark:text-white'
-                        : 'border-[#E4E7EC] bg-white text-[#475569] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                        ? 'kadr-selected kadr-row-selected'
+                        : 'kadr-control'
                     }`}
                   >
                     Авто
@@ -289,15 +712,15 @@ export function CustomizationModal({
                         onClick={() => update({ accentColor: color.id as AccentColorId })}
                         className={`flex h-11 items-center gap-2 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
                           active
-                            ? 'border-[#0F172A] bg-[#F8FAFC] ring-2 ring-[#0F172A]/15 dark:border-white dark:bg-slate-800'
-                            : 'border-[#E4E7EC] bg-white hover:border-[#94A3B8] dark:border-slate-700 dark:bg-slate-900'
+                            ? 'kadr-selected kadr-row-selected'
+                            : 'kadr-control'
                         }`}
                       >
                         <span
                           className="h-4 w-4 shrink-0 rounded-full"
                           style={{ backgroundColor: color.hex }}
                         />
-                        <span className="truncate text-[#0F172A] dark:text-slate-200">
+                        <span className="truncate">
                           {color.label}
                         </span>
                       </button>
@@ -307,7 +730,7 @@ export function CustomizationModal({
               </div>
 
               {/* Automatic Season & Holiday Switching */}
-              <div className="space-y-3 border-t border-[#E4E7EC] pt-5 dark:border-slate-800">
+              <div className="kadr-divider space-y-3 border-t pt-5">
                 <div>
                   <h3 className="text-xs font-semibold text-[#0F172A] dark:text-slate-100">
                     Автоматическая смена по времени года и праздникам
@@ -343,13 +766,13 @@ export function CustomizationModal({
                   return (
                     <label
                       key={item.key}
-                      className="flex cursor-pointer items-center justify-between gap-4 rounded-lg border border-[#E4E7EC] bg-[#F8FAFC] px-3.5 py-3 dark:border-slate-800 dark:bg-slate-950/60"
+                      className="kadr-subsurface flex cursor-pointer items-center justify-between gap-4 rounded-lg border px-3.5 py-3"
                     >
                       <div className="min-w-0">
-                        <p className="text-xs font-semibold text-[#0F172A] dark:text-slate-100">
+                        <p className="text-xs font-semibold">
                           {item.title}
                         </p>
-                        <p className="mt-0.5 text-[11px] text-[#64748B] dark:text-slate-400">
+                        <p className="kadr-muted-text mt-0.5 text-[11px] text-[#64748B] dark:text-slate-400">
                           {item.desc}
                         </p>
                       </div>
@@ -379,10 +802,10 @@ export function CustomizationModal({
             <div className="space-y-6">
               {/* Page Blocks order & visibility */}
               <div>
-                <h3 className="mb-1 text-xs font-semibold text-[#0F172A] dark:text-slate-100">
+                <h3 className="mb-1 text-xs font-semibold">
                   Порядок плашек на странице
                 </h3>
-                <p className="mb-2.5 text-[11px] text-[#64748B] dark:text-slate-400">
+                <p className="kadr-muted-text mb-2.5 text-[11px] text-[#64748B] dark:text-slate-400">
                   Меняйте порядок блоков сверху вниз или скрывайте лишние.
                 </p>
                 <div className="space-y-1.5">
@@ -393,17 +816,15 @@ export function CustomizationModal({
                     return (
                       <div
                         key={blockId}
-                        className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 ${
-                          isHidden
-                            ? 'border-dashed border-[#CBD5E1] opacity-60 dark:border-slate-700'
-                            : 'border-[#E4E7EC] bg-[#F8FAFC] dark:border-slate-800 dark:bg-slate-950/60'
+                        className={`kadr-subsurface flex items-center justify-between gap-2 rounded-lg border px-3 py-2 ${
+                          isHidden ? 'border-dashed opacity-60' : ''
                         }`}
                       >
                         <div className="min-w-0">
-                          <p className="text-xs font-semibold text-[#0F172A] dark:text-slate-100">
+                          <p className="text-xs font-semibold">
                             {meta.label}
                           </p>
-                          <p className="truncate text-[11px] text-[#64748B] dark:text-slate-400">
+                          <p className="kadr-muted-text truncate text-[11px] text-[#64748B] dark:text-slate-400">
                             {meta.hint}
                           </p>
                         </div>
@@ -415,7 +836,7 @@ export function CustomizationModal({
                               update({ blockOrder: moveItem(customization.blockOrder, idx, idx - 1) })
                             }
                             aria-label={`Поднять «${meta.label}»`}
-                            className="inline-flex h-7 w-7 items-center justify-center rounded border border-[#E4E7EC] bg-white text-[#475569] hover:bg-[#F1F5F9] disabled:opacity-35 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                            className="kadr-control inline-flex h-7 w-7 items-center justify-center rounded border disabled:opacity-35"
                           >
                             <ArrowUp className="h-3.5 w-3.5" />
                           </button>
@@ -426,7 +847,7 @@ export function CustomizationModal({
                               update({ blockOrder: moveItem(customization.blockOrder, idx, idx + 1) })
                             }
                             aria-label={`Опустить «${meta.label}»`}
-                            className="inline-flex h-7 w-7 items-center justify-center rounded border border-[#E4E7EC] bg-white text-[#475569] hover:bg-[#F1F5F9] disabled:opacity-35 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                            className="kadr-control inline-flex h-7 w-7 items-center justify-center rounded border disabled:opacity-35"
                           >
                             <ArrowDown className="h-3.5 w-3.5" />
                           </button>
@@ -436,7 +857,7 @@ export function CustomizationModal({
                               onClick={() => handleToggleBlockVisibility(blockId)}
                               title={isHidden ? 'Показать плашку' : 'Скрыть плашку'}
                               aria-label={isHidden ? `Показать «${meta.label}»` : `Скрыть «${meta.label}»`}
-                              className="inline-flex h-7 w-7 items-center justify-center rounded border border-[#E4E7EC] bg-white text-[#475569] hover:bg-[#F1F5F9] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                              className="kadr-control inline-flex h-7 w-7 items-center justify-center rounded border"
                             >
                               {isHidden ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                             </button>
@@ -449,11 +870,11 @@ export function CustomizationModal({
               </div>
 
               {/* Navigation Tabs order & visibility */}
-              <div className="border-t border-[#E4E7EC] pt-5 dark:border-slate-800">
-                <h3 className="mb-1 text-xs font-semibold text-[#0F172A] dark:text-slate-100">
+              <div className="kadr-divider border-t pt-5">
+                <h3 className="mb-1 text-xs font-semibold">
                   Порядок вкладок разделов
                 </h3>
-                <p className="mb-2.5 text-[11px] text-[#64748B] dark:text-slate-400">
+                <p className="kadr-muted-text mb-2.5 text-[11px] text-[#64748B] dark:text-slate-400">
                   Переставьте вкладки в шапке и на телефоне как удобно.
                 </p>
                 <div className="space-y-1.5">
@@ -463,13 +884,11 @@ export function CustomizationModal({
                     return (
                       <div
                         key={tabId}
-                        className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 ${
-                          isHidden
-                            ? 'border-dashed border-[#CBD5E1] opacity-60 dark:border-slate-700'
-                            : 'border-[#E4E7EC] bg-[#F8FAFC] dark:border-slate-800 dark:bg-slate-950/60'
+                        className={`kadr-subsurface flex items-center justify-between gap-2 rounded-lg border px-3 py-2 ${
+                          isHidden ? 'border-dashed opacity-60' : ''
                         }`}
                       >
-                        <span className="text-xs font-semibold text-[#0F172A] dark:text-slate-100">
+                        <span className="text-xs font-semibold">
                           {label}
                         </span>
                         <div className="flex shrink-0 items-center gap-1">
@@ -480,7 +899,7 @@ export function CustomizationModal({
                               update({ tabOrder: moveItem(customization.tabOrder, idx, idx - 1) })
                             }
                             aria-label={`Передвинуть вкладку «${label}» выше`}
-                            className="inline-flex h-7 w-7 items-center justify-center rounded border border-[#E4E7EC] bg-white text-[#475569] hover:bg-[#F1F5F9] disabled:opacity-35 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                            className="kadr-control inline-flex h-7 w-7 items-center justify-center rounded border disabled:opacity-35"
                           >
                             <ArrowUp className="h-3.5 w-3.5" />
                           </button>
@@ -491,7 +910,7 @@ export function CustomizationModal({
                               update({ tabOrder: moveItem(customization.tabOrder, idx, idx + 1) })
                             }
                             aria-label={`Передвинуть вкладку «${label}» ниже`}
-                            className="inline-flex h-7 w-7 items-center justify-center rounded border border-[#E4E7EC] bg-white text-[#475569] hover:bg-[#F1F5F9] disabled:opacity-35 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                            className="kadr-control inline-flex h-7 w-7 items-center justify-center rounded border disabled:opacity-35"
                           >
                             <ArrowDown className="h-3.5 w-3.5" />
                           </button>
@@ -500,7 +919,7 @@ export function CustomizationModal({
                             onClick={() => handleToggleTabVisibility(tabId)}
                             title={isHidden ? 'Показать вкладку' : 'Скрыть вкладку'}
                             aria-label={isHidden ? `Показать «${label}»` : `Скрыть «${label}»`}
-                            className="inline-flex h-7 w-7 items-center justify-center rounded border border-[#E4E7EC] bg-white text-[#475569] hover:bg-[#F1F5F9] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                            className="kadr-control inline-flex h-7 w-7 items-center justify-center rounded border"
                           >
                             {isHidden ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                           </button>
@@ -513,24 +932,24 @@ export function CustomizationModal({
 
               {/* Social networks order */}
               {networks.length > 1 && (
-                <div className="border-t border-[#E4E7EC] pt-5 dark:border-slate-800">
-                  <h3 className="mb-1 text-xs font-semibold text-[#0F172A] dark:text-slate-100">
+                <div className="kadr-divider border-t pt-5">
+                  <h3 className="mb-1 text-xs font-semibold">
                     Порядок вкладок соцсетей
                   </h3>
-                  <p className="mb-2.5 text-[11px] text-[#64748B] dark:text-slate-400">
+                  <p className="kadr-muted-text mb-2.5 text-[11px] text-[#64748B] dark:text-slate-400">
                     Влияет на порядок вкладок, столбцов таблицы и бейджей на карточках.
                   </p>
                   <div className="space-y-1.5">
                     {networks.map((net, idx) => (
                       <div
                         key={net.id}
-                        className="flex items-center justify-between gap-2 rounded-lg border border-[#E4E7EC] bg-[#F8FAFC] px-3 py-2 dark:border-slate-800 dark:bg-slate-950/60"
+                        className="kadr-subsurface flex items-center justify-between gap-2 rounded-lg border px-3 py-2"
                       >
                         <div className="flex items-center gap-2">
-                          <span className="rounded bg-[#E2E8F0] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#334155] dark:bg-slate-800 dark:text-slate-300">
+                          <span className="kadr-badge-muted rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold">
                             {net.shortLabel}
                           </span>
-                          <span className="text-xs font-semibold text-[#0F172A] dark:text-slate-100">
+                          <span className="text-xs font-semibold">
                             {net.label}
                           </span>
                         </div>
@@ -540,7 +959,7 @@ export function CustomizationModal({
                             disabled={idx === 0}
                             onClick={() => onReorderNetworks(moveItem(networks, idx, idx - 1))}
                             aria-label={`Поднять «${net.label}»`}
-                            className="inline-flex h-7 w-7 items-center justify-center rounded border border-[#E4E7EC] bg-white text-[#475569] hover:bg-[#F1F5F9] disabled:opacity-35 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                            className="kadr-control inline-flex h-7 w-7 items-center justify-center rounded border disabled:opacity-35"
                           >
                             <ArrowUp className="h-3.5 w-3.5" />
                           </button>
@@ -549,7 +968,7 @@ export function CustomizationModal({
                             disabled={idx === networks.length - 1}
                             onClick={() => onReorderNetworks(moveItem(networks, idx, idx + 1))}
                             aria-label={`Опустить «${net.label}»`}
-                            className="inline-flex h-7 w-7 items-center justify-center rounded border border-[#E4E7EC] bg-white text-[#475569] hover:bg-[#F1F5F9] disabled:opacity-35 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                            className="kadr-control inline-flex h-7 w-7 items-center justify-center rounded border disabled:opacity-35"
                           >
                             <ArrowDown className="h-3.5 w-3.5" />
                           </button>
@@ -563,18 +982,18 @@ export function CustomizationModal({
           )}
         </div>
 
-        <div className="flex items-center justify-between gap-2.5 border-t border-[#E4E7EC] bg-[#F8FAFC] px-5 py-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+        <div className="kadr-modal-band flex items-center justify-between gap-2.5 border-t px-4 py-3.5 sm:px-5">
           <button
             type="button"
             onClick={() => onChangeCustomization({ ...DEFAULT_CUSTOMIZATION })}
-            className="inline-flex h-9 items-center gap-1.5 rounded-md border border-[#E4E7EC] bg-white px-3 text-xs font-medium text-[#475569] hover:bg-[#F1F5F9] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+            className="kadr-control inline-flex h-9 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             Сбросить всё
           </button>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleCloseModal}
             className="kadr-btn-primary h-9 rounded-md bg-[#1D4ED8] px-4 text-xs font-semibold text-white hover:bg-[#1E40AF]"
           >
             Готово

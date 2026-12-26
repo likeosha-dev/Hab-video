@@ -25,6 +25,7 @@ import {
   isSafeHttpUrl,
   toDateTimeLocalValue,
 } from '../utils/videoHelpers';
+import { GROUP_MAX_FILE_BYTES } from '../lib/groupSync';
 import { saveVideoBlob } from '../utils/videoDb';
 
 interface VideoFormModalProps {
@@ -33,9 +34,20 @@ interface VideoFormModalProps {
   networks: SocialNetwork[];
   existingVideos: VideoItem[];
   publishedHistory: PublishedHistoryItem[];
+  isGroupMode?: boolean;
   onClose: () => void;
   onSaved: (video: VideoItem, isEdit: boolean) => void;
   onSavedBatch: (videos: VideoItem[]) => void;
+  onSavedGroupVideo?: (
+    video: VideoItem,
+    isEdit: boolean,
+    fileBlob: Blob | null,
+    onProgress?: (pct: number) => void,
+  ) => Promise<void>;
+  onSavedGroupBatch?: (
+    entries: Array<{ video: VideoItem; file: Blob }>,
+    onFileProgress?: (index: number, pct: number) => void,
+  ) => Promise<void>;
 }
 
 interface PendingFile {
@@ -55,9 +67,12 @@ export function VideoFormModal({
   networks,
   existingVideos,
   publishedHistory,
+  isGroupMode = false,
   onClose,
   onSaved,
   onSavedBatch,
+  onSavedGroupVideo,
+  onSavedGroupBatch,
 }: VideoFormModalProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -80,6 +95,7 @@ export function VideoFormModal({
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [saveProgress, setSaveProgress] = useState<{ current: number; total: number } | null>(null);
+  const [uploadPct, setUploadPct] = useState<number | null>(null);
 
   const isBatchMode = !editingVideo && sourceType === 'file' && selectedFiles.length > 1;
 
@@ -89,6 +105,7 @@ export function VideoFormModal({
     setSelectedFiles([]);
     setIsSaving(false);
     setSaveProgress(null);
+    setUploadPct(null);
 
     const defaultPlatform = networks[0]?.id ?? 'telegram';
     const allIds = networks.map((n) => n.id);
@@ -238,14 +255,30 @@ export function VideoFormModal({
       return;
     }
 
-    if (validVideos.length < incoming.length) {
+    const allowedVideos = isGroupMode
+      ? validVideos.filter((f) => f.size <= GROUP_MAX_FILE_BYTES)
+      : validVideos;
+    const oversizedCount = validVideos.length - allowedVideos.length;
+
+    if (allowedVideos.length === 0 && oversizedCount > 0) {
+      setError(
+        'Файлы больше 25 МБ нельзя загрузить в зашифрованное облако группы — сожмите видео или добавьте по ссылке.',
+      );
+      return;
+    }
+
+    if (oversizedCount > 0) {
+      setError(
+        `Пропущено файлов больше 25 МБ: ${oversizedCount} (лимит для зашифрованного облака группы).`,
+      );
+    } else if (validVideos.length < incoming.length) {
       setError('Часть файлов пропущена — поддерживаются только видеофайлы.');
     } else {
       setError(null);
     }
 
     if (editingVideo) {
-      const first = validVideos[0];
+      const first = allowedVideos[0];
       const entryId = editingVideo.id;
       setSelectedFiles([{ id: entryId, file: first, title: title || titleFromFileName(first.name) }]);
       if (!title.trim()) {
@@ -263,7 +296,7 @@ export function VideoFormModal({
       return;
     }
 
-    const mapped: PendingFile[] = validVideos.map((file) => ({
+    const mapped: PendingFile[] = allowedVideos.map((file) => ({
       id: generateId(),
       file,
       title: titleFromFileName(file.name),
@@ -328,7 +361,7 @@ export function VideoFormModal({
 
     const tags = tagsText
       .split(',')
-      .map((t) => t.trim())
+      .map((t) => t.trim().slice(0, 40))
       .filter(Boolean)
       .slice(0, 8);
 
@@ -336,12 +369,16 @@ export function VideoFormModal({
     if (isBatchMode) {
       setIsSaving(true);
       setSaveProgress({ current: 0, total: selectedFiles.length });
+      setUploadPct(isGroupMode ? 0 : null);
       const created: VideoItem[] = [];
+      const batchEntries: Array<{ video: VideoItem; file: Blob }> = [];
       try {
         for (let i = 0; i < selectedFiles.length; i++) {
           const entry = selectedFiles[i];
           setSaveProgress({ current: i + 1, total: selectedFiles.length });
-          await saveVideoBlob(entry.id, entry.file);
+          if (!isGroupMode) {
+            await saveVideoBlob(entry.id, entry.file);
+          }
           const meta = await extractVideoMetadata(entry.file);
           const contentHash =
             entry.contentHash ?? (await computeFileFingerprint(entry.file).catch(() => undefined));
@@ -352,10 +389,10 @@ export function VideoFormModal({
             }
           }
           const derived = deriveStatusFromPlatforms(initialMap);
-          created.push({
+          const videoItem: VideoItem = {
             id: entry.id,
-            title: entry.title.trim() || titleFromFileName(entry.file.name),
-            caption: caption.trim(),
+            title: (entry.title.trim() || titleFromFileName(entry.file.name)).slice(0, 140),
+            caption: caption.trim().slice(0, 2000),
             sourceType: 'file',
             fileName: entry.file.name,
             fileSize: entry.file.size,
@@ -369,18 +406,37 @@ export function VideoFormModal({
             addedAt: addedAtIso,
             publishedAt: derived.publishedAt,
             publishedPlatforms: initialMap,
-          });
+          };
+          created.push(videoItem);
+          batchEntries.push({ video: videoItem, file: entry.file });
         }
-        onSavedBatch(created);
-        onClose();
-      } catch {
-        setError('Не удалось сохранить часть видео. Проверьте свободное место в браузере.');
-        if (created.length > 0) {
+
+        if (isGroupMode && onSavedGroupBatch) {
+          await onSavedGroupBatch(batchEntries, (idx, pct) => {
+            setSaveProgress({ current: idx + 1, total: batchEntries.length });
+            setUploadPct(pct);
+          });
+        } else {
           onSavedBatch(created);
+        }
+        onClose();
+      } catch (err) {
+        if (isGroupMode) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : 'Не удалось зашифровать и загрузить видео в группу.',
+          );
+        } else {
+          setError('Не удалось сохранить часть видео. Проверьте свободное место в браузере.');
+          if (created.length > 0) {
+            onSavedBatch(created);
+          }
         }
       } finally {
         setIsSaving(false);
         setSaveProgress(null);
+        setUploadPct(null);
       }
       return;
     }
@@ -406,6 +462,7 @@ export function VideoFormModal({
     }
 
     setIsSaving(true);
+    setUploadPct(isGroupMode ? 0 : null);
     try {
       const singleFile = selectedFiles[0]?.file ?? null;
       const id = editingVideo?.id ?? selectedFiles[0]?.id ?? generateId();
@@ -417,7 +474,9 @@ export function VideoFormModal({
       let contentHash = editingVideo?.contentHash;
 
       if (sourceType === 'file' && singleFile) {
-        await saveVideoBlob(id, singleFile);
+        if (!isGroupMode) {
+          await saveVideoBlob(id, singleFile);
+        }
         const meta = await extractVideoMetadata(singleFile);
         contentHash =
           selectedFiles[0]?.contentHash ??
@@ -474,30 +533,46 @@ export function VideoFormModal({
         addedAt: addedAtIso,
         publishedAt: derived.publishedAt,
         publishedPlatforms: nextPublishedPlatforms,
+        chunkCount: editingVideo?.chunkCount,
+        uploaderName: editingVideo?.uploaderName,
       };
 
-      onSaved(item, Boolean(editingVideo));
+      if (isGroupMode && onSavedGroupVideo) {
+        await onSavedGroupVideo(
+          item,
+          Boolean(editingVideo),
+          sourceType === 'file' ? singleFile : null,
+          (pct) => setUploadPct(pct),
+        );
+      } else {
+        onSaved(item, Boolean(editingVideo));
+      }
       onClose();
-    } catch {
-      setError('Не удалось сохранить видео. Проверьте свободное место в браузере.');
+    } catch (err) {
+      setError(
+        isGroupMode && err instanceof Error
+          ? err.message
+          : 'Не удалось сохранить видео. Проверьте свободное место в браузере.',
+      );
     } finally {
       setIsSaving(false);
+      setUploadPct(null);
     }
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px] dark:bg-black/65"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-3 pt-3 pb-20 sm:px-4 sm:pt-4 sm:pb-20 dark:bg-black/60"
       role="dialog"
       aria-modal="true"
       aria-labelledby="video-form-title"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[92vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-[#E4E7EC] bg-white shadow-xl dark:border-slate-800 dark:bg-slate-900"
+        className="kadr-modal flex max-h-[calc(100dvh-6rem)] w-full max-w-xl flex-col overflow-hidden rounded-xl border shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-[#E4E7EC] px-6 py-4 dark:border-slate-800">
+        <div className="kadr-divider flex shrink-0 items-center justify-between border-b px-4 py-4 sm:px-6">
           <h2 id="video-form-title" className="text-lg font-semibold text-[#0F172A] dark:text-slate-100">
             {editingVideo
               ? 'Редактировать видео'
@@ -509,33 +584,33 @@ export function VideoFormModal({
             type="button"
             onClick={onClose}
             aria-label="Закрыть"
-            className="rounded-md p-1.5 text-[#64748B] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+            className="rounded-md p-1.5 text-[#64748B] transition-colors hover:bg-black/5 hover:text-[#0F172A] dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-slate-100"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex flex-1 flex-col overflow-y-auto">
-          <div className="space-y-4 px-6 py-5">
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+          <div className="flex-1 space-y-4 overflow-y-auto px-4 py-5 sm:px-6">
             <div>
               <span className="mb-1.5 block text-xs font-medium text-[#475569] dark:text-slate-300">
                 Источник видео
               </span>
-              <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#F1F5F9] p-1 dark:bg-slate-800">
+              <div className="kadr-segmented grid grid-cols-2 gap-1.5 rounded-lg border p-1">
                 <button
                   type="button"
                   onClick={() => {
                     setSourceType('file');
                     setError(null);
                   }}
-                  className={`inline-flex h-9 items-center justify-center gap-2 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                  className={`inline-flex h-9 min-w-0 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold leading-tight transition-colors ${
                     sourceType === 'file'
-                      ? 'bg-white text-[#0F172A] shadow-sm dark:bg-slate-950 dark:text-slate-100'
-                      : 'text-[#475569] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-slate-100'
+                      ? 'kadr-segmented-active'
+                      : 'text-[#475569] hover:bg-black/5 hover:text-[#0F172A] dark:text-slate-300 dark:hover:bg-white/10 dark:hover:text-slate-100'
                   }`}
                 >
-                  <Upload className="h-3.5 w-3.5" />
-                  Файлы с устройства
+                  <Upload className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">Файлы с устройства</span>
                 </button>
                 <button
                   type="button"
@@ -543,14 +618,14 @@ export function VideoFormModal({
                     setSourceType('url');
                     setError(null);
                   }}
-                  className={`inline-flex h-9 items-center justify-center gap-2 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                  className={`inline-flex h-9 min-w-0 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold leading-tight transition-colors ${
                     sourceType === 'url'
-                      ? 'bg-white text-[#0F172A] shadow-sm dark:bg-slate-950 dark:text-slate-100'
-                      : 'text-[#475569] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-slate-100'
+                      ? 'kadr-segmented-active'
+                      : 'text-[#475569] hover:bg-black/5 hover:text-[#0F172A] dark:text-slate-300 dark:hover:bg-white/10 dark:hover:text-slate-100'
                   }`}
                 >
-                  <Link2 className="h-3.5 w-3.5" />
-                  Ссылка на видео
+                  <Link2 className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">Ссылка на видео</span>
                 </button>
               </div>
             </div>
@@ -590,17 +665,17 @@ export function VideoFormModal({
                   }}
                   className={`flex flex-col items-center justify-center rounded-lg border border-dashed px-4 py-5 text-center transition-colors ${
                     isDragging
-                      ? 'border-[#1D4ED8] bg-[#EFF6FF] dark:border-blue-500 dark:bg-blue-950/40'
-                      : 'border-[#CBD5E1] bg-[#F8FAFC] hover:border-[#94A3B8] dark:border-slate-700 dark:bg-slate-950/60 dark:hover:border-slate-600'
+                      ? 'kadr-selected kadr-row-selected'
+                      : 'kadr-subsurface'
                   }`}
                 >
-                  <Film className="h-6 w-6 text-[#64748B] dark:text-slate-400" />
+                  <Film className="kadr-muted-text h-6 w-6 text-[#64748B] dark:text-slate-400" />
                   {selectedFiles.length === 1 ? (
                     <div className="mt-2">
                       <p className="text-sm font-semibold text-[#0F172A] dark:text-slate-100">
                         {selectedFiles[0].file.name}
                       </p>
-                      <p className="mt-0.5 text-xs text-[#64748B] tabular-nums dark:text-slate-400">
+                      <p className="kadr-muted-text mt-0.5 text-xs text-[#64748B] tabular-nums dark:text-slate-400">
                         {formatFileSize(selectedFiles[0].file.size)}
                         {!editingVideo ? ' · Нажмите, чтобы добавить ещё видео' : ' · Нажмите, чтобы заменить'}
                       </p>
@@ -610,7 +685,7 @@ export function VideoFormModal({
                       <p className="text-sm font-semibold text-[#0F172A] dark:text-slate-100">
                         Выбрано файлов: {selectedFiles.length}
                       </p>
-                      <p className="mt-0.5 text-xs text-[#64748B] dark:text-slate-400">
+                      <p className="kadr-muted-text mt-0.5 text-xs text-[#64748B] dark:text-slate-400">
                         Нажмите или перетащите сюда, чтобы добавить ещё
                       </p>
                     </div>
@@ -619,7 +694,7 @@ export function VideoFormModal({
                       <p className="text-sm font-medium text-[#0F172A] dark:text-slate-100">
                         Текущий файл: {editingVideo.fileName}
                       </p>
-                      <p className="mt-0.5 text-xs text-[#64748B] dark:text-slate-400">
+                      <p className="kadr-muted-text mt-0.5 text-xs text-[#64748B] dark:text-slate-400">
                         Нажмите или перетащите другой файл, если нужно заменить
                       </p>
                     </div>
@@ -628,8 +703,10 @@ export function VideoFormModal({
                       <p className="text-sm font-medium text-[#0F172A] dark:text-slate-100">
                         Выберите одно или несколько видео
                       </p>
-                      <p className="mt-0.5 text-xs text-[#64748B] dark:text-slate-400">
-                        MP4, WebM, MOV — можно выделить сразу пачку файлов
+                      <p className="kadr-muted-text mt-0.5 text-xs text-[#64748B] dark:text-slate-400">
+                        {isGroupMode
+                          ? 'MP4, WebM, MOV до 25 МБ · сквозное шифрование группы'
+                          : 'MP4, WebM, MOV — можно выделить сразу пачку файлов'}
                       </p>
                     </div>
                   )}
@@ -654,7 +731,7 @@ export function VideoFormModal({
                       </div>
                     )}
 
-                    <div className="max-h-52 divide-y divide-[#E4E7EC] overflow-y-auto rounded-lg border border-[#E4E7EC] bg-white dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-950/60">
+                    <div className="kadr-subsurface kadr-divider max-h-52 divide-y overflow-y-auto rounded-lg border">
                       {selectedFiles.map((item, idx) => {
                         const match = pendingMatches.get(item.id);
                         const isHistory = match && match !== 'batch_dup' && match.source === 'in_history' && match.isStrong;
@@ -663,7 +740,7 @@ export function VideoFormModal({
                         return (
                           <div
                             key={item.id}
-                            className={`flex flex-col gap-1 px-3 py-2 ${
+                            className={`kadr-divider flex flex-col gap-1 px-3 py-2 ${
                               isHistory
                                 ? 'bg-[#FEF2F2]/70 dark:bg-red-950/25'
                                 : isHubDup || isBatchDup
@@ -672,17 +749,18 @@ export function VideoFormModal({
                             }`}
                           >
                             <div className="flex items-center gap-2.5">
-                              <span className="w-5 shrink-0 font-mono text-xs text-[#94A3B8] tabular-nums dark:text-slate-500">
+                              <span className="kadr-muted-text w-5 shrink-0 font-mono text-xs text-[#94A3B8] tabular-nums dark:text-slate-500">
                                 {idx + 1}.
                               </span>
                               <input
                                 type="text"
                                 value={item.title}
+                                maxLength={140}
                                 onChange={(e) => handlePendingTitleChange(item.id, e.target.value)}
                                 aria-label={`Название видео ${idx + 1}`}
-                                className="h-8 min-w-0 flex-1 rounded border border-transparent bg-transparent px-1.5 text-xs font-medium text-[#0F172A] hover:border-[#CBD5E1] focus:border-[#1D4ED8] focus:bg-white focus:outline-none dark:text-slate-100 dark:hover:border-slate-700 dark:focus:bg-slate-900"
+                                className="h-8 min-w-0 flex-1 rounded border border-transparent bg-transparent px-1.5 text-xs font-medium text-[#0F172A] hover:border-[#CBD5E1] focus:border-[#1D4ED8] focus:bg-black/5 focus:outline-none dark:text-slate-100 dark:hover:border-slate-700 dark:focus:bg-white/10"
                               />
-                              <span className="shrink-0 font-mono text-[11px] text-[#64748B] tabular-nums dark:text-slate-400">
+                              <span className="kadr-muted-text shrink-0 font-mono text-[11px] text-[#64748B] tabular-nums dark:text-slate-400">
                                 {formatFileSize(item.file.size)}
                               </span>
                               <button
@@ -727,7 +805,7 @@ export function VideoFormModal({
                   value={videoUrl}
                   onChange={(e) => setVideoUrl(e.target.value)}
                   placeholder="https://..."
-                  className="h-10 w-full rounded-md border border-[#CBD5E1] bg-white px-3 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
+                  className="kadr-control h-10 w-full rounded-md border px-3 text-sm placeholder:text-[#94A3B8] focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:placeholder:text-slate-500"
                 />
               </div>
             )}
@@ -744,7 +822,7 @@ export function VideoFormModal({
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="Например: Разбор монтажа за 60 секунд"
                   maxLength={140}
-                  className="h-10 w-full rounded-md border border-[#CBD5E1] bg-white px-3 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
+                  className="kadr-control h-10 w-full rounded-md border px-3 text-sm placeholder:text-[#94A3B8] focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:placeholder:text-slate-500"
                 />
               </div>
             )}
@@ -760,7 +838,7 @@ export function VideoFormModal({
                 onChange={(e) => setCaption(e.target.value)}
                 placeholder="Описание, которое удобно скопировать в один клик при публикации..."
                 maxLength={2000}
-                className="w-full resize-y rounded-md border border-[#CBD5E1] bg-white px-3 py-2 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
+                className="kadr-control w-full resize-y rounded-md border px-3 py-2 text-sm placeholder:text-[#94A3B8] focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:placeholder:text-slate-500"
               />
             </div>
 
@@ -771,7 +849,7 @@ export function VideoFormModal({
                 </span>
                 {networks.length <= 2 && networks.length > 0 ? (
                   <div
-                    className={`grid gap-1 rounded-lg bg-[#F1F5F9] p-1 dark:bg-slate-800 ${
+                    className={`kadr-segmented grid gap-1.5 rounded-lg border p-1 ${
                       networks.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
                     }`}
                   >
@@ -780,10 +858,10 @@ export function VideoFormModal({
                         key={net.id}
                         type="button"
                         onClick={() => setPlatform(net.id)}
-                        className={`h-8 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                        className={`h-8 min-w-0 truncate rounded-md px-3 text-xs font-semibold transition-colors ${
                           platform === net.id
-                            ? 'bg-white text-[#0F172A] shadow-sm dark:bg-slate-950 dark:text-slate-100'
-                            : 'text-[#475569] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-slate-100'
+                            ? 'kadr-segmented-active'
+                            : 'text-[#475569] hover:bg-black/5 hover:text-[#0F172A] dark:text-slate-300 dark:hover:bg-white/10 dark:hover:text-slate-100'
                         }`}
                       >
                         {net.label}
@@ -795,7 +873,7 @@ export function VideoFormModal({
                     aria-label="Основная соцсеть"
                     value={platform}
                     onChange={(e) => setPlatform(e.target.value)}
-                    className="h-10 w-full rounded-md border border-[#CBD5E1] bg-white px-3 text-sm text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    className="kadr-control h-10 w-full rounded-md border px-3 text-sm focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15"
                   >
                     {networks.map((net) => (
                       <option key={net.id} value={net.id}>
@@ -818,12 +896,12 @@ export function VideoFormModal({
                   value={tagsText}
                   onChange={(e) => setTagsText(e.target.value)}
                   placeholder="юмор, гайд, клип"
-                  className="h-10 w-full rounded-md border border-[#CBD5E1] bg-white px-3 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
+                  className="kadr-control h-10 w-full rounded-md border px-3 text-sm placeholder:text-[#94A3B8] focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:placeholder:text-slate-500"
                 />
               </div>
             </div>
 
-            <div className="border-t border-[#E4E7EC] pt-4 dark:border-slate-800">
+            <div className="kadr-divider border-t pt-4">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
                   <label htmlFor="video-status" className="mb-1.5 block text-xs font-medium text-[#475569] dark:text-slate-300">
@@ -839,7 +917,7 @@ export function VideoFormModal({
                         setPublishedAtInput(toDateTimeLocalValue(new Date().toISOString()));
                       }
                     }}
-                    className="h-10 w-full rounded-md border border-[#CBD5E1] bg-white px-3 text-sm text-[#0F172A] focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    className="kadr-control h-10 w-full rounded-md border px-3 text-sm focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15"
                   >
                     <option value="draft">Не выложено</option>
                     <option value="published">Выложено</option>
@@ -855,7 +933,7 @@ export function VideoFormModal({
                     type="datetime-local"
                     value={addedAtInput}
                     onChange={(e) => setAddedAtInput(e.target.value)}
-                    className="h-10 w-full rounded-md border border-[#CBD5E1] bg-white px-3 font-mono text-xs text-[#0F172A] tabular-nums focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:[color-scheme:dark]"
+                    className="kadr-control h-10 w-full rounded-md border px-3 font-mono text-xs tabular-nums focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:[color-scheme:dark]"
                   />
                 </div>
               </div>
@@ -876,7 +954,7 @@ export function VideoFormModal({
                             );
                             setSelectedPublishIds(allSelected ? [] : networks.map((n) => n.id));
                           }}
-                          className="text-[11px] font-medium text-[#1D4ED8] hover:underline dark:text-blue-400"
+                          className="kadr-accent-text text-[11px] font-medium text-[#1D4ED8] hover:underline dark:text-blue-400"
                         >
                           {networks.every((n) => selectedPublishIds.includes(n.id))
                             ? 'Снять все'
@@ -902,8 +980,8 @@ export function VideoFormModal({
                               aria-pressed={active}
                               className={`inline-flex h-8 items-center rounded-md border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                                 active
-                                  ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8] dark:border-blue-500 dark:bg-blue-950/60 dark:text-blue-300'
-                                  : 'border-[#E4E7EC] bg-white text-[#475569] hover:border-[#CBD5E1] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                                  ? 'kadr-selected kadr-row-selected'
+                                  : 'kadr-control'
                               }`}
                             >
                               {net.label}
@@ -912,7 +990,7 @@ export function VideoFormModal({
                         })}
                       </div>
                     ) : (
-                      <p className="text-xs text-[#64748B] dark:text-slate-400">
+                      <p className="kadr-muted-text text-xs text-[#64748B] dark:text-slate-400">
                         Добавьте соцсети в Настройках.
                       </p>
                     )}
@@ -926,7 +1004,7 @@ export function VideoFormModal({
                       type="datetime-local"
                       value={publishedAtInput}
                       onChange={(e) => setPublishedAtInput(e.target.value)}
-                      className="h-10 w-full rounded-md border border-[#CBD5E1] bg-white px-3 font-mono text-xs text-[#0F172A] tabular-nums focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:[color-scheme:dark]"
+                      className="kadr-control h-10 w-full rounded-md border px-3 font-mono text-xs tabular-nums focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:[color-scheme:dark]"
                     />
                   </div>
                 </div>
@@ -988,12 +1066,12 @@ export function VideoFormModal({
             )}
           </div>
 
-          <div className="flex items-center justify-end gap-2.5 border-t border-[#E4E7EC] bg-[#F8FAFC] px-6 py-4 dark:border-slate-800 dark:bg-slate-950/50">
+          <div className="kadr-modal-band kadr-divider flex shrink-0 items-center justify-end gap-2.5 border-t px-4 py-4 sm:px-6">
             <button
               type="button"
               onClick={onClose}
               disabled={isSaving}
-              className="h-10 rounded-md border border-[#E4E7EC] bg-white px-4 text-sm font-medium text-[#334155] transition-colors hover:bg-[#F1F5F9] disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              className="kadr-control h-10 rounded-md border px-4 text-sm font-medium transition-colors disabled:opacity-60"
             >
               Отмена
             </button>
@@ -1003,22 +1081,28 @@ export function VideoFormModal({
               className={`h-10 rounded-md px-5 text-sm font-semibold text-white transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
                 hasStrongDuplicateWarning
                   ? 'bg-[#B45309] hover:bg-[#92400E] dark:bg-amber-600 dark:hover:bg-amber-500'
-                  : 'bg-[#1D4ED8] hover:bg-[#1E40AF] dark:bg-blue-600 dark:hover:bg-blue-500'
+                  : 'kadr-btn-primary'
               }`}
             >
-              {isSaving && saveProgress
-                ? `Сохранение ${saveProgress.current} из ${saveProgress.total}...`
-                : isSaving
-                  ? 'Сохранение...'
-                  : editingVideo
-                    ? 'Сохранить изменения'
-                    : isBatchMode
-                      ? hasStrongDuplicateWarning
-                        ? `Всё равно добавить (${selectedFiles.length})`
-                        : `Добавить ${selectedFiles.length} видео`
-                      : hasStrongDuplicateWarning
-                        ? 'Всё равно добавить'
-                        : 'Добавить в хаб'}
+              {isSaving && isGroupMode && uploadPct !== null
+                ? saveProgress
+                  ? `Шифрование ${saveProgress.current}/${saveProgress.total} · ${uploadPct}%`
+                  : `Шифрование и загрузка ${uploadPct}%`
+                : isSaving && saveProgress
+                  ? `Сохранение ${saveProgress.current} из ${saveProgress.total}...`
+                  : isSaving
+                    ? 'Сохранение...'
+                    : editingVideo
+                      ? 'Сохранить изменения'
+                      : isBatchMode
+                        ? hasStrongDuplicateWarning
+                          ? `Всё равно добавить (${selectedFiles.length})`
+                          : `Добавить ${selectedFiles.length} видео`
+                        : hasStrongDuplicateWarning
+                          ? 'Всё равно добавить'
+                          : isGroupMode
+                            ? 'Зашифровать и добавить'
+                            : 'Добавить в хаб'}
             </button>
           </div>
         </form>

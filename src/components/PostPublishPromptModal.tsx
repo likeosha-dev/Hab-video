@@ -17,7 +17,7 @@ export function PostPublishPromptModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px] dark:bg-black/65"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 px-4 pt-4 pb-20 backdrop-blur-[2px] dark:bg-black/65"
       role="dialog"
       aria-modal="true"
       aria-labelledby="post-publish-title"

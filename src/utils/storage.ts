@@ -7,6 +7,7 @@ import type {
   VideoItem,
 } from '../types/video';
 import { DEFAULT_SOCIAL_NETWORKS, MAX_SOCIAL_NETWORKS } from '../types/video';
+import { isSafeHttpUrl } from './videoHelpers';
 
 const VIDEOS_KEY = 'kadr_videos_v1';
 const SETTINGS_KEY = 'kadr_settings_v1';
@@ -66,6 +67,33 @@ function normalizePublishedPlatforms(item: VideoItem): PlatformPublishMap {
   return {};
 }
 
+function sanitizeStoredThumbnail(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (
+    /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed) ||
+    /^https:\/\/i\.ytimg\.com\/vi\/[a-zA-Z0-9_-]{6,20}\/[a-zA-Z0-9_]+\.jpg$/.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  return undefined;
+}
+
+function sanitizeStoredFileName(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const clean = raw.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim().slice(0, 255);
+  return clean || undefined;
+}
+
+function sanitizeStoredMimeType(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const normalized = raw.split(';')[0].trim().toLowerCase();
+  if (/^video\/(mp4|webm|ogg|quicktime|x-m4v|x-matroska)$/.test(normalized)) {
+    return normalized;
+  }
+  return undefined;
+}
+
 function hydrateVideos(parsed: unknown): VideoItem[] {
   if (!Array.isArray(parsed)) return [];
   return (parsed as VideoItem[])
@@ -76,6 +104,26 @@ function hydrateVideos(parsed: unknown): VideoItem[] {
       const publishedPlatforms = normalizePublishedPlatforms({ ...item, platform });
       return {
         ...item,
+        title: typeof item.title === 'string' ? item.title.slice(0, 140) : 'Видео',
+        caption: typeof item.caption === 'string' ? item.caption.slice(0, 2000) : '',
+        videoUrl:
+          item.sourceType === 'url' && typeof item.videoUrl === 'string' && isSafeHttpUrl(item.videoUrl)
+            ? item.videoUrl.slice(0, 1000)
+            : undefined,
+        publicUrl:
+          typeof item.publicUrl === 'string' && isSafeHttpUrl(item.publicUrl)
+            ? item.publicUrl.slice(0, 1000)
+            : undefined,
+        thumbnailDataUrl: sanitizeStoredThumbnail(item.thumbnailDataUrl),
+        fileName: sanitizeStoredFileName(item.fileName),
+        mimeType: sanitizeStoredMimeType(item.mimeType),
+        tags: Array.isArray(item.tags)
+          ? item.tags
+              .filter((t): t is string => typeof t === 'string')
+              .map((t) => t.trim().slice(0, 40))
+              .filter(Boolean)
+              .slice(0, 8)
+          : [],
         platform,
         publishedPlatforms,
       };
@@ -162,6 +210,32 @@ export function saveCloudHistoryCache(uid: string, items: PublishedHistoryItem[]
   }
 }
 
+export function clearUserCloudCaches(uid?: string | null): void {
+  try {
+    if (uid) {
+      localStorage.removeItem(`${CLOUD_VIDEOS_CACHE_KEY}_${uid}`);
+      localStorage.removeItem(`${CLOUD_HISTORY_CACHE_KEY}_${uid}`);
+      return;
+    }
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (
+        key &&
+        (key.startsWith(`${CLOUD_VIDEOS_CACHE_KEY}_`) ||
+          key.startsWith(`${CLOUD_HISTORY_CACHE_KEY}_`))
+      ) {
+        keysToRemove.push(key);
+      }
+    }
+    for (const key of keysToRemove) {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 function parseThemeMode(value: unknown): ThemeMode {
   if (value === 'dark' || value === 'light' || value === 'system') return value;
   return 'light';
@@ -197,11 +271,92 @@ export function saveSettings(settings: HubSettings): void {
   }
 }
 
-export async function hashPin(pin: string): Promise<string> {
-  const encoder = new TextEncoder();
-  const data = encoder.encode(`kadr-owner:${pin.trim()}`);
+const PIN_PBKDF2_PREFIX = 'pbkdf2_v1:';
+const PIN_PBKDF2_ITERATIONS = 100_000;
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+function timingSafeEqualBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a[i] ^ b[i];
+  }
+  return diff === 0;
+}
+
+async function derivePinPbkdf2(pin: string, salt: Uint8Array): Promise<Uint8Array> {
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(pin.trim()),
+    'PBKDF2',
+    false,
+    ['deriveBits'],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: salt.buffer as ArrayBuffer,
+      iterations: PIN_PBKDF2_ITERATIONS,
+      hash: 'SHA-256',
+    },
+    keyMaterial,
+    256,
+  );
+  return new Uint8Array(bits);
+}
+
+async function legacyHashPin(pin: string): Promise<string> {
+  const data = new TextEncoder().encode(`kadr-owner:${pin.trim()}`);
   const buffer = await crypto.subtle.digest('SHA-256', data);
   return Array.from(new Uint8Array(buffer))
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
+}
+
+export function isLegacyPinHash(storedHash: string | null | undefined): boolean {
+  return Boolean(storedHash && !storedHash.startsWith(PIN_PBKDF2_PREFIX));
+}
+
+export async function hashPin(pin: string): Promise<string> {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const derived = await derivePinPbkdf2(pin, salt);
+  return `${PIN_PBKDF2_PREFIX}${bytesToBase64(salt)}:${bytesToBase64(derived)}`;
+}
+
+export async function verifyPin(
+  pin: string,
+  storedHash: string | null | undefined,
+): Promise<boolean> {
+  if (!storedHash || !pin.trim()) return false;
+  if (storedHash.startsWith(PIN_PBKDF2_PREFIX)) {
+    const rest = storedHash.slice(PIN_PBKDF2_PREFIX.length);
+    const [saltB64, hashB64] = rest.split(':');
+    if (!saltB64 || !hashB64) return false;
+    try {
+      const salt = base64ToBytes(saltB64);
+      const expected = base64ToBytes(hashB64);
+      const actual = await derivePinPbkdf2(pin, salt);
+      return timingSafeEqualBytes(actual, expected);
+    } catch {
+      return false;
+    }
+  }
+  const legacy = await legacyHashPin(pin);
+  return legacy === storedHash;
 }

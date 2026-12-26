@@ -65,7 +65,7 @@ export function PWAInstallButton({ variant = 'toolbar' }: PWAInstallButtonProps)
         <button
           type="button"
           onClick={() => setShowGuide(true)}
-          className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-md border border-[#CBD5E1] bg-white px-4 text-xs font-semibold text-[#0F172A] transition-colors hover:bg-[#F8FAFC] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+          className="kadr-control inline-flex h-10 w-full items-center justify-center gap-2 rounded-md border px-4 text-xs font-semibold transition-colors"
         >
           <Smartphone className="h-4 w-4" />
           Как установить на телефон
@@ -85,38 +85,38 @@ export function PWAInstallButton({ variant = 'toolbar' }: PWAInstallButtonProps)
 function InstallGuideModal({ isIOS, onClose }: { isIOS: boolean; onClose: () => void }) {
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/45 p-4 dark:bg-black/65"
       role="dialog"
       aria-modal="true"
       aria-labelledby="install-guide-title"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-sm rounded-xl border border-[#E4E7EC] bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900"
+        className="kadr-modal w-full max-w-sm rounded-xl border p-6"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4">
-          <h3 id="install-guide-title" className="text-base font-semibold text-[#0F172A] dark:text-slate-100">
+          <h3 id="install-guide-title" className="text-base font-semibold">
             Установка на {isIOS ? 'iPhone / iPad' : 'телефон'}
           </h3>
           <button
             type="button"
             onClick={onClose}
             aria-label="Закрыть"
-            className="rounded-md p-1 text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+            className="rounded-md p-1 text-[#64748B] hover:bg-black/5 hover:text-[#0F172A] dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-slate-100"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {isIOS ? (
-          <ol className="mt-3 space-y-2 text-sm leading-relaxed text-[#475569] dark:text-slate-300">
+          <ol className="kadr-muted-text mt-3 space-y-2 text-sm leading-relaxed text-[#475569] dark:text-slate-300">
             <li>1. Откройте приложение в браузере Safari.</li>
             <li>2. Нажмите кнопку <strong className="text-[#0F172A] dark:text-white">«Поделиться»</strong> внизу экрана.</li>
             <li>3. Выберите пункт <strong className="text-[#0F172A] dark:text-white">«На экран Домой»</strong> и нажмите «Добавить».</li>
           </ol>
         ) : (
-          <div className="mt-3 space-y-3 text-sm leading-relaxed text-[#475569] dark:text-slate-300">
+          <div className="kadr-muted-text mt-3 space-y-3 text-sm leading-relaxed text-[#475569] dark:text-slate-300">
             <p>
               <strong className="text-[#0F172A] dark:text-white">Android (Chrome):</strong> откройте меню браузера (три точки) и выберите «Установить приложение» или «Добавить на главный экран».
             </p>
@@ -129,7 +129,7 @@ function InstallGuideModal({ isIOS, onClose }: { isIOS: boolean; onClose: () => 
         <button
           type="button"
           onClick={onClose}
-          className="mt-5 h-10 w-full rounded-md bg-[#1D4ED8] text-sm font-semibold text-white transition-colors hover:bg-[#1E40AF] dark:bg-blue-600 dark:hover:bg-blue-500"
+          className="kadr-btn-primary mt-5 h-10 w-full rounded-md bg-[#1D4ED8] text-sm font-semibold text-white transition-colors hover:bg-[#1E40AF] dark:bg-blue-600 dark:hover:bg-blue-500"
         >
           Понятно
         </button>

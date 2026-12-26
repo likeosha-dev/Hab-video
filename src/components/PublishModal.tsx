@@ -23,6 +23,10 @@ import {
 interface PublishModalProps {
   video: VideoItem | null;
   networks: SocialNetwork[];
+  canDownload?: boolean;
+  canDeleteVideo?: boolean;
+  storageKey?: string;
+  onDownloadGroupBlob?: (video: VideoItem) => Promise<Blob>;
   onClose: () => void;
   onOpenSettings: () => void;
   onSetPlatformPublished: (
@@ -37,6 +41,10 @@ interface PublishModalProps {
 export function PublishModal({
   video,
   networks,
+  canDownload = true,
+  canDeleteVideo = true,
+  storageKey,
+  onDownloadGroupBlob,
   onClose,
   onOpenSettings,
   onSetPlatformPublished,
@@ -44,11 +52,13 @@ export function PublishModal({
   onDeleteAfterPublish,
 }: PublishModalProps) {
   const [copied, setCopied] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     if (!video) return;
     setCopied(false);
+    setDownloading(false);
     setNotice(null);
   }, [video?.id]);
 
@@ -68,13 +78,28 @@ export function PublishModal({
   };
 
   const handleDownload = async () => {
+    if (!canDownload) return;
     setNotice(null);
-    const blob = await getVideoBlob(video.id);
-    if (!blob) {
-      setNotice('Файл видео не найден в памяти этого браузера.');
-      return;
+    setDownloading(true);
+    try {
+      let blob = await getVideoBlob(storageKey || video.id);
+      if (!blob && onDownloadGroupBlob) {
+        blob = await onDownloadGroupBlob(video);
+      }
+      if (!blob) {
+        setNotice('Файл видео не найден в памяти этого браузера.');
+        return;
+      }
+      const safeDownloadName = (video.fileName || `${video.title}.mp4`).replace(
+        /[\\/:*?"<>|\u0000-\u001f]/g,
+        '_',
+      );
+      triggerBlobDownload(blob, safeDownloadName || 'video.mp4');
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Не удалось скачать видео.');
+    } finally {
+      setDownloading(false);
     }
-    triggerBlobDownload(blob, video.fileName || `${video.title}.mp4`);
   };
 
   const handleTogglePlatform = (platformId: string) => {
@@ -106,22 +131,22 @@ export function PublishModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px] dark:bg-black/65"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-3 pt-3 pb-20 sm:px-4 sm:pt-4 sm:pb-20 dark:bg-black/60"
       role="dialog"
       aria-modal="true"
       aria-labelledby="publish-modal-title"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-xl border border-[#E4E7EC] bg-white shadow-xl dark:border-slate-800 dark:bg-slate-900"
+        className="kadr-modal flex max-h-[calc(100dvh-6rem)] w-full max-w-md flex-col overflow-hidden rounded-xl border shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-[#E4E7EC] px-6 py-4 dark:border-slate-800">
+        <div className="kadr-divider flex items-center justify-between border-b px-4 py-4 sm:px-6">
           <div>
             <h2 id="publish-modal-title" className="text-lg font-semibold text-[#0F172A] dark:text-slate-100">
               Выложить видео
             </h2>
-            <p className="mt-0.5 text-xs text-[#64748B] dark:text-slate-400">
+            <p className="kadr-muted-text mt-0.5 text-xs text-[#64748B] dark:text-slate-400">
               Выберите площадку — она сразу отметится как выложенная
             </p>
           </div>
@@ -129,16 +154,16 @@ export function PublishModal({
             type="button"
             onClick={onClose}
             aria-label="Закрыть"
-            className="rounded-md p-1.5 text-[#64748B] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+            className="rounded-md p-1.5 text-[#64748B] transition-colors hover:bg-black/5 hover:text-[#0F172A] dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-slate-100"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="space-y-4 overflow-y-auto px-6 py-5">
+        <div className="space-y-4 overflow-y-auto px-4 py-5 sm:px-6">
           {networks.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-4 text-center dark:border-slate-700 dark:bg-slate-950/60">
-              <p className="text-xs text-[#475569] dark:text-slate-300">
+            <div className="kadr-subsurface rounded-lg border border-dashed p-4 text-center">
+              <p className="kadr-muted-text text-xs text-[#475569] dark:text-slate-300">
                 Список соцсетей пуст. Добавьте нужные площадки в настройках.
               </p>
               <button
@@ -147,7 +172,7 @@ export function PublishModal({
                   onClose();
                   onOpenSettings();
                 }}
-                className="mt-3 inline-flex h-9 items-center gap-1.5 rounded-md bg-[#1D4ED8] px-3.5 text-xs font-semibold text-white hover:bg-[#1E40AF] dark:bg-blue-600 dark:hover:bg-blue-500"
+                className="kadr-btn-primary mt-3 inline-flex h-9 items-center gap-1.5 rounded-md px-3.5 text-xs font-semibold"
               >
                 <Settings className="h-3.5 w-3.5" />
                 Настроить соцсети
@@ -167,7 +192,7 @@ export function PublishModal({
                       className={`flex flex-col items-start rounded-lg border p-3 text-left transition-colors ${
                         isDone
                           ? 'border-[#86EFAC] bg-[#F0FDF4] hover:bg-[#DCFCE7] dark:border-emerald-800 dark:bg-emerald-950/40 dark:hover:bg-emerald-950/70'
-                          : 'border-[#E4E7EC] bg-[#F8FAFC] hover:border-[#1D4ED8] hover:bg-[#EFF6FF] dark:border-slate-800 dark:bg-slate-950/60 dark:hover:border-blue-500 dark:hover:bg-blue-950/40'
+                          : 'kadr-control'
                       }`}
                     >
                       <div className="flex w-full items-center justify-between gap-2">
@@ -184,13 +209,13 @@ export function PublishModal({
                         className={`mt-1 text-[11px] font-medium ${
                           isDone
                             ? 'text-[#15803D] dark:text-emerald-400'
-                            : 'text-[#64748B] dark:text-slate-400'
+                            : 'kadr-muted-text text-[#64748B] dark:text-slate-400'
                         }`}
                       >
                         {isDone ? 'Выложено' : 'Нажмите, чтобы отметить'}
                       </span>
                       {publishedDate && (
-                        <span className="mt-0.5 font-mono text-[10px] text-[#64748B] tabular-nums dark:text-slate-400">
+                        <span className="kadr-muted-text mt-0.5 font-mono text-[10px] text-[#64748B] tabular-nums dark:text-slate-400">
                           {formatDateRu(publishedDate, false)}
                         </span>
                       )}
@@ -205,8 +230,8 @@ export function PublishModal({
                   onClick={handleToggleAll}
                   className={`inline-flex h-11 w-full items-center justify-center gap-2 rounded-md text-sm font-semibold transition-colors ${
                     allPublished
-                      ? 'border border-[#E4E7EC] bg-white text-[#475569] hover:bg-[#F1F5F9] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
-                      : 'bg-[#1D4ED8] text-white hover:bg-[#1E40AF] dark:bg-blue-600 dark:hover:bg-blue-500'
+                      ? 'kadr-control border'
+                      : 'kadr-btn-primary'
                   }`}
                 >
                   {allPublished ? (
@@ -223,16 +248,17 @@ export function PublishModal({
           )}
 
           {/* Download file + Copy caption */}
-          <div className="space-y-2.5 border-t border-[#E4E7EC] pt-4 dark:border-slate-800">
+          <div className="kadr-divider space-y-2.5 border-t pt-4">
             <div className="flex flex-wrap items-center gap-2">
-              {video.sourceType === 'file' && (
+              {video.sourceType === 'file' && canDownload && (
                 <button
                   type="button"
+                  disabled={downloading}
                   onClick={() => void handleDownload()}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-md border border-[#E4E7EC] bg-white px-3 text-xs font-medium text-[#334155] transition-colors hover:bg-[#F8FAFC] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  className="kadr-control inline-flex h-9 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors disabled:opacity-60"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  Скачать видео
+                  {downloading ? 'Расшифровка...' : 'Скачать видео'}
                 </button>
               )}
               <button
@@ -241,7 +267,7 @@ export function PublishModal({
                   onClose();
                   onOpenSettings();
                 }}
-                className="inline-flex h-9 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-[#64748B] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                className="inline-flex h-9 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-[#64748B] transition-colors hover:bg-black/5 hover:text-[#0F172A] dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-slate-100"
               >
                 <Settings className="h-3.5 w-3.5" />
                 Соцсети
@@ -256,7 +282,7 @@ export function PublishModal({
                 <button
                   type="button"
                   onClick={() => void handleCopyText()}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-[#1D4ED8] transition-colors hover:text-[#1E40AF] dark:text-blue-400 dark:hover:text-blue-300"
+                  className="kadr-accent-text inline-flex items-center gap-1 text-xs font-medium text-[#1D4ED8] transition-colors hover:text-[#1E40AF] dark:text-blue-400 dark:hover:text-blue-300"
                 >
                   {copied ? (
                     <>
@@ -271,7 +297,7 @@ export function PublishModal({
                   )}
                 </button>
               </div>
-              <div className="max-h-24 overflow-y-auto whitespace-pre-wrap rounded-lg border border-[#E4E7EC] bg-[#F8FAFC] p-3 text-sm leading-relaxed text-[#0F172A] dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-100">
+              <div className="kadr-subsurface max-h-24 overflow-y-auto whitespace-pre-wrap rounded-lg border p-3 text-sm leading-relaxed text-[#0F172A] dark:text-slate-100">
                 {postText}
               </div>
             </div>
@@ -284,15 +310,15 @@ export function PublishModal({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E4E7EC] bg-[#F8FAFC] px-6 py-4 dark:border-slate-800 dark:bg-slate-950/50">
-          {anyPublished ? (
+        <div className="kadr-modal-band kadr-divider flex flex-wrap items-center justify-between gap-2 border-t px-4 py-4 sm:px-6">
+          {anyPublished && canDeleteVideo ? (
             <button
               type="button"
               onClick={() => {
                 onDeleteAfterPublish(video);
                 onClose();
               }}
-              className="inline-flex h-10 items-center gap-1.5 rounded-md border border-[#FECACA] bg-white px-3.5 text-xs font-semibold text-[#DC2626] transition-colors hover:bg-[#FEF2F2] dark:border-red-900 dark:bg-slate-900 dark:text-red-400 dark:hover:bg-red-950/60"
+              className="kadr-control inline-flex h-10 items-center gap-1.5 rounded-md border border-[#FECACA]/80 px-3.5 text-xs font-semibold text-[#DC2626] transition-colors hover:bg-[#FEF2F2] dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950/60"
             >
               <Trash2 className="h-3.5 w-3.5" />
               {allPublished ? 'Удалить видео' : 'Удалить из хаба'}
@@ -304,7 +330,7 @@ export function PublishModal({
           <button
             type="button"
             onClick={onClose}
-            className="h-10 rounded-md bg-[#0F172A] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#1E293B] dark:bg-blue-600 dark:hover:bg-blue-500"
+            className="kadr-btn-primary h-10 rounded-md px-5 text-sm font-semibold transition-colors"
           >
             Готово
           </button>

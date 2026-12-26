@@ -17,6 +17,13 @@
           "maxLength": 100,
           "description": "Display name shown in the hub header."
         },
+        "handle": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9._\\-]+$",
+          "description": "User's synced Кадр ID handle."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -265,6 +272,400 @@
         "deletedAt",
         "createdAt"
       ]
+    },
+    "UserHandle": {
+      "title": "UserHandle",
+      "description": "Public non-PII discovery handle allowing users to find collaborators by exact Кадр ID without exposing email addresses.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the account."
+        },
+        "handle": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "description": "Display handle chosen by the user."
+        },
+        "handleLower": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-z0-9._\\-]+$",
+          "description": "Normalized lowercase document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Public display name shown in search results."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of handle registration or update."
+        }
+      },
+      "required": ["uid", "handle", "handleLower", "displayName", "updatedAt"]
+    },
+    "GroupRef": {
+      "title": "GroupRef",
+      "description": "Index pointer stored under the user's profile listing shared encrypted groups they belong to.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "UID of the member."
+        },
+        "groupId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Referenced VideoGroup ID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Cached group title."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "member"],
+          "description": "Member role in the group."
+        },
+        "ownerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "UID of the group creator."
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when added."
+        }
+      },
+      "required": ["uid", "groupId", "name", "role", "ownerId", "joinedAt"]
+    },
+    "VideoGroup": {
+      "title": "VideoGroup",
+      "description": "Shared end-to-end encrypted video group header.",
+      "type": "object",
+      "properties": {
+        "groupId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Unique group ID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Group display name."
+        },
+        "ownerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Immutable UID of the group creator."
+        },
+        "ownerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Creator display name."
+        },
+        "kdfSalt": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 64,
+          "description": "Base64 salt for PBKDF2-SHA256 key derivation."
+        },
+        "keyCheck": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 300,
+          "description": "AES-256-GCM encrypted verification token validating the strong group password."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when updated."
+        }
+      },
+      "required": ["groupId", "name", "ownerId", "ownerName", "kdfSalt", "keyCheck", "createdAt", "updatedAt"]
+    },
+    "GroupMember": {
+      "title": "GroupMember",
+      "description": "Membership record with creator-managed granular permissions inside a group.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Member UID."
+        },
+        "groupId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Parent group ID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Member display name."
+        },
+        "handle": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "description": "Member Кадр ID handle."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "member"],
+          "description": "Role within the group."
+        },
+        "permissions": {
+          "type": "object",
+          "description": "Granular booleans: canUpload, canDownload, canMarkStatus, canEdit, canDelete, canInvite."
+        },
+        "inviteId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Invite document ID used by non-owner members to join."
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when joined."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when permissions were last changed."
+        }
+      },
+      "required": ["uid", "groupId", "displayName", "handle", "role", "permissions", "joinedAt", "updatedAt"]
+    },
+    "GroupInvite": {
+      "title": "GroupInvite",
+      "description": "Invitation sent to another user's Кадр ID with pre-assigned permissions and KDF parameters.",
+      "type": "object",
+      "properties": {
+        "groupId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Target group ID."
+        },
+        "groupName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Target group name."
+        },
+        "groupOwnerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "UID of the group owner."
+        },
+        "fromUid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Sender UID."
+        },
+        "fromName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Sender display name."
+        },
+        "fromHandle": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "description": "Sender Кадр ID."
+        },
+        "toUid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Recipient UID."
+        },
+        "toHandle": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "description": "Recipient Кадр ID."
+        },
+        "kdfSalt": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 64,
+          "description": "Group PBKDF2 salt for client-side password verification before joining."
+        },
+        "keyCheck": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 300,
+          "description": "Group AES-GCM key verification token."
+        },
+        "permissions": {
+          "type": "object",
+          "description": "Initial member permission flags assigned by the inviter."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "declined"],
+          "description": "Invite lifecycle state."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when sent."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when updated."
+        }
+      },
+      "required": [
+        "groupId",
+        "groupName",
+        "groupOwnerId",
+        "fromUid",
+        "fromName",
+        "fromHandle",
+        "toUid",
+        "toHandle",
+        "kdfSalt",
+        "keyCheck",
+        "permissions",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GroupVideoRecord": {
+      "title": "GroupVideoRecord",
+      "description": "End-to-end encrypted group video record splitting metadata and publish state for tiered permission enforcement.",
+      "type": "object",
+      "properties": {
+        "groupId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Parent group ID."
+        },
+        "uploaderId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "UID of the member who added the video."
+        },
+        "updatedBy": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "UID of the member who last updated the video."
+        },
+        "encryptedMeta": {
+          "type": "string",
+          "minLength": 24,
+          "maxLength": 140000,
+          "description": "AES-256-GCM ciphertext of EncryptedGroupVideoMeta."
+        },
+        "encryptedStatus": {
+          "type": "string",
+          "minLength": 24,
+          "maxLength": 24000,
+          "description": "AES-256-GCM ciphertext of EncryptedGroupPublishState."
+        },
+        "chunkCount": {
+          "type": "number",
+          "description": "Number of encrypted video file chunks (0 for URL videos)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last update."
+        }
+      },
+      "required": [
+        "groupId",
+        "uploaderId",
+        "updatedBy",
+        "encryptedMeta",
+        "encryptedStatus",
+        "chunkCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GroupVideoChunk": {
+      "title": "GroupVideoChunk",
+      "description": "Encrypted binary chunk of a shared group video file.",
+      "type": "object",
+      "properties": {
+        "groupId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Parent group ID."
+        },
+        "videoId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Parent GroupVideoRecord ID."
+        },
+        "chunkIndex": {
+          "type": "number",
+          "description": "Zero-based chunk order index (0..59)."
+        },
+        "uploaderId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "UID of the uploader."
+        },
+        "cipher": {
+          "type": "string",
+          "minLength": 24,
+          "maxLength": 900000,
+          "description": "Base64 AES-256-GCM ciphertext for this 500 KB video slice."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when chunk was written."
+        }
+      },
+      "required": ["groupId", "videoId", "chunkIndex", "uploaderId", "cipher", "createdAt"]
     }
   },
   "firestore": {
@@ -283,6 +684,34 @@
     "/users/{userId}/publishedHistory/{historyId}": {
       "schema": { "$ref": "#/entities/PublishedHistoryRecord" },
       "description": "Persistent archive of published videos deleted from the hub."
+    },
+    "/users/{userId}/groupRefs/{groupId}": {
+      "schema": { "$ref": "#/entities/GroupRef" },
+      "description": "References to shared encrypted video groups the user belongs to."
+    },
+    "/handles/{handleId}": {
+      "schema": { "$ref": "#/entities/UserHandle" },
+      "description": "Exact-match Кадр ID directory without PII."
+    },
+    "/invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/GroupInvite" },
+      "description": "Pending and resolved invitations to join encrypted video groups."
+    },
+    "/groups/{groupId}": {
+      "schema": { "$ref": "#/entities/VideoGroup" },
+      "description": "Shared encrypted video groups."
+    },
+    "/groups/{groupId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/GroupMember" },
+      "description": "Group members and creator-assigned permissions."
+    },
+    "/groups/{groupId}/videos/{videoId}": {
+      "schema": { "$ref": "#/entities/GroupVideoRecord" },
+      "description": "Encrypted video items shared inside a group."
+    },
+    "/groups/{groupId}/videos/{videoId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/GroupVideoChunk" },
+      "description": "Encrypted binary chunks for shared group video files."
     }
   }
 }

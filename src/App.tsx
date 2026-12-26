@@ -3,12 +3,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckSquare,
   Cloud,
+  Crown,
   Film,
   Grid2x2,
+  KeyRound,
   LayoutGrid,
   List,
   Lock,
@@ -18,18 +20,22 @@ import {
   RotateCcw,
   Search,
   Settings,
+  ShieldCheck,
   Shuffle,
   Table2,
   Unlock,
+  Users,
   X,
 } from 'lucide-react';
 import { ConfirmDeleteModal } from './components/ConfirmDeleteModal';
 import { CustomizationModal } from './components/CustomizationModal';
+import { GroupsModal } from './components/GroupsModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { OwnerSettingsModal } from './components/OwnerSettingsModal';
 import { PublishedHistoryList } from './components/PublishedHistoryList';
 import { PublishModal } from './components/PublishModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { SyncStatusBanner, type SyncBannerState } from './components/SyncStatusBanner';
 import { VideoCard, VideoTableRow, type VideoViewMode } from './components/VideoCard';
 import { VideoFormModal } from './components/VideoFormModal';
 import { VideoPlayerModal } from './components/VideoPlayerModal';
@@ -48,6 +54,23 @@ import {
   updateCloudVideoStatus,
   updateCloudVideosStatusBatch,
 } from './lib/firestoreSync';
+import {
+  deleteGroupVideo,
+  deriveUpdatedGroupPublishState,
+  downloadGroupVideoBlob,
+  ensureUserHandle,
+  loadGroupHeader,
+  subscribeToGroupInvites,
+  subscribeToGroupMembers,
+  subscribeToGroupVideos,
+  subscribeToIncomingInvites,
+  subscribeToUserGroupRefs,
+  unlockEncryptedGroup,
+  updateEncryptedGroupVideoMeta,
+  updateEncryptedGroupVideoStatus,
+  updateEncryptedGroupVideosStatusBatch,
+  uploadEncryptedGroupVideo,
+} from './lib/groupSync';
 import type { CustomizationSettings, LayoutBlockId } from './types/customization';
 import {
   ACCENT_COLORS,
@@ -55,16 +78,26 @@ import {
   resolveActiveStylePreset,
 } from './types/customization';
 import type {
+  GroupInvite,
+  GroupMember,
+  GroupPermissions,
+  GroupRef,
   HubSettings,
   HubTab,
   PlatformPublishMap,
   PublishedHistoryItem,
   SocialNetwork,
   ThemeMode,
+  UserHandleProfile,
+  VideoGroup,
   VideoItem,
   VideoPlatform,
 } from './types/video';
-import { getNetworkLabel } from './types/video';
+import {
+  FULL_OWNER_PERMISSIONS,
+  getNetworkLabel,
+  getVideoStorageKey,
+} from './types/video';
 import { loadCustomization, saveCustomization } from './utils/customizationStorage';
 import {
   loadCloudHistoryCache,
@@ -78,7 +111,8 @@ import {
   saveSettings,
   saveVideos,
 } from './utils/storage';
-import { deleteVideoBlob, saveVideoThumbnail } from './utils/videoDb';
+import { clearThumbMemoryCache } from './components/VideoThumbnail';
+import { deleteVideoBlob, purgeGroupVideoCaches, saveVideoThumbnail } from './utils/videoDb';
 import {
   deriveStatusFromPlatforms,
   formatDateRu,
@@ -176,6 +210,21 @@ function matchesPublishFilter(
   return true;
 }
 
+function clampAlpha(value: number, min: number, max: number): string {
+  return Math.min(max, Math.max(min, value)).toFixed(2);
+}
+
+const SURFACE_OVERRIDE_PROPS = [
+  '--kadr-surface',
+  '--kadr-surface-alt',
+  '--kadr-surface-tint',
+  '--kadr-control-bg',
+  '--kadr-control-hover',
+  '--kadr-header-bg',
+  '--kadr-modal-bg',
+  '--kadr-card-backdrop',
+] as const;
+
 function applyAppearanceToDocument(theme: ThemeMode, customization: CustomizationSettings) {
   const { presetId } = resolveActiveStylePreset(customization);
   const preset = getStylePresetMeta(presetId);
@@ -192,6 +241,59 @@ function applyAppearanceToDocument(theme: ThemeMode, customization: Customizatio
   const root = document.documentElement;
   root.classList.toggle('dark', isDark);
   root.dataset.style = presetId;
+
+  if (presetId === 'glass' || presetId === 'matte') {
+    const effect = presetId === 'glass' ? customization.glassEffect : customization.matteEffect;
+    const transparency = Math.min(85, Math.max(10, effect?.transparency ?? (presetId === 'glass' ? 55 : 34)));
+    const blur = Math.min(28, Math.max(0, effect?.blur ?? 0));
+    const surfaceAlpha = 1 - transparency / 100;
+
+    if (presetId === 'glass') {
+      const rgbSurface = isDark ? '20, 28, 56' : '255, 255, 255';
+      const rgbAlt = isDark ? '30, 41, 78' : '255, 255, 255';
+      const rgbTint = isDark ? '38, 51, 94' : '255, 255, 255';
+      const rgbCtrl = isDark ? '28, 38, 76' : '255, 255, 255';
+      const rgbHover = isDark ? '42, 56, 106' : '255, 255, 255';
+      const rgbHeader = isDark ? '12, 18, 38' : '255, 255, 255';
+      const rgbModal = isDark ? '16, 23, 46' : '255, 255, 255';
+
+      root.style.setProperty('--kadr-surface', `rgba(${rgbSurface}, ${clampAlpha(surfaceAlpha, 0.15, 0.9)})`);
+      root.style.setProperty('--kadr-surface-alt', `rgba(${rgbAlt}, ${clampAlpha(surfaceAlpha * 0.74, 0.1, 0.84)})`);
+      root.style.setProperty('--kadr-surface-tint', `rgba(${rgbTint}, ${clampAlpha(surfaceAlpha * 0.88, 0.12, 0.88)})`);
+      root.style.setProperty('--kadr-control-bg', `rgba(${rgbCtrl}, ${clampAlpha(surfaceAlpha + 0.08, 0.18, 0.94)})`);
+      root.style.setProperty('--kadr-control-hover', `rgba(${rgbHover}, ${clampAlpha(surfaceAlpha + 0.28, 0.36, 0.98)})`);
+      root.style.setProperty(
+        '--kadr-header-bg',
+        `rgba(${rgbHeader}, ${clampAlpha(surfaceAlpha + (blur > 0 ? 0.12 : 0.36), 0.38, 0.94)})`,
+      );
+      root.style.setProperty('--kadr-modal-bg', `rgba(${rgbModal}, ${clampAlpha(surfaceAlpha + 0.24, 0.46, 0.95)})`);
+      root.style.setProperty('--kadr-card-backdrop', blur > 0 ? `blur(${blur}px) saturate(145%)` : 'none');
+    } else {
+      const rgbSurface = isDark ? '38, 44, 54' : '248, 250, 252';
+      const rgbAlt = isDark ? '48, 55, 67' : '241, 245, 249';
+      const rgbTint = isDark ? '56, 64, 78' : '226, 232, 240';
+      const rgbCtrl = isDark ? '48, 55, 66' : '255, 255, 255';
+      const rgbHover = isDark ? '62, 70, 84' : '255, 255, 255';
+      const rgbHeader = isDark ? '26, 30, 37' : '243, 246, 250';
+      const rgbModal = isDark ? '34, 39, 48' : '248, 250, 252';
+
+      root.style.setProperty('--kadr-surface', `rgba(${rgbSurface}, ${clampAlpha(surfaceAlpha, 0.15, 0.9)})`);
+      root.style.setProperty('--kadr-surface-alt', `rgba(${rgbAlt}, ${clampAlpha(surfaceAlpha * 0.84, 0.12, 0.86)})`);
+      root.style.setProperty('--kadr-surface-tint', `rgba(${rgbTint}, ${clampAlpha(surfaceAlpha * 0.88, 0.14, 0.88)})`);
+      root.style.setProperty('--kadr-control-bg', `rgba(${rgbCtrl}, ${clampAlpha(surfaceAlpha + 0.06, 0.18, 0.94)})`);
+      root.style.setProperty('--kadr-control-hover', `rgba(${rgbHover}, ${clampAlpha(surfaceAlpha + 0.22, 0.36, 0.98)})`);
+      root.style.setProperty(
+        '--kadr-header-bg',
+        `rgba(${rgbHeader}, ${clampAlpha(surfaceAlpha + (blur > 0 ? 0.1 : 0.24), 0.42, 0.95)})`,
+      );
+      root.style.setProperty('--kadr-modal-bg', `rgba(${rgbModal}, ${clampAlpha(surfaceAlpha + 0.18, 0.5, 0.95)})`);
+      root.style.setProperty('--kadr-card-backdrop', blur > 0 ? `blur(${blur}px) saturate(110%)` : 'none');
+    }
+  } else {
+    for (const prop of SURFACE_OVERRIDE_PROPS) {
+      root.style.removeProperty(prop);
+    }
+  }
 
   const accentMeta = customization.accentColor
     ? ACCENT_COLORS.find((a) => a.id === customization.accentColor)
@@ -255,15 +357,141 @@ export default function App() {
     mode: 'settings',
   });
 
+  const [isGroupsModalOpen, setIsGroupsModalOpen] = useState(false);
+  const [myHandleProfile, setMyHandleProfile] = useState<UserHandleProfile | null>(null);
+  const [groupRefs, setGroupRefs] = useState<GroupRef[]>([]);
+  const [incomingInvites, setIncomingInvites] = useState<GroupInvite[]>([]);
+  const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
+  const [groupKeys, setGroupKeys] = useState<Record<string, CryptoKey>>({});
+  const [activeGroupHeader, setActiveGroupHeader] = useState<VideoGroup | null>(null);
+  const [activeGroupMembers, setActiveGroupMembers] = useState<GroupMember[]>([]);
+  const [activeGroupInvites, setActiveGroupInvites] = useState<GroupInvite[]>([]);
+  const [activeGroupVideos, setActiveGroupVideos] = useState<VideoItem[]>([]);
+  const [groupUnlockPassword, setGroupUnlockPassword] = useState('');
+  const [unlockingGroup, setUnlockingGroup] = useState(false);
+  const [groupUnlockError, setGroupUnlockError] = useState<string | null>(null);
+  const [groupUnlockAttempts, setGroupUnlockAttempts] = useState(0);
+  const [groupUnlockLockedUntil, setGroupUnlockLockedUntil] = useState(0);
+
   const [toast, setToast] = useState<string | null>(null);
+  const [syncBanner, setSyncBanner] = useState<SyncBannerState>({ phase: 'idle' });
+  const pendingSyncCountRef = useRef(0);
+  const syncHadErrorRef = useRef(false);
+  const syncHideTimerRef = useRef<number | null>(null);
+
+  const beginSync = useCallback((message?: string) => {
+    if (syncHideTimerRef.current !== null) {
+      window.clearTimeout(syncHideTimerRef.current);
+      syncHideTimerRef.current = null;
+    }
+    pendingSyncCountRef.current += 1;
+    setSyncBanner({
+      phase: 'syncing',
+      message: message || 'Синхронизация с сервером...',
+    });
+  }, []);
+
+  const endSync = useCallback((ok: boolean, customMessage?: string) => {
+    if (!ok) {
+      syncHadErrorRef.current = true;
+    }
+    pendingSyncCountRef.current = Math.max(0, pendingSyncCountRef.current - 1);
+    if (pendingSyncCountRef.current > 0) return;
+
+    const failed = syncHadErrorRef.current;
+    syncHadErrorRef.current = false;
+
+    if (syncHideTimerRef.current !== null) {
+      window.clearTimeout(syncHideTimerRef.current);
+    }
+
+    setSyncBanner({
+      phase: failed ? 'error' : 'success',
+      message:
+        customMessage ||
+        (failed ? 'Не удалось синхронизировать' : 'Синхронизировано с сервером'),
+    });
+
+    syncHideTimerRef.current = window.setTimeout(
+      () => {
+        syncHideTimerRef.current = null;
+        if (pendingSyncCountRef.current === 0) {
+          setSyncBanner({ phase: 'idle' });
+        }
+      },
+      failed ? 4200 : 2400,
+    );
+  }, []);
+
+  const trackServerSync = useCallback(
+    async <T,>(promise: Promise<T>): Promise<T> => {
+      beginSync();
+      try {
+        const result = await promise;
+        endSync(true);
+        return result;
+      } catch (err) {
+        endSync(false);
+        throw err;
+      }
+    },
+    [beginSync, endSync],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (syncHideTimerRef.current !== null) {
+        window.clearTimeout(syncHideTimerRef.current);
+      }
+    };
+  }, []);
 
   const activeNetworks = settings.socialNetworks;
   const activeNetworkIds = useMemo(() => activeNetworks.map((n) => n.id), [activeNetworks]);
   const isCloudActive = Boolean(user && authReady && profileReady);
   const canEdit = !settings.locked;
 
+  const isGroupMode = Boolean(activeGroupId && isCloudActive);
+  const activeGroupKey = activeGroupId ? groupKeys[activeGroupId] ?? null : null;
+  const isGroupLocked = isGroupMode && !activeGroupKey;
+
+  const myGroupMember = useMemo(
+    () => (user ? activeGroupMembers.find((m) => m.uid === user.uid) ?? null : null),
+    [activeGroupMembers, user],
+  );
+
+  const myGroupPermissions: GroupPermissions | null = useMemo(() => {
+    if (!isGroupMode || !user) return null;
+    if (activeGroupHeader?.ownerId === user.uid) return FULL_OWNER_PERMISSIONS;
+    return myGroupMember?.permissions ?? null;
+  }, [isGroupMode, user, activeGroupHeader?.ownerId, myGroupMember?.permissions]);
+
+  const canUploadVideos = isGroupMode
+    ? Boolean(activeGroupKey && myGroupPermissions?.canUpload)
+    : canEdit;
+  const canMarkVideos = isGroupMode
+    ? Boolean(activeGroupKey && myGroupPermissions?.canMarkStatus)
+    : canEdit;
+  const canEditVideos = isGroupMode
+    ? Boolean(activeGroupKey && myGroupPermissions?.canEdit)
+    : canEdit;
+  const canDeleteVideos = isGroupMode
+    ? Boolean(activeGroupKey && myGroupPermissions?.canDelete)
+    : canEdit;
+  const canDownloadVideos = isGroupMode
+    ? Boolean(activeGroupKey && myGroupPermissions?.canDownload)
+    : true;
+  const canManageBatchSelection = canMarkVideos;
+
+  const storageKeyFor = useCallback(
+    (videoId: string) => getVideoStorageKey(videoId, isGroupMode ? activeGroupId : null),
+    [isGroupMode, activeGroupId],
+  );
+
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+
   // Merge local thumbnail previews into cloud records so we don't store base64 blobs in Firestore
-  const videos = useMemo(() => {
+  const personalVideos = useMemo(() => {
     if (!isCloudActive) return localVideos;
     if (!cloudSynced && cloudVideos.length === 0) return localVideos;
     const thumbMap = new Map<string, string>();
@@ -275,6 +503,13 @@ export default function App() {
       thumbnailDataUrl: thumbMap.get(cv.id) ?? cv.thumbnailDataUrl,
     }));
   }, [isCloudActive, cloudSynced, localVideos, cloudVideos]);
+
+  const videos = useMemo(() => {
+    if (isGroupMode) {
+      return activeGroupKey ? activeGroupVideos : [];
+    }
+    return personalVideos;
+  }, [isGroupMode, activeGroupKey, activeGroupVideos, personalVideos]);
 
   const publishedHistory = useMemo(() => {
     const source =
@@ -355,6 +590,15 @@ export default function App() {
     }
 
     let active = true;
+    let initialSyncSettled = false;
+    const settleInitialSync = (ok: boolean) => {
+      if (initialSyncSettled) return;
+      initialSyncSettled = true;
+      endSync(ok);
+    };
+
+    beginSync();
+
     loadCloudSettings(user.uid)
       .then((remote) => {
         if (!active || !remote) return;
@@ -378,10 +622,13 @@ export default function App() {
         setCloudVideos(items);
         setCloudSynced(true);
         saveCloudVideosCache(user.uid, items);
+        settleInitialSync(true);
       },
       () => {
         if (!active) return;
-        if (typeof navigator === 'undefined' || navigator.onLine) {
+        const offline = typeof navigator !== 'undefined' && !navigator.onLine;
+        settleInitialSync(offline);
+        if (!offline) {
           setToast('Ошибка синхронизации с облаком.');
         }
       },
@@ -402,10 +649,223 @@ export default function App() {
 
     return () => {
       active = false;
+      settleInitialSync(true);
       unsubscribeVideos();
       unsubscribeHistory();
     };
+  }, [user, authReady, profileReady, beginSync, endSync]);
+
+  // Subscribe to user handle, group list refs, and incoming group invites
+  useEffect(() => {
+    if (!user || !authReady || !profileReady) {
+      setMyHandleProfile(null);
+      setGroupRefs([]);
+      setIncomingInvites([]);
+      setActiveGroupId(null);
+      setGroupKeys({});
+      setActiveGroupHeader(null);
+      setActiveGroupMembers([]);
+      setActiveGroupInvites([]);
+      setActiveGroupVideos([]);
+      clearThumbMemoryCache('group_');
+      void purgeGroupVideoCaches().catch(() => {});
+      return;
+    }
+
+    let active = true;
+    ensureUserHandle(user)
+      .then((profile) => {
+        if (active) setMyHandleProfile(profile);
+      })
+      .catch(() => {
+        // Non-fatal fallback
+      });
+
+    const unsubRefs = subscribeToUserGroupRefs(
+      user.uid,
+      (refs) => {
+        if (!active) return;
+        setGroupRefs(refs);
+      },
+      () => {
+        // Non-fatal
+      },
+    );
+
+    const unsubInvites = subscribeToIncomingInvites(
+      user.uid,
+      (invites) => {
+        if (!active) return;
+        setIncomingInvites(invites);
+      },
+      () => {
+        // Non-fatal
+      },
+    );
+
+    return () => {
+      active = false;
+      unsubRefs();
+      unsubInvites();
+    };
   }, [user, authReady, profileReady]);
+
+  // Subscribe to active group header, member list, and outgoing invites
+  useEffect(() => {
+    if (!activeGroupId || !user || !authReady || !profileReady) {
+      setActiveGroupHeader(null);
+      setActiveGroupMembers([]);
+      setActiveGroupInvites([]);
+      setActiveGroupVideos([]);
+      setGroupUnlockPassword('');
+      setGroupUnlockError(null);
+      return;
+    }
+
+    let active = true;
+    let sawMemberSnapshot = false;
+    setGroupUnlockPassword('');
+    setGroupUnlockError(null);
+    setGroupUnlockAttempts(0);
+    setGroupUnlockLockedUntil(0);
+    setSelectionMode(false);
+    setSelectedIds([]);
+    setPlayingVideoId(null);
+    setPublishingVideoId(null);
+
+    loadGroupHeader(activeGroupId)
+      .then((header) => {
+        if (!active) return;
+        if (!header) {
+          setToast('Группа не найдена или доступ к ней прекращён.');
+          setGroupKeys((prev) => {
+            const copy = { ...prev };
+            delete copy[activeGroupId];
+            return copy;
+          });
+          setActiveGroupId(null);
+          return;
+        }
+        setActiveGroupHeader(header);
+      })
+      .catch(() => {
+        if (!active) return;
+        setToast('Не удалось загрузить данные группы.');
+      });
+
+    const unsubMembers = subscribeToGroupMembers(
+      activeGroupId,
+      (members) => {
+        if (!active) return;
+        setActiveGroupMembers(members);
+        if (sawMemberSnapshot && !members.some((m) => m.uid === user.uid)) {
+          setGroupKeys((prev) => {
+            const copy = { ...prev };
+            delete copy[activeGroupId];
+            return copy;
+          });
+          clearThumbMemoryCache(`group_${activeGroupId}_`);
+          void purgeGroupVideoCaches(activeGroupId).catch(() => {});
+          setActiveGroupId(null);
+          setToast('Вы были исключены из группы.');
+        }
+        sawMemberSnapshot = true;
+      },
+      () => {
+        if (!active) return;
+        setGroupKeys((prev) => {
+          const copy = { ...prev };
+          delete copy[activeGroupId];
+          return copy;
+        });
+        setActiveGroupId(null);
+      },
+    );
+
+    return () => {
+      active = false;
+      unsubMembers();
+    };
+  }, [activeGroupId, user, authReady, profileReady]);
+
+  // Subscribe to outgoing invites when creator or permitted inviter
+  useEffect(() => {
+    const canSeeInvites =
+      Boolean(activeGroupId && user && authReady && profileReady) &&
+      (activeGroupHeader?.ownerId === user?.uid || Boolean(myGroupMember?.permissions.canInvite));
+    if (!canSeeInvites || !activeGroupId || !user) {
+      setActiveGroupInvites([]);
+      return;
+    }
+
+    const isOwner = activeGroupHeader?.ownerId === user.uid;
+    const unsub = subscribeToGroupInvites(
+      activeGroupId,
+      user.uid,
+      isOwner,
+      (invites) => setActiveGroupInvites(invites),
+      () => setActiveGroupInvites([]),
+    );
+    return () => unsub();
+  }, [
+    activeGroupId,
+    activeGroupHeader?.ownerId,
+    myGroupMember?.permissions.canInvite,
+    user,
+    authReady,
+    profileReady,
+  ]);
+
+  // Subscribe to & decrypt group videos when unlocked
+  useEffect(() => {
+    if (!activeGroupId || !activeGroupKey || !user || !authReady || !profileReady) {
+      setActiveGroupVideos([]);
+      return;
+    }
+
+    let active = true;
+    let initialGroupSettled = false;
+    const settleInitialGroup = (ok: boolean) => {
+      if (initialGroupSettled) return;
+      initialGroupSettled = true;
+      endSync(ok);
+    };
+
+    beginSync();
+
+    const unsub = subscribeToGroupVideos(
+      activeGroupId,
+      activeGroupKey,
+      (items) => {
+        if (!active) return;
+        setActiveGroupVideos(items);
+        settleInitialGroup(true);
+      },
+      () => {
+        if (!active) return;
+        const offline = typeof navigator !== 'undefined' && !navigator.onLine;
+        settleInitialGroup(offline);
+        if (!offline) {
+          setToast('Ошибка синхронизации видео группы.');
+        }
+      },
+    );
+
+    return () => {
+      active = false;
+      settleInitialGroup(true);
+      unsub();
+    };
+  }, [activeGroupId, activeGroupKey, user, authReady, profileReady, beginSync, endSync]);
+
+  // If the creator revokes download permissions on the active group, clear cached local video files immediately
+  useEffect(() => {
+    if (!isGroupMode || !activeGroupId || !user || !myGroupMember) return;
+    if (activeGroupHeader?.ownerId === user.uid) return;
+    if (!myGroupMember.permissions.canDownload) {
+      void purgeGroupVideoCaches(activeGroupId).catch(() => {});
+    }
+  }, [isGroupMode, activeGroupId, user, myGroupMember, activeGroupHeader?.ownerId]);
 
   useEffect(() => {
     applyAppearanceToDocument(settings.theme, customization);
@@ -452,6 +912,22 @@ export default function App() {
     };
   }, [videos]);
 
+  const networkPublishedCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const net of activeNetworks) {
+      counts[net.id] = 0;
+    }
+    for (const v of videos) {
+      const map = getPublishedPlatforms(v);
+      for (const net of activeNetworks) {
+        if (map[net.id]) {
+          counts[net.id] += 1;
+        }
+      }
+    }
+    return counts;
+  }, [videos, activeNetworks]);
+
   const tabCounts = useMemo((): Record<HubTab, number> => {
     return {
       unpublished: stats.unpublished,
@@ -467,9 +943,11 @@ export default function App() {
     const ordered = customization.tabOrder
       .map((id) => NAV_TABS.find((t) => t.id === id))
       .filter((t): t is (typeof NAV_TABS)[number] => Boolean(t));
-    const filtered = ordered.filter((t) => !customization.hiddenTabs.includes(t.id));
+    const filtered = ordered.filter(
+      (t) => !customization.hiddenTabs.includes(t.id) && !(isGroupMode && t.id === 'history'),
+    );
     return filtered.length > 0 ? filtered : [NAV_TABS[0]];
-  }, [customization.tabOrder, customization.hiddenTabs]);
+  }, [customization.tabOrder, customization.hiddenTabs, isGroupMode]);
 
   useEffect(() => {
     if (!visibleNavTabs.some((t) => t.id === activeTab)) {
@@ -627,12 +1105,154 @@ export default function App() {
   };
 
   const handleOpenAdd = () => {
+    if (isGroupMode) {
+      if (!activeGroupKey) {
+        showToast('Сначала расшифруйте группу паролем.');
+        return;
+      }
+      if (!canUploadVideos) {
+        showToast('Создатель группы не выдал право на добавление видео.');
+        return;
+      }
+      setEditingVideo(null);
+      setIsFormOpen(true);
+      return;
+    }
     if (!canEdit) {
       setOwnerModal({ open: true, mode: 'unlock' });
       return;
     }
     setEditingVideo(null);
     setIsFormOpen(true);
+  };
+
+  const handleSavedGroupVideo = async (
+    saved: VideoItem,
+    isEdit: boolean,
+    fileBlob: Blob | null,
+    onProgress?: (pct: number) => void,
+  ) => {
+    if (!activeGroupId || !activeGroupKey || !user) {
+      throw new Error('Группа заблокирована или нет авторизации.');
+    }
+    const uploaderName =
+      myHandleProfile?.handle || user.displayName || user.email?.split('@')[0] || 'Участник';
+    if (isEdit) {
+      await trackServerSync(
+        updateEncryptedGroupVideoMeta({
+          groupId: activeGroupId,
+          key: activeGroupKey,
+          uid: user.uid,
+          item: saved,
+          uploaderName: saved.uploaderName || uploaderName,
+          replacementBlob: fileBlob,
+          oldChunkCount: saved.chunkCount ?? 0,
+          cacheLocally: canDownloadVideos,
+          onProgress,
+        }),
+      );
+      showToast('Изменения в группе сохранены.');
+    } else {
+      await trackServerSync(
+        uploadEncryptedGroupVideo({
+          groupId: activeGroupId,
+          key: activeGroupKey,
+          uid: user.uid,
+          uploaderName,
+          item: saved,
+          fileBlob,
+          cacheLocally: canDownloadVideos,
+          onProgress,
+        }),
+      );
+      showToast('Видео зашифровано и добавлено в группу.');
+    }
+  };
+
+  const handleSavedGroupBatch = async (
+    entries: Array<{ video: VideoItem; file: Blob }>,
+    onFileProgress?: (index: number, pct: number) => void,
+  ) => {
+    if (!activeGroupId || !activeGroupKey || !user) {
+      throw new Error('Группа заблокирована или нет авторизации.');
+    }
+    const uploaderName =
+      myHandleProfile?.handle || user.displayName || user.email?.split('@')[0] || 'Участник';
+    await trackServerSync(
+      (async () => {
+        for (let i = 0; i < entries.length; i++) {
+          const { video, file } = entries[i];
+          await uploadEncryptedGroupVideo({
+            groupId: activeGroupId,
+            key: activeGroupKey,
+            uid: user.uid,
+            uploaderName,
+            item: video,
+            fileBlob: file,
+            cacheLocally: canDownloadVideos,
+            onProgress: (pct) => onFileProgress?.(i, pct),
+          });
+        }
+      })(),
+    );
+    showToast(`Зашифровано и добавлено в группу: ${entries.length}.`);
+  };
+
+  const handleUnlockActiveGroup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeGroupHeader) return;
+    const now = Date.now();
+    if (groupUnlockLockedUntil > now) {
+      setGroupUnlockError(
+        `Слишком много неверных попыток. Подождите ${Math.ceil((groupUnlockLockedUntil - now) / 1000)} сек.`,
+      );
+      return;
+    }
+    setUnlockingGroup(true);
+    setGroupUnlockError(null);
+    try {
+      const key = await unlockEncryptedGroup(activeGroupHeader, groupUnlockPassword);
+      if (!key) {
+        const nextAttempts = groupUnlockAttempts + 1;
+        setGroupUnlockAttempts(nextAttempts);
+        if (nextAttempts >= 5) {
+          const delayMs = Math.min(60_000, 15_000 * Math.pow(2, nextAttempts - 5));
+          setGroupUnlockLockedUntil(Date.now() + delayMs);
+          setGroupUnlockError(`Неверный пароль группы. Повторите через ${Math.ceil(delayMs / 1000)} сек.`);
+        } else {
+          setGroupUnlockError('Неверный пароль группы.');
+        }
+        return;
+      }
+      setGroupUnlockAttempts(0);
+      setGroupUnlockLockedUntil(0);
+      setGroupKeys((prev) => ({ ...prev, [activeGroupHeader.id]: key }));
+      setGroupUnlockPassword('');
+      showToast(`Группа «${activeGroupHeader.name}» расшифрована.`);
+    } finally {
+      setUnlockingGroup(false);
+    }
+  };
+
+  const handleLockGroup = (groupId: string) => {
+    setGroupKeys((prev) => {
+      const copy = { ...prev };
+      delete copy[groupId];
+      return copy;
+    });
+    clearThumbMemoryCache(`group_${groupId}_`);
+    void purgeGroupVideoCaches(groupId).catch(() => {});
+    if (activeGroupId === groupId) {
+      setPlayingVideoId(null);
+      setPublishingVideoId(null);
+      setSelectionMode(false);
+      setSelectedIds([]);
+      setGroupUnlockPassword('');
+      setGroupUnlockError(null);
+      setGroupUnlockAttempts(0);
+      setGroupUnlockLockedUntil(0);
+    }
+    showToast('Ключ шифрования очищен, группа заблокирована.');
   };
 
   const handleSavedVideo = (saved: VideoItem, isEdit: boolean) => {
@@ -645,7 +1265,7 @@ export default function App() {
 
     if (isCloudActive && user) {
       const op = isEdit ? updateCloudVideo(user.uid, saved) : createCloudVideo(user.uid, saved);
-      op.catch(() => showToast('Не удалось сохранить изменения в облако.'));
+      trackServerSync(op).catch(() => showToast('Не удалось сохранить изменения в облако.'));
     }
 
     showToast(isEdit ? 'Изменения сохранены.' : 'Видео добавлено в хаб.');
@@ -661,7 +1281,7 @@ export default function App() {
     }
 
     if (isCloudActive && user) {
-      createCloudVideosBatch(user.uid, items).catch(() =>
+      trackServerSync(createCloudVideosBatch(user.uid, items)).catch(() =>
         showToast('Не удалось сохранить часть видео в облако.'),
       );
     }
@@ -673,7 +1293,7 @@ export default function App() {
     if (!isCloudActive || !user || unmigratedLocalVideos.length === 0) return;
     setIsMigrating(true);
     try {
-      await createCloudVideosBatch(user.uid, unmigratedLocalVideos);
+      await trackServerSync(createCloudVideosBatch(user.uid, unmigratedLocalVideos));
       showToast(`Перенесено в облако: ${unmigratedLocalVideos.length}.`);
     } catch {
       showToast('Не удалось перенести локальные видео.');
@@ -683,6 +1303,7 @@ export default function App() {
   };
 
   const handleSetAllPlatforms = (videoId: string, isPublished: boolean) => {
+    if (!canMarkVideos) return;
     const target = videos.find((v) => v.id === videoId);
     if (!target) return;
 
@@ -699,6 +1320,21 @@ export default function App() {
     }
     const { status, publishedAt } = deriveStatusFromPlatforms(nextMap);
 
+    if (isGroupMode && activeGroupId && activeGroupKey && user) {
+      trackServerSync(
+        updateEncryptedGroupVideoStatus({
+          groupId: activeGroupId,
+          key: activeGroupKey,
+          uid: user.uid,
+          videoId,
+          status,
+          publishedAt,
+          publishedPlatforms: nextMap,
+        }),
+      ).catch(() => showToast('Не удалось обновить статус в группе.'));
+      return;
+    }
+
     setLocalVideos((prev) =>
       prev.map((v) =>
         v.id === videoId
@@ -713,9 +1349,9 @@ export default function App() {
     );
 
     if (isCloudActive && user) {
-      updateCloudVideoStatus(user.uid, videoId, status, publishedAt, nextMap).catch(() =>
-        showToast('Не удалось обновить статус в облаке.'),
-      );
+      trackServerSync(
+        updateCloudVideoStatus(user.uid, videoId, status, publishedAt, nextMap),
+      ).catch(() => showToast('Не удалось обновить статус в облаке.'));
     }
   };
 
@@ -724,8 +1360,23 @@ export default function App() {
     platform: VideoPlatform,
     isPublished: boolean,
   ) => {
+    if (!canMarkVideos) return;
     const target = videos.find((v) => v.id === videoId);
     if (!target) return;
+
+    if (isGroupMode && activeGroupId && activeGroupKey && user) {
+      const nextState = deriveUpdatedGroupPublishState(target, platform, isPublished);
+      trackServerSync(
+        updateEncryptedGroupVideoStatus({
+          groupId: activeGroupId,
+          key: activeGroupKey,
+          uid: user.uid,
+          videoId,
+          ...nextState,
+        }),
+      ).catch(() => showToast('Не удалось обновить статус в группе.'));
+      return;
+    }
 
     const currentMap = getPublishedPlatforms(target);
     const nextMap: PlatformPublishMap = {
@@ -749,19 +1400,21 @@ export default function App() {
     );
 
     if (isCloudActive && user) {
-      updateCloudVideoStatus(
-        user.uid,
-        videoId,
-        status,
-        publishedAt,
-        nextMap,
-        isPublished ? platform : undefined,
+      trackServerSync(
+        updateCloudVideoStatus(
+          user.uid,
+          videoId,
+          status,
+          publishedAt,
+          nextMap,
+          isPublished ? platform : undefined,
+        ),
       ).catch(() => showToast('Не удалось обновить статус в облаке.'));
     }
   };
 
   const handleTogglePlatform = (video: VideoItem, platform: VideoPlatform) => {
-    if (!canEdit) return;
+    if (!canMarkVideos) return;
     const currentMap = getPublishedPlatforms(video);
     const nextPublished = !currentMap[platform];
     const netLabel = getNetworkLabel(activeNetworks, platform);
@@ -773,11 +1426,37 @@ export default function App() {
     );
   };
 
-  const handleToggleSelectVideo = (video: VideoItem) => {
+  const togglePlatformRef = useRef(handleTogglePlatform);
+  togglePlatformRef.current = handleTogglePlatform;
+  const stableTogglePlatform = useCallback(
+    (video: VideoItem, platform: VideoPlatform) => {
+      togglePlatformRef.current(video, platform);
+    },
+    [],
+  );
+
+  const handlePlayVideo = useCallback((v: VideoItem) => {
+    setPlayingVideoId(v.id);
+  }, []);
+
+  const handlePublishVideo = useCallback((v: VideoItem) => {
+    setPublishingVideoId(v.id);
+  }, []);
+
+  const handleEditVideo = useCallback((v: VideoItem) => {
+    setEditingVideo(v);
+    setIsFormOpen(true);
+  }, []);
+
+  const handleDeleteVideo = useCallback((v: VideoItem) => {
+    setDeleteTarget(v);
+  }, []);
+
+  const handleToggleSelectVideo = useCallback((video: VideoItem) => {
     setSelectedIds((prev) =>
       prev.includes(video.id) ? prev.filter((id) => id !== video.id) : [...prev, video.id],
     );
-  };
+  }, []);
 
   const handleExitSelectionMode = () => {
     setSelectionMode(false);
@@ -796,7 +1475,7 @@ export default function App() {
   };
 
   const handleBatchSetPlatforms = (target: string) => {
-    if (!canEdit || selectedIds.length === 0) return;
+    if (!canMarkVideos || selectedIds.length === 0) return;
 
     const idSet = new Set(selectedIds);
     const targets = videos.filter((v) => idSet.has(v.id));
@@ -836,28 +1515,45 @@ export default function App() {
       });
     }
 
-    setLocalVideos((prev) =>
-      prev.map((v) => {
-        const patch = updateMap.get(v.id);
-        if (!patch) return v;
-        return {
-          ...v,
-          status: patch.status,
-          publishedAt: patch.publishedAt,
-          publishedPlatforms: patch.publishedPlatforms,
-          platform: patch.platform ?? v.platform,
-        };
-      }),
-    );
-
-    if (isCloudActive && user) {
-      const cloudUpdates = Array.from(updateMap.entries()).map(([videoId, patch]) => ({
+    if (isGroupMode && activeGroupId && activeGroupKey && user) {
+      const groupUpdates = Array.from(updateMap.entries()).map(([videoId, patch]) => ({
         videoId,
-        ...patch,
+        status: patch.status,
+        publishedAt: patch.publishedAt,
+        publishedPlatforms: patch.publishedPlatforms,
       }));
-      updateCloudVideosStatusBatch(user.uid, cloudUpdates).catch(() =>
-        showToast('Не удалось обновить часть видео в облаке.'),
+      trackServerSync(
+        updateEncryptedGroupVideosStatusBatch({
+          groupId: activeGroupId,
+          key: activeGroupKey,
+          uid: user.uid,
+          updates: groupUpdates,
+        }),
+      ).catch(() => showToast('Не удалось обновить часть видео в группе.'));
+    } else {
+      setLocalVideos((prev) =>
+        prev.map((v) => {
+          const patch = updateMap.get(v.id);
+          if (!patch) return v;
+          return {
+            ...v,
+            status: patch.status,
+            publishedAt: patch.publishedAt,
+            publishedPlatforms: patch.publishedPlatforms,
+            platform: patch.platform ?? v.platform,
+          };
+        }),
       );
+
+      if (isCloudActive && user) {
+        const cloudUpdates = Array.from(updateMap.entries()).map(([videoId, patch]) => ({
+          videoId,
+          ...patch,
+        }));
+        trackServerSync(updateCloudVideosStatusBatch(user.uid, cloudUpdates)).catch(() =>
+          showToast('Не удалось обновить часть видео в облаке.'),
+        );
+      }
     }
 
     const count = targets.length;
@@ -874,18 +1570,35 @@ export default function App() {
   };
 
   const handleReorderNetworks = (next: SocialNetwork[]) => {
-    setSettings((prev) => {
-      const updated = { ...prev, socialNetworks: next };
-      if (isCloudActive && user) {
-        saveCloudSettings(user.uid, updated).catch(() => {
-          // Saved locally even if offline
-        });
-      }
-      return updated;
-    });
+    const updated = { ...settings, socialNetworks: next };
+    setSettings(updated);
+    if (isCloudActive && user) {
+      trackServerSync(saveCloudSettings(user.uid, updated)).catch(() => {
+        // Saved locally even if offline
+      });
+    }
   };
 
   const handleDeleteConfirmed = async (video: VideoItem) => {
+    if (!canDeleteVideos) {
+      showToast('Нет прав на удаление видео.');
+      setDeleteTarget(null);
+      return;
+    }
+
+    if (isGroupMode && activeGroupId) {
+      if (playingVideoId === video.id) setPlayingVideoId(null);
+      if (publishingVideoId === video.id) setPublishingVideoId(null);
+      if (deleteTarget?.id === video.id) setDeleteTarget(null);
+      try {
+        await trackServerSync(deleteGroupVideo(activeGroupId, video.id, video.chunkCount ?? 0));
+        showToast('Видео удалено из группы.');
+      } catch {
+        showToast('Не удалось удалить видео из группы.');
+      }
+      return;
+    }
+
     const map = getPublishedPlatforms(video);
     const wasPublished = isPublishedAnywhere(map) || video.status === 'published';
 
@@ -932,7 +1645,7 @@ export default function App() {
         };
         setLocalHistory((prev) => [historyEntry, ...prev]);
         if (isCloudActive && user) {
-          addPublishedHistoryEntry(user.uid, historyEntry).catch(() =>
+          trackServerSync(addPublishedHistoryEntry(user.uid, historyEntry)).catch(() =>
             showToast('Не удалось сохранить запись в облачную историю.'),
           );
         }
@@ -945,7 +1658,7 @@ export default function App() {
     if (deleteTarget?.id === video.id) setDeleteTarget(null);
 
     if (isCloudActive && user) {
-      deleteCloudVideo(user.uid, video.id).catch(() =>
+      trackServerSync(deleteCloudVideo(user.uid, video.id)).catch(() =>
         showToast('Не удалось удалить видео из облака.'),
       );
     }
@@ -968,12 +1681,18 @@ export default function App() {
     if (!canEdit) return;
     setLocalHistory((prev) => prev.filter((h) => h.id !== entry.id));
     if (isCloudActive && user) {
-      deletePublishedHistoryEntry(user.uid, entry.id).catch(() =>
+      trackServerSync(deletePublishedHistoryEntry(user.uid, entry.id)).catch(() =>
         showToast('Не удалось удалить запись из облачной истории.'),
       );
     }
     showToast('Запись удалена из истории выложенных.');
   };
+
+  const removeHistoryRef = useRef(handleRemoveHistoryEntry);
+  removeHistoryRef.current = handleRemoveHistoryEntry;
+  const stableRemoveHistoryEntry = useCallback((entry: PublishedHistoryItem) => {
+    removeHistoryRef.current(entry);
+  }, []);
 
   const handleLockToggleClick = () => {
     if (settings.locked) {
@@ -998,13 +1717,13 @@ export default function App() {
       return (
         <div
           key="summary"
-          className="mt-6 flex flex-col gap-5 border-b border-[#E4E7EC] pb-6 first:mt-0 dark:border-slate-800 lg:flex-row lg:items-end lg:justify-between"
+          className="kadr-divider mt-6 flex flex-col gap-5 border-b pb-6 first:mt-0 lg:flex-row lg:items-end lg:justify-between"
         >
           <div>
             <h1 className="text-2xl font-bold tracking-tight sm:text-[28px]">
               {currentTabInfo.fullTitle}
             </h1>
-            <p className="mt-1 text-sm text-[#64748B] dark:text-slate-400">
+            <p className="kadr-muted-text mt-1 text-sm text-[#64748B] dark:text-slate-400">
               {activeTab === 'unpublished' && 'Очередь роликов, готовых к публикации в ваши соцсети.'}
               {activeTab === 'published' && 'Уже опубликованные ролики с датой выхода и быстрым снятием отметки.'}
               {activeTab === 'recent' && 'Все ролики от новых к более ранним по дате добавления.'}
@@ -1015,7 +1734,7 @@ export default function App() {
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-x-8 gap-y-3 sm:flex sm:items-center sm:divide-x sm:divide-[#E4E7EC] dark:sm:divide-slate-800">
+          <div className="kadr-divider grid grid-cols-2 gap-x-8 gap-y-3 sm:flex sm:items-center sm:divide-x">
             <div className="sm:pr-6">
               <p className="text-xs text-[#64748B] dark:text-slate-400">Всего</p>
               <p className="mt-0.5 font-mono text-xl font-semibold tabular-nums">
@@ -1062,7 +1781,7 @@ export default function App() {
           {activeNetworks.map((net) => {
             const filterKey = `yes:${net.id}`;
             const isActive = publishFilter === filterKey;
-            const count = videos.filter((v) => Boolean(getPublishedPlatforms(v)[net.id])).length;
+            const count = networkPublishedCounts[net.id] ?? 0;
             return (
               <button
                 key={net.id}
@@ -1161,7 +1880,7 @@ export default function App() {
                       aria-pressed={active}
                       className={`inline-flex h-8 w-8 items-center justify-center rounded transition-colors ${
                         active
-                          ? 'bg-[#F1F5F9] text-[#0F172A] dark:bg-slate-800 dark:text-white'
+                          ? 'kadr-segmented-active font-semibold'
                           : 'text-[#64748B] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-slate-100'
                       }`}
                     >
@@ -1189,7 +1908,7 @@ export default function App() {
               </button>
             )}
 
-            {canEdit && activeTab !== 'history' && filteredVideos.length > 0 && (
+            {canManageBatchSelection && activeTab !== 'history' && filteredVideos.length > 0 && (
               <button
                 type="button"
                 onClick={() => {
@@ -1271,11 +1990,11 @@ export default function App() {
           items={filteredHistory}
           networks={activeNetworks}
           canEdit={canEdit}
-          onRemove={handleRemoveHistoryEntry}
+          onRemove={stableRemoveHistoryEntry}
         />
       ) : filteredVideos.length === 0 ? (
-        <div className="kadr-card flex flex-col items-center justify-center rounded-xl border border-dashed border-[#CBD5E1] bg-white px-6 py-16 text-center dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#F1F5F9] text-[#64748B] dark:bg-slate-800 dark:text-slate-400">
+        <div className="kadr-card flex flex-col items-center justify-center rounded-xl border border-dashed px-6 py-16 text-center">
+          <div className="kadr-badge-muted flex h-12 w-12 items-center justify-center rounded-full">
             <Film className="h-6 w-6" />
           </div>
           <h2 className="mt-4 text-base font-semibold">
@@ -1289,7 +2008,7 @@ export default function App() {
                     ? 'Выложенных видео пока нет'
                     : 'Список пуст'}
           </h2>
-          <p className="mt-1.5 max-w-md text-sm text-[#64748B] dark:text-slate-400">
+          <p className="kadr-muted-text mt-1.5 max-w-md text-sm text-[#64748B] dark:text-slate-400">
             {videos.length === 0
               ? 'Загрузите файл с устройства или добавьте ссылку на ролик — хаб сохранит дату добавления, текст поста и поможет выложить его в ваши соцсети.'
               : hasFilters
@@ -1307,12 +2026,12 @@ export default function App() {
                   setSearchQuery('');
                   setPublishFilter('all');
                 }}
-                className="h-10 rounded-md border border-[#E4E7EC] bg-white px-4 text-sm font-medium text-[#334155] hover:bg-[#F8FAFC] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                className="kadr-control h-10 rounded-md border px-4 text-sm font-medium transition-colors"
               >
                 Сбросить фильтры
               </button>
             )}
-            {canEdit && (activeTab !== 'published' || videos.length === 0) && (
+            {canUploadVideos && (!isGroupMode || activeGroupKey) && (activeTab !== 'published' || videos.length === 0) && (
               <button
                 type="button"
                 onClick={handleOpenAdd}
@@ -1332,18 +2051,19 @@ export default function App() {
               video={video}
               networks={activeNetworks}
               viewMode="grid"
-              canEdit={canEdit}
+              canEdit={canEditVideos}
+              canMarkStatus={canMarkVideos}
+              canEditMeta={canEditVideos}
+              canDeleteVideo={canDeleteVideos}
+              storageKey={storageKeyFor(video.id)}
               selectionMode={selectionMode}
-              isSelected={selectedIds.includes(video.id)}
+              isSelected={selectedIdSet.has(video.id)}
               onToggleSelect={handleToggleSelectVideo}
-              onPlay={(v) => setPlayingVideoId(v.id)}
-              onPublish={(v) => setPublishingVideoId(v.id)}
-              onTogglePlatform={handleTogglePlatform}
-              onEdit={(v) => {
-                setEditingVideo(v);
-                setIsFormOpen(true);
-              }}
-              onDelete={(v) => setDeleteTarget(v)}
+              onPlay={handlePlayVideo}
+              onPublish={handlePublishVideo}
+              onTogglePlatform={stableTogglePlatform}
+              onEdit={handleEditVideo}
+              onDelete={handleDeleteVideo}
             />
           ))}
         </div>
@@ -1355,27 +2075,28 @@ export default function App() {
               video={video}
               networks={activeNetworks}
               viewMode="compact"
-              canEdit={canEdit}
+              canEdit={canEditVideos}
+              canMarkStatus={canMarkVideos}
+              canEditMeta={canEditVideos}
+              canDeleteVideo={canDeleteVideos}
+              storageKey={storageKeyFor(video.id)}
               selectionMode={selectionMode}
-              isSelected={selectedIds.includes(video.id)}
+              isSelected={selectedIdSet.has(video.id)}
               onToggleSelect={handleToggleSelectVideo}
-              onPlay={(v) => setPlayingVideoId(v.id)}
-              onPublish={(v) => setPublishingVideoId(v.id)}
-              onTogglePlatform={handleTogglePlatform}
-              onEdit={(v) => {
-                setEditingVideo(v);
-                setIsFormOpen(true);
-              }}
-              onDelete={(v) => setDeleteTarget(v)}
+              onPlay={handlePlayVideo}
+              onPublish={handlePublishVideo}
+              onTogglePlatform={stableTogglePlatform}
+              onEdit={handleEditVideo}
+              onDelete={handleDeleteVideo}
             />
           ))}
         </div>
       ) : viewMode === 'table' ? (
-        <div className="kadr-card overflow-hidden rounded-[10px] border border-[#E4E7EC] bg-white dark:border-slate-800 dark:bg-slate-900">
+        <div className="kadr-card overflow-hidden rounded-[10px] border">
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left">
               <thead>
-                <tr className="border-b border-[#E4E7EC] bg-[#F8FAFC] text-[11px] font-semibold tracking-wide text-[#64748B] uppercase dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
+                <tr className="kadr-table-head border-b text-[11px] font-semibold tracking-wide uppercase">
                   {selectionMode && <th className="w-10 py-2.5 pr-1 pl-3.5" aria-label="Выбор" />}
                   <th className="py-2.5 pr-3 pl-4">Видео</th>
                   {activeNetworks.map((net) => (
@@ -1386,7 +2107,9 @@ export default function App() {
                   <th className="px-3 py-2.5">Длина</th>
                   <th className="px-3 py-2.5">Размер</th>
                   <th className="px-3 py-2.5">Добавлено</th>
-                  {canEdit && <th className="py-2.5 pr-4 pl-2 text-right">Действия</th>}
+                  {(canMarkVideos || canEditVideos || canDeleteVideos) && (
+                    <th className="py-2.5 pr-4 pl-2 text-right">Действия</th>
+                  )}
                 </tr>
               </thead>
               <tbody>
@@ -1395,18 +2118,19 @@ export default function App() {
                     key={video.id}
                     video={video}
                     networks={activeNetworks}
-                    canEdit={canEdit}
+                    canEdit={canEditVideos}
+                    canMarkStatus={canMarkVideos}
+                    canEditMeta={canEditVideos}
+                    canDeleteVideo={canDeleteVideos}
+                    storageKey={storageKeyFor(video.id)}
                     selectionMode={selectionMode}
-                    isSelected={selectedIds.includes(video.id)}
+                    isSelected={selectedIdSet.has(video.id)}
                     onToggleSelect={handleToggleSelectVideo}
-                    onPlay={(v) => setPlayingVideoId(v.id)}
-                    onPublish={(v) => setPublishingVideoId(v.id)}
-                    onTogglePlatform={handleTogglePlatform}
-                    onEdit={(v) => {
-                      setEditingVideo(v);
-                      setIsFormOpen(true);
-                    }}
-                    onDelete={(v) => setDeleteTarget(v)}
+                    onPlay={handlePlayVideo}
+                    onPublish={handlePublishVideo}
+                    onTogglePlatform={stableTogglePlatform}
+                    onEdit={handleEditVideo}
+                    onDelete={handleDeleteVideo}
                   />
                 ))}
               </tbody>
@@ -1414,25 +2138,26 @@ export default function App() {
           </div>
         </div>
       ) : (
-        <div className="kadr-card overflow-hidden rounded-[10px] border border-[#E4E7EC] bg-white dark:border-slate-800 dark:bg-slate-900">
+        <div className="kadr-card overflow-hidden rounded-[10px] border">
           {filteredVideos.map((video) => (
             <VideoCard
               key={video.id}
               video={video}
               networks={activeNetworks}
               viewMode="list"
-              canEdit={canEdit}
+              canEdit={canEditVideos}
+              canMarkStatus={canMarkVideos}
+              canEditMeta={canEditVideos}
+              canDeleteVideo={canDeleteVideos}
+              storageKey={storageKeyFor(video.id)}
               selectionMode={selectionMode}
-              isSelected={selectedIds.includes(video.id)}
+              isSelected={selectedIdSet.has(video.id)}
               onToggleSelect={handleToggleSelectVideo}
-              onPlay={(v) => setPlayingVideoId(v.id)}
-              onPublish={(v) => setPublishingVideoId(v.id)}
-              onTogglePlatform={handleTogglePlatform}
-              onEdit={(v) => {
-                setEditingVideo(v);
-                setIsFormOpen(true);
-              }}
-              onDelete={(v) => setDeleteTarget(v)}
+              onPlay={handlePlayVideo}
+              onPublish={handlePublishVideo}
+              onTogglePlatform={stableTogglePlatform}
+              onEdit={handleEditVideo}
+              onDelete={handleDeleteVideo}
             />
           ))}
         </div>
@@ -1444,10 +2169,13 @@ export default function App() {
     <div className="kadr-shell min-h-screen transition-colors duration-200">
       {/* Strict 3-zone Top Bar */}
       <header className="kadr-header sticky top-0 z-30 border-b">
-        <div className="mx-auto flex h-16 max-w-[1280px] items-center justify-between gap-8 px-4 sm:px-6">
+        <div className="mx-auto flex h-16 max-w-[1280px] items-center justify-between gap-4 px-4 sm:gap-8 sm:px-6">
           <button
             type="button"
-            onClick={() => handleSelectTab('unpublished')}
+            onClick={() => {
+              if (isGroupMode) setActiveGroupId(null);
+              handleSelectTab('unpublished');
+            }}
             className="text-xl font-bold tracking-tight whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
           >
             Кадр
@@ -1479,21 +2207,55 @@ export default function App() {
             })}
           </nav>
 
-          <div className="flex shrink-0 items-center">
-            {canEdit ? (
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsGroupsModalOpen(true)}
+              aria-label="Группы и совместный доступ"
+              className={`relative inline-flex h-10 items-center gap-1.5 rounded-md border px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                isGroupMode
+                  ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8] dark:border-blue-500/70 dark:bg-blue-950/50 dark:text-blue-300'
+                  : 'kadr-surface-control border-[#E4E7EC] bg-white text-[#334155] hover:opacity-90 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200'
+              }`}
+            >
+              <Users className="h-4 w-4" />
+              <span className={isGroupMode ? 'max-w-[110px] truncate' : 'hidden sm:inline'}>
+                {isGroupMode ? activeGroupHeader?.name || 'Группа' : 'Группы'}
+              </span>
+              {incomingInvites.length > 0 && (
+                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#DC2626] px-1 text-[10px] font-bold text-white">
+                  {incomingInvites.length}
+                </span>
+              )}
+            </button>
+
+            {isGroupMode ? (
+              canUploadVideos && (
+                <button
+                  type="button"
+                  onClick={handleOpenAdd}
+                  className="kadr-btn-primary inline-flex h-10 items-center gap-2 rounded-md bg-[#1D4ED8] px-3.5 text-sm font-semibold text-white transition-colors hover:bg-[#1E40AF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] whitespace-nowrap shrink-0 sm:px-4"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span className="hidden sm:inline">Добавить видео</span>
+                  <span className="sm:hidden">Добавить</span>
+                </button>
+              )
+            ) : canEdit ? (
               <button
                 type="button"
                 onClick={handleOpenAdd}
-                className="kadr-btn-primary inline-flex h-10 items-center gap-2 rounded-md bg-[#1D4ED8] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#1E40AF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] whitespace-nowrap shrink-0"
+                className="kadr-btn-primary inline-flex h-10 items-center gap-2 rounded-md bg-[#1D4ED8] px-3.5 text-sm font-semibold text-white transition-colors hover:bg-[#1E40AF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] whitespace-nowrap shrink-0 sm:px-4"
               >
                 <Plus className="h-4 w-4" />
-                Добавить видео
+                <span className="hidden sm:inline">Добавить видео</span>
+                <span className="sm:hidden">Добавить</span>
               </button>
             ) : (
               <button
                 type="button"
                 onClick={() => setOwnerModal({ open: true, mode: 'unlock' })}
-                className="inline-flex h-10 items-center gap-2 rounded-md border border-[#CBD5E1] bg-white px-4 text-sm font-semibold text-[#0F172A] transition-colors hover:bg-[#F8FAFC] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
+                className="kadr-surface-control inline-flex h-10 items-center gap-2 rounded-md border px-4 text-sm font-semibold transition-colors whitespace-nowrap shrink-0"
               >
                 <Unlock className="h-4 w-4" />
                 Вход автора
@@ -1503,7 +2265,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1280px] px-4 py-6 sm:px-6 sm:py-8">
+      <main className="mx-auto max-w-[1280px] px-4 pt-6 pb-20 sm:px-6 sm:pt-8 sm:pb-20">
         {/* Mobile tab strip */}
         <div className="mb-4 flex gap-1.5 overflow-x-auto pb-1 md:hidden">
           {visibleNavTabs.map((tab) => {
@@ -1558,7 +2320,7 @@ export default function App() {
           </p>
         )}
 
-        {isCloudActive && unmigratedLocalVideos.length > 0 && (
+        {isCloudActive && !isGroupMode && unmigratedLocalVideos.length > 0 && (
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-[#BBF7D0] bg-[#F0FDF4] px-4 py-2.5 text-xs text-[#166534] dark:border-emerald-900/60 dark:bg-emerald-950/35 dark:text-emerald-200">
             <span>
               На этом устройстве найдены локальные видео ({unmigratedLocalVideos.length}), которых ещё нет в облаке.
@@ -1575,7 +2337,75 @@ export default function App() {
           </div>
         )}
 
-        {!canEdit && (
+        {incomingInvites.length > 0 && !isGroupMode && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-4 py-2.5 text-xs text-[#1E3A8A] dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-200">
+            <span className="flex items-center gap-2 font-medium">
+              <Users className="h-4 w-4 shrink-0 text-[#1D4ED8] dark:text-blue-400" />
+              Новые приглашения в зашифрованные группы: {incomingInvites.length}
+            </span>
+            <button
+              type="button"
+              onClick={() => setIsGroupsModalOpen(true)}
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-[#1D4ED8] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#1E40AF] dark:bg-blue-600 dark:hover:bg-blue-500"
+            >
+              Открыть приглашения
+            </button>
+          </div>
+        )}
+
+        {isGroupMode && (
+          <div className="kadr-card mt-4 flex flex-col gap-3 rounded-xl border px-4 py-3 text-xs sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="kadr-accent-text inline-flex items-center gap-1.5 font-semibold">
+                <ShieldCheck className="h-4 w-4 shrink-0" />
+                Группа: {activeGroupHeader?.name || 'Загрузка...'}
+              </span>
+              {activeGroupHeader?.ownerId === user?.uid ? (
+                <span className="inline-flex items-center gap-1 rounded bg-[#FEF3C7] px-2 py-0.5 text-[11px] font-semibold text-[#92400E] dark:bg-amber-950/60 dark:text-amber-300">
+                  <Crown className="h-3 w-3" />
+                  Создатель
+                </span>
+              ) : (
+                <span className="kadr-badge-muted inline-flex items-center rounded px-2 py-0.5 text-[11px] font-medium">
+                  Участник
+                </span>
+              )}
+              <span className="kadr-muted-text text-[#475569] dark:text-slate-400">
+                Участников: {activeGroupMembers.length}
+                {activeGroupKey ? ' · Расшифровано (AES-256)' : ' · Требуется пароль'}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setIsGroupsModalOpen(true)}
+                className="kadr-control inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors"
+              >
+                <Users className="h-3.5 w-3.5" />
+                Участники и права
+              </button>
+              {activeGroupKey && activeGroupId && (
+                <button
+                  type="button"
+                  onClick={() => handleLockGroup(activeGroupId)}
+                  className="kadr-control inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors"
+                >
+                  <Lock className="h-3.5 w-3.5" />
+                  Заблокировать
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setActiveGroupId(null)}
+                className="kadr-control inline-flex h-8 items-center rounded-md border px-2.5 text-xs font-medium transition-colors"
+              >
+                В личный хаб
+              </button>
+            </div>
+          </div>
+        )}
+
+        {!isGroupMode && !canEdit && (
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-4 py-2.5 text-xs text-[#92400E] dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200">
             <span>
               Режим просмотра: добавлять, публиковать и менять статус видео может только автор.
@@ -1590,16 +2420,16 @@ export default function App() {
           </div>
         )}
 
-        {canEdit && selectionMode && activeTab !== 'history' && (
-          <div className="sticky top-[72px] z-20 mt-4 flex flex-col gap-3 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF]/95 px-4 py-3 shadow-sm backdrop-blur-sm dark:border-blue-900/70 dark:bg-slate-900/95 lg:flex-row lg:items-center lg:justify-between">
+        {canManageBatchSelection && selectionMode && activeTab !== 'history' && !isGroupLocked && (
+          <div className="kadr-card sticky top-[72px] z-20 mt-4 flex flex-col gap-3 rounded-xl border px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex flex-wrap items-center gap-2.5 text-xs">
-              <span className="font-semibold text-[#1E3A8A] dark:text-blue-200">
+              <span className="kadr-accent-text font-semibold">
                 Выбрано: {selectedIds.length}
               </span>
               <button
                 type="button"
                 onClick={handleSelectAllFiltered}
-                className="rounded-md border border-[#BFDBFE] bg-white px-2.5 py-1 font-medium text-[#1D4ED8] transition-colors hover:bg-[#DBEAFE] dark:border-slate-700 dark:bg-slate-800 dark:text-blue-300 dark:hover:bg-slate-700"
+                className="kadr-control rounded-md border px-2.5 py-1 font-medium transition-colors"
               >
                 {filteredVideos.length > 0 && filteredVideos.every((v) => selectedIds.includes(v.id))
                   ? 'Снять выбор'
@@ -1614,7 +2444,7 @@ export default function App() {
                   type="button"
                   disabled={selectedIds.length === 0}
                   onClick={() => handleBatchSetPlatforms(net.id)}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-md border border-[#BBF7D0] bg-white px-3 text-xs font-semibold text-[#15803D] transition-colors hover:bg-[#F0FDF4] disabled:cursor-not-allowed disabled:opacity-50 dark:border-emerald-900/70 dark:bg-slate-800 dark:text-emerald-300 dark:hover:bg-emerald-950/50"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-md border border-[#BBF7D0] bg-[#F0FDF4]/80 px-3 text-xs font-semibold text-[#15803D] transition-colors hover:bg-[#DCFCE7] disabled:cursor-not-allowed disabled:opacity-50 dark:border-emerald-900/70 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-950/80"
                 >
                   В {net.label}
                 </button>
@@ -1634,7 +2464,7 @@ export default function App() {
                 disabled={selectedIds.length === 0}
                 onClick={() => handleBatchSetPlatforms('clear')}
                 title="Снять отметки публикации у выбранных"
-                className="inline-flex h-9 items-center gap-1 rounded-md border border-[#E4E7EC] bg-white px-2.5 text-xs font-medium text-[#475569] transition-colors hover:bg-[#F8FAFC] disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                className="kadr-control inline-flex h-9 items-center gap-1 rounded-md border px-2.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 Снять
@@ -1643,7 +2473,7 @@ export default function App() {
                 type="button"
                 onClick={handleExitSelectionMode}
                 aria-label="Закрыть режим выбора"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-[#E4E7EC] bg-white text-[#64748B] transition-colors hover:bg-[#F8FAFC] hover:text-[#0F172A] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-100"
+                className="kadr-control inline-flex h-9 w-9 items-center justify-center rounded-md border transition-colors"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1651,9 +2481,52 @@ export default function App() {
           </div>
         )}
 
-        {/* Customizable page block order */}
-        {customization.blockOrder.map((blockId) =>
-          blockId === 'content' ? renderContentSection() : renderBlock(blockId),
+        {isGroupLocked ? (
+          <div className="kadr-card mx-auto mt-8 max-w-md rounded-2xl border p-6">
+            <div className="kadr-subsurface mx-auto flex h-12 w-12 items-center justify-center rounded-full border">
+              <KeyRound className="kadr-accent-text h-6 w-6" />
+            </div>
+            <h1 className="mt-4 text-center text-lg font-bold">
+              Группа «{activeGroupHeader?.name || '...'}» зашифрована
+            </h1>
+            <p className="kadr-muted-text mt-1.5 text-center text-xs leading-relaxed text-[#64748B] dark:text-slate-400">
+              Введите сложный пароль группы — ключ шифрования вычисляется локально на вашем устройстве и никогда не передаётся на сервер.
+            </p>
+            <form onSubmit={handleUnlockActiveGroup} className="mt-5 space-y-3">
+              <input
+                type="password"
+                value={groupUnlockPassword}
+                onChange={(e) => setGroupUnlockPassword(e.target.value)}
+                placeholder="Пароль группы..."
+                autoComplete="off"
+                className="kadr-control h-10 w-full rounded-md border px-3 text-sm placeholder:text-[#94A3B8] focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:placeholder:text-slate-400"
+              />
+              {groupUnlockError && (
+                <p className="rounded-md bg-[#FEF2F2] px-3 py-2 text-xs font-medium text-[#B91C1C] dark:bg-red-950/50 dark:text-red-300">
+                  {groupUnlockError}
+                </p>
+              )}
+              <button
+                type="submit"
+                disabled={unlockingGroup || !activeGroupHeader || !groupUnlockPassword}
+                className="kadr-btn-primary h-10 w-full rounded-md bg-[#1D4ED8] text-sm font-semibold text-white transition-colors hover:bg-[#1E40AF] disabled:opacity-60"
+              >
+                {unlockingGroup ? 'Расшифровка...' : 'Расшифровать и открыть'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveGroupId(null)}
+                className="kadr-control h-9 w-full rounded-md border text-xs font-medium transition-colors"
+              >
+                Вернуться в личный хаб
+              </button>
+            </form>
+          </div>
+        ) : (
+          /* Customizable page block order */
+          customization.blockOrder.map((blockId) =>
+            blockId === 'content' ? renderContentSection() : renderBlock(blockId),
+          )
         )}
       </main>
 
@@ -1662,19 +2535,29 @@ export default function App() {
         editingVideo={editingVideo}
         networks={activeNetworks}
         existingVideos={videos}
-        publishedHistory={publishedHistory}
+        publishedHistory={isGroupMode ? [] : publishedHistory}
+        isGroupMode={isGroupMode}
         onClose={() => {
           setIsFormOpen(false);
           setEditingVideo(null);
         }}
         onSaved={handleSavedVideo}
         onSavedBatch={handleSavedVideosBatch}
+        onSavedGroupVideo={handleSavedGroupVideo}
+        onSavedGroupBatch={handleSavedGroupBatch}
       />
 
       <VideoPlayerModal
         video={playingVideo}
         networks={activeNetworks}
-        canEdit={canEdit}
+        canEdit={canEditVideos}
+        canMarkStatus={canMarkVideos}
+        canEditMeta={canEditVideos}
+        canDeleteVideo={canDeleteVideos}
+        canDownload={canDownloadVideos}
+        storageKey={playingVideo ? storageKeyFor(playingVideo.id) : undefined}
+        groupId={isGroupMode ? activeGroupId : null}
+        groupKey={isGroupMode ? activeGroupKey : null}
         onClose={() => setPlayingVideoId(null)}
         onPublish={(v) => setPublishingVideoId(v.id)}
         onTogglePlatform={handleTogglePlatform}
@@ -1689,11 +2572,54 @@ export default function App() {
       <PublishModal
         video={publishingVideo}
         networks={activeNetworks}
+        canDownload={canDownloadVideos}
+        canDeleteVideo={canDeleteVideos}
+        storageKey={publishingVideo ? storageKeyFor(publishingVideo.id) : undefined}
+        onDownloadGroupBlob={
+          isGroupMode && activeGroupId && activeGroupKey
+            ? (video) =>
+                downloadGroupVideoBlob({
+                  groupId: activeGroupId,
+                  videoId: video.id,
+                  key: activeGroupKey,
+                  mimeType: video.mimeType,
+                  expectedChunkCount: video.chunkCount,
+                  cacheLocally: canDownloadVideos,
+                })
+            : undefined
+        }
         onClose={() => setPublishingVideoId(null)}
         onSetPlatformPublished={handleSetPlatformPublished}
         onSetAllPublished={handleSetAllPlatforms}
         onDeleteAfterPublish={handleDeleteConfirmed}
         onOpenSettings={() => setOwnerModal({ open: true, mode: 'settings' })}
+      />
+
+      <GroupsModal
+        isOpen={isGroupsModalOpen}
+        user={user}
+        myProfile={myHandleProfile}
+        groupRefs={groupRefs}
+        activeGroupId={activeGroupId}
+        activeGroupHeader={activeGroupHeader}
+        activeGroupUnlocked={Boolean(activeGroupKey)}
+        activeGroupMembers={activeGroupMembers}
+        activeGroupVideos={activeGroupVideos}
+        outgoingInvites={activeGroupInvites}
+        incomingInvites={incomingInvites}
+        myPermissions={myGroupPermissions}
+        signingIn={signingIn}
+        onSignIn={signInWithGoogle}
+        onClose={() => setIsGroupsModalOpen(false)}
+        onUpdateMyProfile={setMyHandleProfile}
+        onSelectWorkspace={(gid) => {
+          setActiveGroupId(gid);
+        }}
+        onUnlockSuccess={(gid, key) => {
+          setGroupKeys((prev) => ({ ...prev, [gid]: key }));
+        }}
+        onLockGroup={handleLockGroup}
+        onNotify={showToast}
       />
 
       <CustomizationModal
@@ -1719,7 +2645,7 @@ export default function App() {
         onSaveSettings={(next) => {
           setSettings(next);
           if (isCloudActive && user && ownerModal.mode === 'settings') {
-            saveCloudSettings(user.uid, next).catch(() =>
+            trackServerSync(saveCloudSettings(user.uid, next)).catch(() =>
               showToast('Настройки сохранены локально, но не в облако.'),
             );
           }
@@ -1730,29 +2656,30 @@ export default function App() {
           );
         }}
         onThemeChange={(theme) => {
-          setSettings((prev) => {
-            const next = { ...prev, theme };
-            if (isCloudActive && user) {
-              saveCloudSettings(user.uid, next).catch(() => {
-                // Keep local theme even if offline
-              });
-            }
-            return next;
-          });
+          const next = { ...settings, theme };
+          setSettings(next);
+          if (isCloudActive && user) {
+            trackServerSync(saveCloudSettings(user.uid, next)).catch(() => {
+              // Keep local theme even if offline
+            });
+          }
         }}
       />
 
       <OfflineIndicator />
 
-      {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed right-5 bottom-5 z-50 rounded-lg bg-[#0F172A] px-4 py-2.5 text-sm font-medium text-white shadow-lg dark:border dark:border-slate-700 dark:bg-slate-800"
-        >
-          {toast}
-        </div>
-      )}
+      <div className="pointer-events-none fixed inset-x-0 bottom-20 z-50 flex flex-col items-center gap-2 px-4">
+        <SyncStatusBanner state={syncBanner} />
+        {toast && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="pointer-events-auto rounded-lg bg-[#0F172A] px-4 py-2.5 text-sm font-medium text-white shadow-lg dark:border dark:border-slate-700 dark:bg-slate-800"
+          >
+            {toast}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

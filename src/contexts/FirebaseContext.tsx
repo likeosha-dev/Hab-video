@@ -14,8 +14,11 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
+import { clearThumbMemoryCache } from '../components/VideoThumbnail';
 import { auth, googleProvider } from '../lib/firebase';
 import { ensureUserProfile } from '../lib/firestoreSync';
+import { clearUserCloudCaches } from '../utils/storage';
+import { purgeGroupVideoCaches } from '../utils/videoDb';
 
 interface FirebaseContextValue {
   user: User | null;
@@ -164,6 +167,10 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
 
   const signOutUser = async () => {
     setAuthError(null);
+    const currentUid = auth.currentUser?.uid;
+    clearUserCloudCaches(currentUid);
+    clearThumbMemoryCache('group_');
+    await purgeGroupVideoCaches().catch(() => {});
     try {
       await signOut(auth);
     } catch {

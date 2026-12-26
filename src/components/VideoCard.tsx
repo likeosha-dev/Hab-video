@@ -1,3 +1,4 @@
+import { memo, useCallback } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -25,6 +26,10 @@ interface VideoCardProps {
   networks: SocialNetwork[];
   viewMode: Exclude<VideoViewMode, 'table'>;
   canEdit: boolean;
+  canMarkStatus?: boolean;
+  canEditMeta?: boolean;
+  canDeleteVideo?: boolean;
+  storageKey?: string;
   selectionMode?: boolean;
   isSelected?: boolean;
   onToggleSelect?: (video: VideoItem) => void;
@@ -69,7 +74,7 @@ function PlatformBadges({
               className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold ${
                 done
                   ? 'bg-[#F0FDF4] text-[#15803D] dark:bg-emerald-950/50 dark:text-emerald-400'
-                  : 'bg-[#F1F5F9] text-[#64748B] dark:bg-slate-800 dark:text-slate-400'
+                  : 'kadr-badge-muted'
               }`}
             >
               {done ? <CheckCircle2 className="h-3 w-3" /> : <Circle className="h-3 w-3" />}
@@ -90,7 +95,7 @@ function PlatformBadges({
             className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold transition-colors ${
               done
                 ? 'bg-[#F0FDF4] text-[#15803D] hover:bg-[#DCFCE7] dark:bg-emerald-950/50 dark:text-emerald-400 dark:hover:bg-emerald-950/80'
-                : 'bg-[#F1F5F9] text-[#64748B] hover:bg-[#E2E8F0] hover:text-[#0F172A] dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-100'
+                : 'kadr-badge-muted-btn'
             }`}
           >
             {done ? <CheckCircle2 className="h-3 w-3" /> : <Circle className="h-3 w-3" />}
@@ -102,11 +107,15 @@ function PlatformBadges({
   );
 }
 
-export function VideoCard({
+export const VideoCard = memo(function VideoCard({
   video,
   networks,
   viewMode,
   canEdit,
+  canMarkStatus,
+  canEditMeta,
+  canDeleteVideo,
+  storageKey,
   selectionMode = false,
   isSelected = false,
   onToggleSelect,
@@ -116,6 +125,10 @@ export function VideoCard({
   onEdit,
   onDelete,
 }: VideoCardProps) {
+  const canMark = canMarkStatus ?? canEdit;
+  const canModify = canEditMeta ?? canEdit;
+  const canRemove = canDeleteVideo ?? canEdit;
+  const hasAnyAction = canMark || canModify || canRemove;
   const map = getPublishedPlatforms(video);
   const allDone = networks.length > 0 && networks.every((n) => Boolean(map[n.id]));
   const anyDone = isPublishedAnywhere(map);
@@ -124,25 +137,21 @@ export function VideoCard({
 
   const summaryStatus = formatPlatformSummaryRu(map, networks) || 'Не выложено';
 
-  const handlePrimaryAction = () => {
+  const handlePrimaryAction = useCallback(() => {
     if (selectionMode && onToggleSelect) {
       onToggleSelect(video);
     } else {
       onPlay(video);
     }
-  };
+  }, [selectionMode, onToggleSelect, onPlay, video]);
 
   if (viewMode === 'list') {
     return (
       <article
         onClick={selectionMode ? handlePrimaryAction : undefined}
-        className={`flex flex-col gap-4 border-b border-[#E4E7EC] px-4 py-3.5 transition-colors duration-150 last:border-b-0 dark:border-slate-800 sm:flex-row sm:items-center ${
+        className={`kadr-list-row flex flex-col gap-4 border-b px-4 py-3.5 transition-colors duration-150 last:border-b-0 sm:flex-row sm:items-center ${
           selectionMode ? 'cursor-pointer' : ''
-        } ${
-          isSelected
-            ? 'bg-[#EFF6FF] dark:bg-blue-950/35'
-            : 'bg-white hover:bg-[#FAFBFD] dark:bg-slate-900 dark:hover:bg-slate-800/60'
-        }`}
+        } ${isSelected ? 'kadr-row-selected' : ''}`}
       >
         {selectionMode && (
           <button
@@ -155,8 +164,8 @@ export function VideoCard({
             aria-pressed={isSelected}
             className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border transition-colors ${
               isSelected
-                ? 'border-[#1D4ED8] bg-[#1D4ED8] text-white dark:border-blue-500 dark:bg-blue-500'
-                : 'border-[#CBD5E1] bg-white text-transparent hover:border-[#1D4ED8] dark:border-slate-600 dark:bg-slate-800'
+                ? 'kadr-accent-pill text-white'
+                : 'kadr-control text-transparent'
             }`}
           >
             <Check className="h-4 w-4" />
@@ -164,7 +173,7 @@ export function VideoCard({
         )}
 
         <div className="w-full shrink-0 sm:w-40">
-          <VideoThumbnail video={video} onPlay={handlePrimaryAction} compact />
+          <VideoThumbnail video={video} storageKey={storageKey} onPlay={handlePrimaryAction} compact />
         </div>
 
         <div className="min-w-0 flex-1">
@@ -172,7 +181,7 @@ export function VideoCard({
             <PlatformBadges
               video={video}
               networks={networks}
-              canEdit={canEdit}
+              canEdit={canMark}
               onTogglePlatform={onTogglePlatform}
             />
             {sizeLabel && (
@@ -199,6 +208,11 @@ export function VideoCard({
               </span>
               {ageLabel && <span className="text-[#94A3B8] dark:text-slate-500"> ({ageLabel})</span>}
             </span>
+            {video.uploaderName && (
+              <span>
+                От: <span className="font-medium text-[#334155] dark:text-slate-200">{video.uploaderName}</span>
+              </span>
+            )}
             {anyDone && video.publishedAt && (
               <span>
                 Выложено ({summaryStatus}):{' '}
@@ -210,35 +224,41 @@ export function VideoCard({
           </div>
         </div>
 
-        {canEdit && (
+        {hasAnyAction && (
           <div className="flex shrink-0 flex-wrap items-center gap-1.5 sm:justify-end">
-            <button
-              type="button"
-              onClick={() => onPublish(video)}
-              className="kadr-btn-primary inline-flex h-9 items-center gap-1.5 rounded-md bg-[#1D4ED8] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#1E40AF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap shrink-0"
-            >
-              <Send className="h-3.5 w-3.5" />
-              {allDone ? 'Статус' : 'Выложить'}
-            </button>
+            {canMark && (
+              <button
+                type="button"
+                onClick={() => onPublish(video)}
+                className="kadr-btn-primary inline-flex h-9 items-center gap-1.5 rounded-md bg-[#1D4ED8] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#1E40AF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] dark:bg-blue-600 dark:hover:bg-blue-500 whitespace-nowrap shrink-0"
+              >
+                <Send className="h-3.5 w-3.5" />
+                {allDone ? 'Статус' : 'Выложить'}
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={() => onEdit(video)}
-              aria-label={`Редактировать «${video.title}»`}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-[#E4E7EC] text-[#475569] transition-colors hover:bg-[#F8FAFC] hover:text-[#0F172A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
-              title="Редактировать"
-            >
-              <Pencil className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => onDelete(video)}
-              aria-label={`Удалить «${video.title}»`}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-[#E4E7EC] text-[#64748B] transition-colors hover:border-[#FECACA] hover:bg-[#FEF2F2] hover:text-[#DC2626] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#DC2626] dark:border-slate-700 dark:text-slate-400 dark:hover:border-red-900 dark:hover:bg-red-950/60 dark:hover:text-red-400"
-              title="Удалить"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
+            {canModify && (
+              <button
+                type="button"
+                onClick={() => onEdit(video)}
+                aria-label={`Редактировать «${video.title}»`}
+                className="kadr-control inline-flex h-9 w-9 items-center justify-center rounded-md border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
+                title="Редактировать"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
+            )}
+            {canRemove && (
+              <button
+                type="button"
+                onClick={() => onDelete(video)}
+                aria-label={`Удалить «${video.title}»`}
+                className="kadr-control inline-flex h-9 w-9 items-center justify-center rounded-md border text-[#64748B] transition-colors hover:border-[#FECACA] hover:bg-[#FEF2F2] hover:text-[#DC2626] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#DC2626] dark:text-slate-400 dark:hover:border-red-900 dark:hover:bg-red-950/60 dark:hover:text-red-400"
+                title="Удалить"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         )}
       </article>
@@ -251,14 +271,10 @@ export function VideoCard({
         onClick={selectionMode ? handlePrimaryAction : undefined}
         className={`kadr-card relative flex flex-col overflow-hidden rounded-lg border transition-colors duration-150 ${
           selectionMode ? 'cursor-pointer' : ''
-        } ${
-          isSelected
-            ? 'kadr-selected border-[#1D4ED8] bg-[#EFF6FF]/40 ring-2 ring-[#1D4ED8]/20 dark:border-blue-500 dark:bg-blue-950/30 dark:ring-blue-500/20'
-            : 'border-[#E4E7EC] bg-white hover:border-[#CBD5E1] dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700'
-        }`}
+        } ${isSelected ? 'kadr-selected kadr-row-selected' : ''}`}
       >
         <div className="relative">
-          <VideoThumbnail video={video} onPlay={handlePrimaryAction} />
+          <VideoThumbnail video={video} storageKey={storageKey} onPlay={handlePrimaryAction} />
           {selectionMode && (
             <button
               type="button"
@@ -295,10 +311,10 @@ export function VideoCard({
             <PlatformBadges
               video={video}
               networks={networks}
-              canEdit={canEdit}
+              canEdit={canMark}
               onTogglePlatform={onTogglePlatform}
             />
-            {canEdit && (
+            {canMark && (
               <button
                 type="button"
                 onClick={(e) => {
@@ -309,7 +325,7 @@ export function VideoCard({
                 title={allDone ? 'Изменить статус' : 'Выложить'}
                 className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors ${
                   allDone
-                    ? 'border border-[#E4E7EC] bg-white text-[#475569] hover:bg-[#F8FAFC] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                    ? 'kadr-control border'
                     : 'kadr-btn-primary bg-[#1D4ED8] text-white hover:bg-[#1E40AF] dark:bg-blue-600 dark:hover:bg-blue-500'
                 }`}
               >
@@ -327,14 +343,10 @@ export function VideoCard({
       onClick={selectionMode ? handlePrimaryAction : undefined}
       className={`kadr-card relative flex flex-col overflow-hidden rounded-[10px] border transition-colors duration-150 ${
         selectionMode ? 'cursor-pointer' : ''
-      } ${
-        isSelected
-          ? 'kadr-selected border-[#1D4ED8] bg-[#EFF6FF]/40 ring-2 ring-[#1D4ED8]/20 dark:border-blue-500 dark:bg-blue-950/30 dark:ring-blue-500/20'
-          : 'border-[#E4E7EC] bg-white hover:border-[#CBD5E1] dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700'
-      }`}
+      } ${isSelected ? 'kadr-selected kadr-row-selected' : ''}`}
     >
       <div className="relative">
-        <VideoThumbnail video={video} onPlay={handlePrimaryAction} />
+        <VideoThumbnail video={video} storageKey={storageKey} onPlay={handlePrimaryAction} />
         {selectionMode && (
           <button
             type="button"
@@ -360,7 +372,7 @@ export function VideoCard({
           <PlatformBadges
             video={video}
             networks={networks}
-            canEdit={canEdit}
+            canEdit={canMark}
             onTogglePlatform={onTogglePlatform}
           />
           {sizeLabel && (
@@ -395,7 +407,15 @@ export function VideoCard({
 
         <div className="min-h-4 flex-1" />
 
-        <div className="space-y-1 border-t border-[#F1F5F9] pt-3 text-xs tabular-nums dark:border-slate-800">
+        <div className="kadr-divider space-y-1 border-t pt-3 text-xs tabular-nums">
+          {video.uploaderName && (
+            <div className="flex items-center justify-between gap-2 text-[#64748B] dark:text-slate-400">
+              <span>Загрузил</span>
+              <span className="truncate font-medium text-[#334155] dark:text-slate-200">
+                {video.uploaderName}
+              </span>
+            </div>
+          )}
           <div className="flex items-center justify-between gap-2 text-[#64748B] dark:text-slate-400">
             <span>Добавлено</span>
             <span className="font-mono text-[#334155] dark:text-slate-200">
@@ -432,51 +452,61 @@ export function VideoCard({
           )}
         </div>
 
-        {canEdit && (
+        {hasAnyAction && (
           <div className="mt-3.5 flex items-center gap-2 pt-0.5">
-            <button
-              type="button"
-              onClick={() => onPublish(video)}
-              className={`inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] whitespace-nowrap ${
-                allDone
-                  ? 'border border-[#E4E7EC] bg-white text-[#334155] hover:bg-[#F8FAFC] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
-                  : 'kadr-btn-primary bg-[#1D4ED8] text-white hover:bg-[#1E40AF] dark:bg-blue-600 dark:hover:bg-blue-500'
-              }`}
-            >
-              <Send className="h-3.5 w-3.5 shrink-0" />
-              {allDone ? 'Статус' : anyDone ? 'Довыложить' : 'Выложить'}
-            </button>
+            {canMark && (
+              <button
+                type="button"
+                onClick={() => onPublish(video)}
+                className={`inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] whitespace-nowrap ${
+                  allDone
+                    ? 'kadr-control border'
+                    : 'kadr-btn-primary bg-[#1D4ED8] text-white hover:bg-[#1E40AF] dark:bg-blue-600 dark:hover:bg-blue-500'
+                }`}
+              >
+                <Send className="h-3.5 w-3.5 shrink-0" />
+                {allDone ? 'Статус' : anyDone ? 'Довыложить' : 'Выложить'}
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={() => onEdit(video)}
-              aria-label={`Редактировать «${video.title}»`}
-              title="Редактировать"
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[#E4E7EC] text-[#475569] transition-colors hover:bg-[#F8FAFC] hover:text-[#0F172A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
-            >
-              <Pencil className="h-3.5 w-3.5" />
-            </button>
+            {canModify && (
+              <button
+                type="button"
+                onClick={() => onEdit(video)}
+                aria-label={`Редактировать «${video.title}»`}
+                title="Редактировать"
+                className="kadr-control inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={() => onDelete(video)}
-              aria-label={`Удалить «${video.title}»`}
-              title="Удалить"
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[#E4E7EC] text-[#64748B] transition-colors hover:border-[#FECACA] hover:bg-[#FEF2F2] hover:text-[#DC2626] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#DC2626] dark:border-slate-700 dark:text-slate-400 dark:hover:border-red-900 dark:hover:bg-red-950/60 dark:hover:text-red-400"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
+            {canRemove && (
+              <button
+                type="button"
+                onClick={() => onDelete(video)}
+                aria-label={`Удалить «${video.title}»`}
+                title="Удалить"
+                className="kadr-control inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border text-[#64748B] transition-colors hover:border-[#FECACA] hover:bg-[#FEF2F2] hover:text-[#DC2626] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#DC2626] dark:text-slate-400 dark:hover:border-red-900 dark:hover:bg-red-950/60 dark:hover:text-red-400"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         )}
       </div>
     </article>
   );
-}
+});
 
 interface VideoTableRowProps {
   video: VideoItem;
   networks: SocialNetwork[];
   canEdit: boolean;
+  canMarkStatus?: boolean;
+  canEditMeta?: boolean;
+  canDeleteVideo?: boolean;
+  storageKey?: string;
   selectionMode?: boolean;
   isSelected?: boolean;
   onToggleSelect?: (video: VideoItem) => void;
@@ -487,10 +517,14 @@ interface VideoTableRowProps {
   onDelete: (video: VideoItem) => void;
 }
 
-export function VideoTableRow({
+export const VideoTableRow = memo(function VideoTableRow({
   video,
   networks,
   canEdit,
+  canMarkStatus,
+  canEditMeta,
+  canDeleteVideo,
+  storageKey,
   selectionMode = false,
   isSelected = false,
   onToggleSelect,
@@ -500,29 +534,33 @@ export function VideoTableRow({
   onEdit,
   onDelete,
 }: VideoTableRowProps) {
+  const canMark = canMarkStatus ?? canEdit;
+  const canModify = canEditMeta ?? canEdit;
+  const canRemove = canDeleteVideo ?? canEdit;
+  const hasAnyAction = canMark || canModify || canRemove;
   const map = getPublishedPlatforms(video);
   const allDone = networks.length > 0 && networks.every((n) => Boolean(map[n.id]));
   const durationLabel = formatDuration(video.durationSec);
   const sizeLabel = formatFileSize(video.fileSize);
 
-  const handlePrimaryAction = () => {
+  const handlePrimaryAction = useCallback(() => {
     if (selectionMode && onToggleSelect) {
       onToggleSelect(video);
     } else {
       onPlay(video);
     }
-  };
+  }, [selectionMode, onToggleSelect, onPlay, video]);
 
   const renderPlatformCell = (net: SocialNetwork) => {
     const date = map[net.id];
     const done = Boolean(date);
-    if (!canEdit) {
+    if (!canMark) {
       return (
         <span
           className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold ${
             done
               ? 'bg-[#F0FDF4] text-[#15803D] dark:bg-emerald-950/50 dark:text-emerald-400'
-              : 'bg-[#F1F5F9] text-[#64748B] dark:bg-slate-800 dark:text-slate-400'
+              : 'kadr-badge-muted'
           }`}
         >
           {done ? <CheckCircle2 className="h-3 w-3" /> : <Circle className="h-3 w-3" />}
@@ -542,7 +580,7 @@ export function VideoTableRow({
         className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold transition-colors whitespace-nowrap ${
           done
             ? 'bg-[#F0FDF4] text-[#15803D] hover:bg-[#DCFCE7] dark:bg-emerald-950/50 dark:text-emerald-400 dark:hover:bg-emerald-950/80'
-            : 'bg-[#F1F5F9] text-[#64748B] hover:bg-[#E2E8F0] hover:text-[#0F172A] dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-100'
+            : 'kadr-badge-muted-btn'
         }`}
       >
         {done ? <CheckCircle2 className="h-3 w-3" /> : <Circle className="h-3 w-3" />}
@@ -554,13 +592,9 @@ export function VideoTableRow({
   return (
     <tr
       onClick={selectionMode ? handlePrimaryAction : undefined}
-      className={`border-b border-[#E4E7EC] last:border-b-0 transition-colors dark:border-slate-800 ${
+      className={`kadr-table-row border-b last:border-b-0 transition-colors ${
         selectionMode ? 'cursor-pointer' : ''
-      } ${
-        isSelected
-          ? 'bg-[#EFF6FF] dark:bg-blue-950/35'
-          : 'bg-white hover:bg-[#FAFBFD] dark:bg-slate-900 dark:hover:bg-slate-800/50'
-      }`}
+      } ${isSelected ? 'kadr-row-selected' : ''}`}
     >
       {selectionMode && (
         <td className="w-10 py-2.5 pr-1 pl-3.5 align-middle">
@@ -574,8 +608,8 @@ export function VideoTableRow({
             aria-pressed={isSelected}
             className={`flex h-5 w-5 items-center justify-center rounded border transition-colors ${
               isSelected
-                ? 'border-[#1D4ED8] bg-[#1D4ED8] text-white dark:border-blue-500 dark:bg-blue-500'
-                : 'border-[#CBD5E1] bg-white text-transparent hover:border-[#1D4ED8] dark:border-slate-600 dark:bg-slate-800'
+                ? 'kadr-accent-pill text-white'
+                : 'kadr-control text-transparent'
             }`}
           >
             <Check className="h-3.5 w-3.5" />
@@ -586,7 +620,7 @@ export function VideoTableRow({
       <td className="min-w-[220px] max-w-[360px] py-2.5 pr-3 pl-4 align-middle">
         <div className="flex items-center gap-3">
           <div className="w-16 shrink-0">
-            <VideoThumbnail video={video} onPlay={handlePrimaryAction} compact />
+            <VideoThumbnail video={video} storageKey={storageKey} onPlay={handlePrimaryAction} compact />
           </div>
           <div className="min-w-0">
             <button
@@ -599,11 +633,15 @@ export function VideoTableRow({
             >
               {video.title}
             </button>
-            {video.tags.length > 0 && (
+            {video.uploaderName ? (
+              <p className="mt-0.5 truncate text-[11px] text-[#64748B] dark:text-slate-400">
+                От: {video.uploaderName}
+              </p>
+            ) : video.tags.length > 0 ? (
               <p className="mt-0.5 truncate text-[11px] text-[#94A3B8] dark:text-slate-500">
                 {video.tags.join(' · ')}
               </p>
-            )}
+            ) : null}
           </div>
         </div>
       </td>
@@ -626,53 +664,59 @@ export function VideoTableRow({
         {formatDateRu(video.addedAt, false)}
       </td>
 
-      {canEdit && (
+      {hasAnyAction && (
         <td className="py-2.5 pr-4 pl-2 text-right align-middle whitespace-nowrap">
           <div className="inline-flex items-center gap-1">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onPublish(video);
-              }}
-              title={allDone ? 'Изменить статус' : 'Выложить'}
-              aria-label={`Выложить «${video.title}»`}
-              className={`inline-flex h-8 items-center gap-1 rounded-md px-2.5 text-[11px] font-semibold transition-colors ${
-                allDone
-                  ? 'border border-[#E4E7EC] bg-white text-[#334155] hover:bg-[#F8FAFC] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
-                  : 'kadr-btn-primary bg-[#1D4ED8] text-white hover:bg-[#1E40AF] dark:bg-blue-600 dark:hover:bg-blue-500'
-              }`}
-            >
-              <Send className="h-3 w-3" />
-              {allDone ? 'Статус' : 'Выложить'}
-            </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onEdit(video);
-              }}
-              title="Редактировать"
-              aria-label={`Редактировать «${video.title}»`}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-[#E4E7EC] text-[#475569] hover:bg-[#F8FAFC] hover:text-[#0F172A] dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-            >
-              <Pencil className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onDelete(video);
-              }}
-              title="Удалить"
-              aria-label={`Удалить «${video.title}»`}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-[#E4E7EC] text-[#64748B] hover:border-[#FECACA] hover:bg-[#FEF2F2] hover:text-[#DC2626] dark:border-slate-700 dark:text-slate-400 dark:hover:border-red-900 dark:hover:bg-red-950/60 dark:hover:text-red-400"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
+            {canMark && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onPublish(video);
+                }}
+                title={allDone ? 'Изменить статус' : 'Выложить'}
+                aria-label={`Выложить «${video.title}»`}
+                className={`inline-flex h-8 items-center gap-1 rounded-md px-2.5 text-[11px] font-semibold transition-colors ${
+                  allDone
+                    ? 'kadr-control border'
+                    : 'kadr-btn-primary bg-[#1D4ED8] text-white hover:bg-[#1E40AF] dark:bg-blue-600 dark:hover:bg-blue-500'
+                }`}
+              >
+                <Send className="h-3 w-3" />
+                {allDone ? 'Статус' : 'Выложить'}
+              </button>
+            )}
+            {canModify && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onEdit(video);
+                }}
+                title="Редактировать"
+                aria-label={`Редактировать «${video.title}»`}
+                className="kadr-control inline-flex h-8 w-8 items-center justify-center rounded-md border"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
+            )}
+            {canRemove && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDelete(video);
+                }}
+                title="Удалить"
+                aria-label={`Удалить «${video.title}»`}
+                className="kadr-control inline-flex h-8 w-8 items-center justify-center rounded-md border text-[#64748B] hover:border-[#FECACA] hover:bg-[#FEF2F2] hover:text-[#DC2626] dark:text-slate-400 dark:hover:border-red-900 dark:hover:bg-red-950/60 dark:hover:text-red-400"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         </td>
       )}
     </tr>
   );
-}
+});

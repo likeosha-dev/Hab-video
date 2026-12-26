@@ -3,7 +3,7 @@ import { Cloud, Lock, LogIn, LogOut, Monitor, Moon, Plus, Sun, Unlock, X } from 
 import { useFirebase } from '../contexts/FirebaseContext';
 import type { HubSettings, SocialNetwork, ThemeMode } from '../types/video';
 import { MAX_SOCIAL_NETWORKS, PRESET_SOCIAL_NETWORKS } from '../types/video';
-import { hashPin } from '../utils/storage';
+import { hashPin, isLegacyPinHash, verifyPin } from '../utils/storage';
 import { deriveShortLabel, sanitizeNetworkId } from '../utils/videoHelpers';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -36,6 +36,8 @@ export function OwnerSettingsModal({
   const [customShort, setCustomShort] = useState('');
   const [newPin, setNewPin] = useState('');
   const [unlockPin, setUnlockPin] = useState('');
+  const [failedAttempts, setFailedAttempts] = useState(0);
+  const [pinLockedUntil, setPinLockedUntil] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -99,16 +101,35 @@ export function OwnerSettingsModal({
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    const now = Date.now();
+    if (pinLockedUntil > now) {
+      const waitSec = Math.ceil((pinLockedUntil - now) / 1000);
+      setError(`Слишком много неверных попыток. Подождите ${waitSec} сек.`);
+      return;
+    }
     if (!unlockPin.trim()) {
       setError('Введите PIN-код автора.');
       return;
     }
-    const candidateHash = await hashPin(unlockPin);
-    if (candidateHash !== settings.ownerPinHash) {
-      setError('Неверный PIN-код.');
+    const ok = await verifyPin(unlockPin, settings.ownerPinHash);
+    if (!ok) {
+      const nextAttempts = failedAttempts + 1;
+      setFailedAttempts(nextAttempts);
+      if (nextAttempts >= 5) {
+        const delayMs = Math.min(60_000, 15_000 * Math.pow(2, nextAttempts - 5));
+        setPinLockedUntil(Date.now() + delayMs);
+        setError(`Неверный PIN-код. Повторите через ${Math.ceil(delayMs / 1000)} сек.`);
+      } else {
+        setError('Неверный PIN-код.');
+      }
       return;
     }
-    onSaveSettings({ ...settings, locked: false });
+    setFailedAttempts(0);
+    setPinLockedUntil(0);
+    const nextPinHash = isLegacyPinHash(settings.ownerPinHash)
+      ? await hashPin(unlockPin)
+      : settings.ownerPinHash;
+    onSaveSettings({ ...settings, ownerPinHash: nextPinHash, locked: false });
     onClose();
   };
 
@@ -146,17 +167,17 @@ export function OwnerSettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px] dark:bg-black/65"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-3 pt-3 pb-20 sm:px-4 sm:pt-4 sm:pb-20 dark:bg-black/60"
       role="dialog"
       aria-modal="true"
       aria-labelledby="owner-modal-title"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-xl border border-[#E4E7EC] bg-white shadow-xl dark:border-slate-800 dark:bg-slate-900"
+        className="kadr-modal flex max-h-[calc(100dvh-6rem)] w-full max-w-md flex-col overflow-hidden rounded-xl border shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-[#E4E7EC] px-6 py-4 dark:border-slate-800">
+        <div className="kadr-divider flex items-center justify-between border-b px-4 py-4 sm:px-6">
           <h2 id="owner-modal-title" className="text-base font-semibold text-[#0F172A] dark:text-slate-100">
             {mode === 'unlock' ? 'Вход автора' : 'Настройки'}
           </h2>
@@ -164,15 +185,15 @@ export function OwnerSettingsModal({
             type="button"
             onClick={onClose}
             aria-label="Закрыть"
-            className="rounded-md p-1 text-[#64748B] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+            className="rounded-md p-1 text-[#64748B] transition-colors hover:bg-black/5 hover:text-[#0F172A] dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-slate-100"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {mode === 'unlock' ? (
-          <form onSubmit={handleUnlock} className="space-y-4 overflow-y-auto px-6 py-5">
-            <p className="text-sm text-[#475569] dark:text-slate-300">
+          <form onSubmit={handleUnlock} className="space-y-4 overflow-y-auto px-4 py-5 sm:px-6">
+            <p className="kadr-muted-text text-sm text-[#475569] dark:text-slate-300">
               Хаб сейчас в режиме просмотра. Введите ваш PIN-код, чтобы добавлять, публиковать и редактировать видео.
             </p>
             <div>
@@ -189,7 +210,7 @@ export function OwnerSettingsModal({
                 value={unlockPin}
                 onChange={(e) => setUnlockPin(e.target.value)}
                 placeholder="Введите код"
-                className="h-10 w-full rounded-md border border-[#CBD5E1] bg-white px-3 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
+                className="kadr-control h-10 w-full rounded-md border px-3 text-sm placeholder:text-[#94A3B8] focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:placeholder:text-slate-500"
               />
             </div>
 
@@ -203,13 +224,13 @@ export function OwnerSettingsModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="h-10 rounded-md border border-[#E4E7EC] bg-white px-4 text-sm font-medium text-[#334155] hover:bg-[#F8FAFC] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                className="kadr-control h-10 rounded-md border px-4 text-sm font-medium transition-colors"
               >
                 Отмена
               </button>
               <button
                 type="submit"
-                className="inline-flex h-10 items-center gap-1.5 rounded-md bg-[#1D4ED8] px-4 text-sm font-semibold text-white hover:bg-[#1E40AF] dark:bg-blue-600 dark:hover:bg-blue-500"
+                className="kadr-btn-primary inline-flex h-10 items-center gap-1.5 rounded-md px-4 text-sm font-semibold"
               >
                 <Unlock className="h-4 w-4" />
                 Разблокировать
@@ -218,13 +239,13 @@ export function OwnerSettingsModal({
           </form>
         ) : (
           <form onSubmit={handleSave} className="flex flex-1 flex-col overflow-y-auto">
-            <div className="space-y-5 px-6 py-5">
+            <div className="space-y-5 px-4 py-5 sm:px-6">
               {/* Cloud Account (Firebase Google Auth) */}
               <div>
                 <span className="mb-2 block text-xs font-medium text-[#475569] dark:text-slate-300">
                   Облачная синхронизация
                 </span>
-                <div className="rounded-lg border border-[#E4E7EC] bg-[#F8FAFC] p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+                <div className="kadr-subsurface rounded-lg border p-3.5">
                   {user ? (
                     <div className="flex items-center justify-between gap-3">
                       <div className="min-w-0">
@@ -232,14 +253,14 @@ export function OwnerSettingsModal({
                           <Cloud className="h-4 w-4 shrink-0 text-[#15803D] dark:text-emerald-400" />
                           <span className="truncate">{user.displayName || user.email || 'Google-аккаунт'}</span>
                         </p>
-                        <p className="mt-0.5 text-xs text-[#64748B] dark:text-slate-400">
+                        <p className="kadr-muted-text mt-0.5 text-xs text-[#64748B] dark:text-slate-400">
                           Список видео и настройки синхронизируются
                         </p>
                       </div>
                       <button
                         type="button"
                         onClick={() => void signOutUser()}
-                        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-[#E4E7EC] bg-white px-3 text-xs font-medium text-[#334155] transition-colors hover:bg-[#F1F5F9] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                        className="kadr-control inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors"
                       >
                         <LogOut className="h-3.5 w-3.5" />
                         Выйти
@@ -247,14 +268,14 @@ export function OwnerSettingsModal({
                     </div>
                   ) : (
                     <div className="space-y-2.5">
-                      <p className="text-xs leading-relaxed text-[#64748B] dark:text-slate-400">
+                      <p className="kadr-muted-text text-xs leading-relaxed text-[#64748B] dark:text-slate-400">
                         Войдите через Google, чтобы синхронизировать очередь видео, подписи и даты между телефоном и компьютером. Сами видеофайлы остаются в памяти устройства.
                       </p>
                       <button
                         type="button"
                         disabled={signingIn}
                         onClick={() => void signInWithGoogle()}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[#0F172A] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#1E293B] disabled:opacity-60 dark:bg-blue-600 dark:hover:bg-blue-500"
+                        className="kadr-btn-primary inline-flex h-9 items-center gap-1.5 rounded-md px-3.5 text-xs font-semibold transition-colors disabled:opacity-60"
                       >
                         <LogIn className="h-3.5 w-3.5" />
                         {signingIn ? 'Входим...' : 'Войти через Google'}
@@ -270,7 +291,7 @@ export function OwnerSettingsModal({
               </div>
 
               {/* Social Networks Manager */}
-              <div className="border-t border-[#E4E7EC] pt-4 dark:border-slate-800">
+              <div className="kadr-divider border-t pt-4">
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-[#475569] dark:text-slate-300">
                     Соцсети и паблики ({networks.length}/{MAX_SOCIAL_NETWORKS})
@@ -283,9 +304,9 @@ export function OwnerSettingsModal({
                     {networks.map((net) => (
                       <span
                         key={net.id}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-[#CBD5E1] bg-[#F8FAFC] py-1 pr-1.5 pl-2.5 text-xs font-semibold text-[#0F172A] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                        className="kadr-subsurface inline-flex items-center gap-1.5 rounded-md border py-1 pr-1.5 pl-2.5 text-xs font-semibold"
                       >
-                        <span className="font-mono text-[10px] text-[#64748B] dark:text-slate-400">
+                        <span className="kadr-muted-text font-mono text-[10px]">
                           {net.shortLabel}
                         </span>
                         <span>{net.label}</span>
@@ -302,7 +323,7 @@ export function OwnerSettingsModal({
                     ))}
                   </div>
                 ) : (
-                  <p className="rounded-md border border-dashed border-[#CBD5E1] bg-[#F8FAFC] px-3 py-2 text-xs text-[#64748B] dark:border-slate-700 dark:bg-slate-950/60 dark:text-slate-400">
+                  <p className="kadr-subsurface rounded-md border border-dashed px-3 py-2 text-xs text-[#64748B] dark:text-slate-400">
                     Пока ни одной соцсети не выбрано — добавьте базовую или создайте свою ниже.
                   </p>
                 )}
@@ -310,7 +331,7 @@ export function OwnerSettingsModal({
                 {/* Preset quick-add */}
                 {availablePresets.length > 0 && (
                   <div className="mt-3">
-                    <span className="mb-1.5 block text-[11px] font-medium text-[#64748B] dark:text-slate-400">
+                    <span className="kadr-muted-text mb-1.5 block text-[11px] font-medium text-[#64748B] dark:text-slate-400">
                       Добавить из базовых:
                     </span>
                     <div className="flex flex-wrap gap-1.5">
@@ -319,7 +340,7 @@ export function OwnerSettingsModal({
                           key={preset.id}
                           type="button"
                           onClick={() => handleAddPreset(preset)}
-                          className="inline-flex h-7 items-center gap-1 rounded-md border border-[#E4E7EC] bg-white px-2 text-xs font-medium text-[#334155] transition-colors hover:border-[#1D4ED8] hover:text-[#1D4ED8] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-blue-500 dark:hover:text-blue-400"
+                          className="kadr-control inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-xs font-medium transition-colors"
                         >
                           <Plus className="h-3 w-3" />
                           {preset.label}
@@ -330,7 +351,7 @@ export function OwnerSettingsModal({
                 )}
 
                 {/* Add custom social network */}
-                <div className="mt-3 space-y-2 rounded-lg border border-[#E4E7EC] bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-950/60">
+                <div className="kadr-subsurface mt-3 space-y-2 rounded-lg border p-3">
                   <span className="block text-[11px] font-medium text-[#475569] dark:text-slate-300">
                     Добавить свою соцсеть:
                   </span>
@@ -347,7 +368,7 @@ export function OwnerSettingsModal({
                       }}
                       maxLength={32}
                       placeholder="Например: Threads, Канал 2"
-                      className="h-9 min-w-0 flex-1 rounded-md border border-[#CBD5E1] bg-white px-2.5 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
+                      className="kadr-control h-9 min-w-0 flex-1 rounded-md border px-2.5 text-xs placeholder:text-[#94A3B8] focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:placeholder:text-slate-500"
                     />
                     <input
                       type="text"
@@ -362,28 +383,28 @@ export function OwnerSettingsModal({
                       maxLength={6}
                       placeholder="Код"
                       title="Короткое обозначение для бейджа (необязательно)"
-                      className="h-9 w-16 shrink-0 rounded-md border border-[#CBD5E1] bg-white px-2 text-center font-mono text-xs text-[#0F172A] uppercase placeholder:text-[#94A3B8] placeholder:normal-case focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
+                      className="kadr-control h-9 w-16 shrink-0 rounded-md border px-2 text-center font-mono text-xs uppercase placeholder:text-[#94A3B8] placeholder:normal-case focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:placeholder:text-slate-500"
                     />
                     <button
                       type="button"
                       onClick={handleAddCustomNetwork}
-                      className="inline-flex h-9 shrink-0 items-center justify-center rounded-md bg-[#0F172A] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#1E293B] dark:bg-blue-600 dark:hover:bg-blue-500"
+                      className="kadr-btn-primary inline-flex h-9 shrink-0 items-center justify-center rounded-md px-3 text-xs font-semibold transition-colors"
                     >
                       <Plus className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 </div>
-                <p className="mt-1.5 text-[11px] text-[#64748B] dark:text-slate-400">
+                <p className="kadr-muted-text mt-1.5 text-[11px] text-[#64748B] dark:text-slate-400">
                   Убранные соцсети исчезают из вкладок, фильтров и карточек, но уже сохранённые отметки не удаляются.
                 </p>
               </div>
 
               {/* Appearance / Theme */}
-              <div className="border-t border-[#E4E7EC] pt-4 dark:border-slate-800">
+              <div className="kadr-divider border-t pt-4">
                 <span className="mb-2 block text-xs font-medium text-[#475569] dark:text-slate-300">
                   Оформление
                 </span>
-                <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#F1F5F9] p-1 dark:bg-slate-800">
+                <div className="kadr-segmented grid grid-cols-3 gap-1.5 rounded-lg border p-1">
                   {THEME_OPTIONS.map((option) => {
                     const Icon = option.icon;
                     const active = settings.theme === option.id;
@@ -392,14 +413,14 @@ export function OwnerSettingsModal({
                         key={option.id}
                         type="button"
                         onClick={() => onThemeChange(option.id)}
-                        className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                        className={`inline-flex min-w-0 flex-col items-center justify-center gap-1 rounded-md px-2.5 py-2 text-[11px] font-semibold leading-tight transition-colors sm:h-9 sm:flex-row sm:gap-1.5 sm:px-3 sm:py-0 sm:text-xs ${
                           active
-                            ? 'bg-white text-[#0F172A] shadow-sm dark:bg-slate-950 dark:text-slate-100'
-                            : 'text-[#475569] hover:text-[#0F172A] dark:text-slate-400 dark:hover:text-slate-100'
+                            ? 'kadr-segmented-active'
+                            : 'text-[#475569] hover:bg-black/5 hover:text-[#0F172A] dark:text-slate-300 dark:hover:bg-white/10 dark:hover:text-slate-100'
                         }`}
                       >
                         <Icon className="h-3.5 w-3.5 shrink-0" />
-                        {option.label}
+                        <span className="truncate">{option.label}</span>
                       </button>
                     );
                   })}
@@ -407,7 +428,7 @@ export function OwnerSettingsModal({
               </div>
 
               {/* PWA Install */}
-              <div className="border-t border-[#E4E7EC] pt-4 dark:border-slate-800">
+              <div className="kadr-divider border-t pt-4">
                 <span className="mb-2 block text-xs font-medium text-[#475569] dark:text-slate-300">
                   Приложение на телефон
                 </span>
@@ -415,7 +436,7 @@ export function OwnerSettingsModal({
               </div>
 
               {/* Owner PIN */}
-              <div className="border-t border-[#E4E7EC] pt-4 dark:border-slate-800">
+              <div className="kadr-divider border-t pt-4">
                 <label
                   htmlFor="owner-new-pin"
                   className="mb-1.5 block text-xs font-medium text-[#475569] dark:text-slate-300"
@@ -430,10 +451,10 @@ export function OwnerSettingsModal({
                   value={newPin}
                   onChange={(e) => setNewPin(e.target.value)}
                   placeholder="Минимум 4 символа"
-                  className="h-10 w-full rounded-md border border-[#CBD5E1] bg-white px-3 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
+                  className="kadr-control h-10 w-full rounded-md border px-3 text-sm placeholder:text-[#94A3B8] focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:placeholder:text-slate-500"
                 />
-                <p className="mt-1.5 text-xs text-[#64748B] dark:text-slate-400">
-                  Код хранится в виде SHA-256 хеша в этом браузере.
+                <p className="kadr-muted-text mt-1.5 text-xs text-[#64748B] dark:text-slate-400">
+                  Локальная блокировка интерфейса в этом браузере (PBKDF2-SHA256 с солью).
                 </p>
 
                 {settings.ownerPinHash && (
@@ -441,7 +462,7 @@ export function OwnerSettingsModal({
                     <button
                       type="button"
                       onClick={handleLockNow}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-md border border-[#E4E7EC] bg-[#F8FAFC] px-3 text-xs font-medium text-[#0F172A] hover:bg-[#F1F5F9] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                      className="kadr-control inline-flex h-9 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors"
                     >
                       <Lock className="h-3.5 w-3.5" />
                       Заблокировать сейчас
@@ -464,17 +485,17 @@ export function OwnerSettingsModal({
               )}
             </div>
 
-            <div className="flex items-center justify-end gap-2.5 border-t border-[#E4E7EC] bg-[#F8FAFC] px-6 py-4 dark:border-slate-800 dark:bg-slate-950/50">
+            <div className="kadr-modal-band kadr-divider flex items-center justify-end gap-2.5 border-t px-4 py-4 sm:px-6">
               <button
                 type="button"
                 onClick={onClose}
-                className="h-10 rounded-md border border-[#E4E7EC] bg-white px-4 text-sm font-medium text-[#334155] hover:bg-[#F1F5F9] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                className="kadr-control h-10 rounded-md border px-4 text-sm font-medium transition-colors"
               >
                 Отмена
               </button>
               <button
                 type="submit"
-                className="h-10 rounded-md bg-[#1D4ED8] px-4 text-sm font-semibold text-white hover:bg-[#1E40AF] dark:bg-blue-600 dark:hover:bg-blue-500"
+                className="kadr-btn-primary h-10 rounded-md px-4 text-sm font-semibold"
               >
                 Сохранить
               </button>

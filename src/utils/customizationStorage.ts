@@ -1,6 +1,7 @@
 import type {
   AccentColorId,
   CustomizationSettings,
+  GlassEffectSettings,
   LayoutBlockId,
   StylePresetId,
 } from '../types/customization';
@@ -8,6 +9,8 @@ import {
   ACCENT_COLORS,
   DEFAULT_BLOCK_ORDER,
   DEFAULT_CUSTOMIZATION,
+  DEFAULT_GLASS_EFFECT,
+  DEFAULT_MATTE_EFFECT,
   DEFAULT_TAB_ORDER,
   STYLE_PRESETS,
 } from '../types/customization';
@@ -54,6 +57,23 @@ function normalizeHidden<T extends string>(raw: unknown, validSet: Set<string>, 
   return out;
 }
 
+function normalizeGlassEffect(
+  raw: unknown,
+  fallback: GlassEffectSettings,
+): GlassEffectSettings {
+  if (!raw || typeof raw !== 'object') return { ...fallback };
+  const obj = raw as { transparency?: unknown; blur?: unknown };
+  const transparency =
+    typeof obj.transparency === 'number' && Number.isFinite(obj.transparency)
+      ? Math.min(85, Math.max(10, Math.round(obj.transparency)))
+      : fallback.transparency;
+  const blur =
+    typeof obj.blur === 'number' && Number.isFinite(obj.blur)
+      ? Math.min(28, Math.max(0, Math.round(obj.blur)))
+      : fallback.blur;
+  return { transparency, blur };
+}
+
 export function loadCustomization(): CustomizationSettings {
   try {
     const raw = localStorage.getItem(CUSTOMIZATION_KEY);
@@ -87,6 +107,8 @@ export function loadCustomization(): CustomizationSettings {
       autoSeasonEnabled: Boolean(parsed.autoSeasonEnabled),
       autoNewYearEnabled: Boolean(parsed.autoNewYearEnabled),
       autoHalloweenEnabled: Boolean(parsed.autoHalloweenEnabled),
+      glassEffect: normalizeGlassEffect(parsed.glassEffect, DEFAULT_GLASS_EFFECT),
+      matteEffect: normalizeGlassEffect(parsed.matteEffect, DEFAULT_MATTE_EFFECT),
       blockOrder,
       hiddenBlocks,
       tabOrder,

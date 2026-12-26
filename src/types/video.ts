@@ -39,6 +39,12 @@ export interface VideoItem {
   publishedAt: string | null; // ISO string or null
   publishedPlatforms?: PlatformPublishMap;
   publicUrl?: string;
+  uploaderName?: string;
+  chunkCount?: number;
+}
+
+export function getVideoStorageKey(videoId: string, groupId?: string | null): string {
+  return groupId ? `group_${groupId}_${videoId}` : videoId;
 }
 
 export interface PublishedHistoryItem {
@@ -113,3 +119,104 @@ export const TAB_LABELS: Record<HubTab, string> = {
   all: 'Все видео',
   history: 'История',
 };
+
+export interface UserHandleProfile {
+  uid: string;
+  handle: string;
+  handleLower: string;
+  displayName: string;
+}
+
+export interface GroupPermissions {
+  canUpload: boolean;
+  canDownload: boolean;
+  canMarkStatus: boolean;
+  canEdit: boolean;
+  canDelete: boolean;
+  canInvite: boolean;
+}
+
+export const FULL_OWNER_PERMISSIONS: GroupPermissions = {
+  canUpload: true,
+  canDownload: true,
+  canMarkStatus: true,
+  canEdit: true,
+  canDelete: true,
+  canInvite: true,
+};
+
+export const DEFAULT_MEMBER_PERMISSIONS: GroupPermissions = {
+  canUpload: true,
+  canDownload: true,
+  canMarkStatus: true,
+  canEdit: false,
+  canDelete: false,
+  canInvite: false,
+};
+
+export interface VideoGroup {
+  id: string;
+  name: string;
+  ownerId: string;
+  ownerName: string;
+  kdfSalt: string;
+  keyCheck: string;
+  createdAtMs: number;
+}
+
+export interface GroupRef {
+  groupId: string;
+  name: string;
+  role: 'owner' | 'member';
+  ownerId: string;
+}
+
+export interface GroupMember {
+  uid: string;
+  displayName: string;
+  handle: string;
+  role: 'owner' | 'member';
+  permissions: GroupPermissions;
+  inviteId?: string;
+}
+
+export interface GroupInvite {
+  id: string;
+  groupId: string;
+  groupName: string;
+  groupOwnerId: string;
+  fromUid: string;
+  fromName: string;
+  fromHandle: string;
+  toUid: string;
+  toHandle: string;
+  kdfSalt: string;
+  keyCheck: string;
+  permissions: GroupPermissions;
+  status: 'pending' | 'accepted' | 'declined';
+}
+
+export interface EncryptedGroupVideoMeta {
+  title: string;
+  caption: string;
+  sourceType: VideoSourceType;
+  videoUrl?: string;
+  fileName?: string;
+  fileSize?: number;
+  mimeType?: string;
+  durationSec?: number;
+  contentHash?: string;
+  thumbnailDataUrl?: string;
+  platform: VideoPlatform;
+  tags: string[];
+  addedAt: string;
+  chunkCount?: number;
+  uploaderName?: string;
+}
+
+export interface EncryptedGroupPublishState {
+  status: VideoStatus;
+  publishedAt: string | null;
+  publishedPlatforms: PlatformPublishMap;
+}
+

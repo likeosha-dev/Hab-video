@@ -1,22 +1,24 @@
+const RU_DATE_FORMATTER = new Intl.DateTimeFormat('ru-RU', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+});
+
+const RU_TIME_FORMATTER = new Intl.DateTimeFormat('ru-RU', {
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
 export function formatDateRu(iso: string | null | undefined, includeTime = true): string {
   if (!iso) return '—';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '—';
 
-  const dayMonthYear = new Intl.DateTimeFormat('ru-RU', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  }).format(date);
+  const dayMonthYear = RU_DATE_FORMATTER.format(date);
 
   if (!includeTime) return dayMonthYear;
 
-  const time = new Intl.DateTimeFormat('ru-RU', {
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(date);
-
-  return `${dayMonthYear}, ${time}`;
+  return `${dayMonthYear}, ${RU_TIME_FORMATTER.format(date)}`;
 }
 
 export function formatRelativeAgeRu(iso: string): string {
@@ -383,7 +385,7 @@ async function captureFrameFromVideoSource(
 ): Promise<{ durationSec?: number; thumbnailDataUrl?: string }> {
   return new Promise((resolve) => {
     const video = document.createElement('video');
-    video.preload = 'auto';
+    video.preload = 'metadata';
     video.muted = true;
     video.playsInline = true;
     if (options.crossOrigin) {
@@ -493,6 +495,40 @@ export async function captureThumbnailFromUrl(url: string): Promise<string | und
   if (!isSafeHttpUrl(url)) return undefined;
   const result = await captureFrameFromVideoSource(url, { crossOrigin: true });
   return result.thumbnailDataUrl;
+}
+
+export async function compactThumbnailDataUrl(
+  dataUrl?: string,
+  maxWidth = 320,
+  quality = 0.62,
+): Promise<string | undefined> {
+  if (!dataUrl || !dataUrl.startsWith('data:image/')) return undefined;
+  if (dataUrl.length <= 36000) return dataUrl;
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(dataUrl.slice(0, 48000));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        const compressed = canvas.toDataURL('image/jpeg', quality);
+        resolve(compressed.length <= 60000 ? compressed : undefined);
+      } catch {
+        resolve(undefined);
+      }
+    };
+    img.onerror = () => resolve(undefined);
+    img.src = dataUrl;
+  });
 }
 
 export function generateId(): string {

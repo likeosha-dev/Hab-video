@@ -10,8 +10,11 @@ interface StoredThumbnail {
   v: number;
 }
 
+let cachedDbPromise: Promise<IDBDatabase> | null = null;
+
 function openVideoDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (cachedDbPromise) return cachedDbPromise;
+  cachedDbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
     request.onupgradeneeded = () => {
       const db = request.result;
@@ -22,10 +25,23 @@ function openVideoDb(): Promise<IDBDatabase> {
         db.createObjectStore(THUMB_STORE);
       }
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () =>
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => {
+        db.close();
+        cachedDbPromise = null;
+      };
+      db.onclose = () => {
+        cachedDbPromise = null;
+      };
+      resolve(db);
+    };
+    request.onerror = () => {
+      cachedDbPromise = null;
       reject(request.error ?? new Error('Не удалось открыть локальное хранилище видео'));
+    };
   });
+  return cachedDbPromise;
 }
 
 export async function saveVideoBlob(id: string, blob: Blob): Promise<void> {
@@ -34,14 +50,8 @@ export async function saveVideoBlob(id: string, blob: Blob): Promise<void> {
     const tx = db.transaction(STORE_NAME, 'readwrite');
     const store = tx.objectStore(STORE_NAME);
     store.put(blob, id);
-    tx.oncomplete = () => {
-      db.close();
-      resolve();
-    };
-    tx.onerror = () => {
-      db.close();
-      reject(tx.error ?? new Error('Не удалось сохранить видеофайл'));
-    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Не удалось сохранить видеофайл'));
   });
 }
 
@@ -51,14 +61,8 @@ export async function getVideoBlob(id: string): Promise<Blob | null> {
     const tx = db.transaction(STORE_NAME, 'readonly');
     const store = tx.objectStore(STORE_NAME);
     const request = store.get(id);
-    request.onsuccess = () => {
-      db.close();
-      resolve((request.result as Blob | undefined) ?? null);
-    };
-    request.onerror = () => {
-      db.close();
-      reject(request.error ?? new Error('Не удалось загрузить видеофайл'));
-    };
+    request.onsuccess = () => resolve((request.result as Blob | undefined) ?? null);
+    request.onerror = () => reject(request.error ?? new Error('Не удалось загрузить видеофайл'));
   });
 }
 
@@ -69,14 +73,8 @@ export async function saveVideoThumbnail(id: string, dataUrl: string): Promise<v
     const store = tx.objectStore(THUMB_STORE);
     const entry: StoredThumbnail = { dataUrl, v: THUMBNAIL_VERSION };
     store.put(entry, id);
-    tx.oncomplete = () => {
-      db.close();
-      resolve();
-    };
-    tx.onerror = () => {
-      db.close();
-      reject(tx.error ?? new Error('Не удалось сохранить обложку видео'));
-    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Не удалось сохранить обложку видео'));
   });
 }
 
@@ -87,7 +85,6 @@ export async function getVideoThumbnail(id: string): Promise<StoredThumbnail | n
     const store = tx.objectStore(THUMB_STORE);
     const request = store.get(id);
     request.onsuccess = () => {
-      db.close();
       const val = request.result as StoredThumbnail | string | undefined;
       if (!val) {
         resolve(null);
@@ -99,10 +96,7 @@ export async function getVideoThumbnail(id: string): Promise<StoredThumbnail | n
       }
       resolve(val);
     };
-    request.onerror = () => {
-      db.close();
-      reject(request.error ?? new Error('Не удалось загрузить обложку видео'));
-    };
+    request.onerror = () => reject(request.error ?? new Error('Не удалось загрузить обложку видео'));
   });
 }
 
@@ -112,13 +106,29 @@ export async function deleteVideoBlob(id: string): Promise<void> {
     const tx = db.transaction([STORE_NAME, THUMB_STORE], 'readwrite');
     tx.objectStore(STORE_NAME).delete(id);
     tx.objectStore(THUMB_STORE).delete(id);
-    tx.oncomplete = () => {
-      db.close();
-      resolve();
-    };
-    tx.onerror = () => {
-      db.close();
-      reject(tx.error ?? new Error('Не удалось удалить видеофайл'));
-    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Не удалось удалить видеофайл'));
+  });
+}
+
+export async function purgeGroupVideoCaches(groupId?: string): Promise<void> {
+  const prefix = groupId ? `group_${groupId}_` : 'group_';
+  const db = await openVideoDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction([STORE_NAME, THUMB_STORE], 'readwrite');
+    for (const storeName of [STORE_NAME, THUMB_STORE]) {
+      const store = tx.objectStore(storeName);
+      const req = store.openCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) return;
+        if (typeof cursor.key === 'string' && cursor.key.startsWith(prefix)) {
+          cursor.delete();
+        }
+        cursor.continue();
+      };
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Не удалось очистить кэш группы'));
   });
 }

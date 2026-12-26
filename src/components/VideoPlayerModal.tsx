@@ -6,12 +6,14 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Lock,
   Pencil,
   Send,
   Shuffle,
   Trash2,
   X,
 } from 'lucide-react';
+import { downloadGroupVideoBlob } from '../lib/groupSync';
 import type { SocialNetwork, VideoItem, VideoPlatform } from '../types/video';
 import { getVideoBlob } from '../utils/videoDb';
 import {
@@ -29,6 +31,13 @@ interface VideoPlayerModalProps {
   video: VideoItem | null;
   networks: SocialNetwork[];
   canEdit: boolean;
+  canMarkStatus?: boolean;
+  canEditMeta?: boolean;
+  canDeleteVideo?: boolean;
+  canDownload?: boolean;
+  storageKey?: string;
+  groupId?: string | null;
+  groupKey?: CryptoKey | null;
   onClose: () => void;
   onPublish: (video: VideoItem) => void;
   onTogglePlatform: (video: VideoItem, platform: VideoPlatform) => void;
@@ -41,6 +50,13 @@ export function VideoPlayerModal({
   video,
   networks,
   canEdit,
+  canMarkStatus,
+  canEditMeta,
+  canDeleteVideo,
+  canDownload = true,
+  storageKey,
+  groupId,
+  groupKey,
   onClose,
   onPublish,
   onTogglePlatform,
@@ -50,43 +66,81 @@ export function VideoPlayerModal({
 }: VideoPlayerModalProps) {
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [isLoadingBlob, setIsLoadingBlob] = useState(false);
-  const [blobError, setBlobError] = useState(false);
+  const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
+  const [blobError, setBlobError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+
+  const canMark = canMarkStatus ?? canEdit;
+  const canModify = canEditMeta ?? canEdit;
+  const canRemove = canDeleteVideo ?? canEdit;
+  const effectiveStorageKey = storageKey || video?.id || '';
 
   useEffect(() => {
     if (!video || video.sourceType !== 'file') {
       setBlobUrl(null);
-      setBlobError(false);
+      setBlobError(null);
+      setDownloadProgress(null);
       return;
     }
 
     let active = true;
     let objectUrl: string | null = null;
     setIsLoadingBlob(true);
-    setBlobError(false);
+    setBlobError(null);
+    setDownloadProgress(null);
 
-    getVideoBlob(video.id)
+    const loadMedia = async () => {
+      const localBlob = !groupId || canDownload ? await getVideoBlob(effectiveStorageKey) : null;
+      if (localBlob) return localBlob;
+
+      if (groupId && groupKey && (video.chunkCount ?? 0) > 0) {
+        return downloadGroupVideoBlob({
+          groupId,
+          videoId: video.id,
+          key: groupKey,
+          mimeType: video.mimeType,
+          expectedChunkCount: video.chunkCount,
+          cacheLocally: canDownload,
+          onProgress: (pct) => {
+            if (active) setDownloadProgress(pct);
+          },
+        });
+      }
+
+      return null;
+    };
+
+    loadMedia()
       .then((blob) => {
         if (!active) return;
         if (!blob) {
-          setBlobError(true);
+          setBlobError('Не удалось загрузить локальный файл из памяти браузера.');
           return;
         }
         objectUrl = URL.createObjectURL(blob);
         setBlobUrl(objectUrl);
       })
-      .catch(() => {
-        if (active) setBlobError(true);
+      .catch((err) => {
+        if (active) {
+          setBlobError(
+            err instanceof Error
+              ? err.message
+              : 'Не удалось расшифровать или загрузить видеофайл.',
+          );
+        }
       })
       .finally(() => {
-        if (active) setIsLoadingBlob(false);
+        if (active) {
+          setIsLoadingBlob(false);
+          setDownloadProgress(null);
+        }
       });
 
     return () => {
       active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [video]);
+  }, [video, effectiveStorageKey, groupId, groupKey, canDownload]);
 
   if (!video) return null;
 
@@ -105,53 +159,96 @@ export function VideoPlayerModal({
   };
 
   const handleDownloadFile = async () => {
-    const blob = await getVideoBlob(video.id);
+    if (!canDownload) return;
+    let blob = await getVideoBlob(effectiveStorageKey);
+    if (!blob && groupId && groupKey && (video.chunkCount ?? 0) > 0) {
+      setIsLoadingBlob(true);
+      try {
+        blob = await downloadGroupVideoBlob({
+          groupId,
+          videoId: video.id,
+          key: groupKey,
+          mimeType: video.mimeType,
+          expectedChunkCount: video.chunkCount,
+          cacheLocally: canDownload,
+          onProgress: setDownloadProgress,
+        });
+      } catch (err) {
+        setBlobError(err instanceof Error ? err.message : 'Не удалось скачать видео из группы.');
+        return;
+      } finally {
+        setIsLoadingBlob(false);
+        setDownloadProgress(null);
+      }
+    }
     if (!blob) {
-      setBlobError(true);
+      setBlobError('Файл видео не найден.');
       return;
     }
-    triggerBlobDownload(blob, video.fileName || `${video.title}.mp4`);
+    const safeDownloadName = (video.fileName || `${video.title}.mp4`).replace(
+      /[\\/:*?"<>|\u0000-\u001f]/g,
+      '_',
+    );
+    triggerBlobDownload(blob, safeDownloadName || 'video.mp4');
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px] dark:bg-black/75"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 px-3 pt-3 pb-20 sm:px-4 sm:pt-4 sm:pb-20 dark:bg-black/70"
       role="dialog"
       aria-modal="true"
       aria-labelledby="player-modal-title"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-[#E4E7EC] bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+        className="kadr-modal flex max-h-[calc(100dvh-6rem)] w-full max-w-3xl flex-col overflow-hidden rounded-xl border shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="relative aspect-video w-full shrink-0 bg-[#0B1120]">
           {video.sourceType === 'file' ? (
             isLoadingBlob ? (
-              <div className="flex h-full items-center justify-center text-sm text-slate-300">
-                Загрузка видео...
+              <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center text-sm text-slate-300">
+                <span>
+                  {downloadProgress !== null
+                    ? `Расшифровка и загрузка из группы... ${downloadProgress}%`
+                    : 'Загрузка видео...'}
+                </span>
+                {downloadProgress !== null && (
+                  <div className="h-1.5 w-48 overflow-hidden rounded-full bg-slate-800">
+                    <div
+                      className="h-full bg-blue-500 transition-all duration-150"
+                      style={{ width: `${downloadProgress}%` }}
+                    />
+                  </div>
+                )}
               </div>
             ) : blobUrl ? (
               <video
                 src={blobUrl}
                 controls
+                controlsList={canDownload ? undefined : 'nodownload noplaybackrate'}
+                disablePictureInPicture={!canDownload}
+                onContextMenu={(e) => {
+                  if (!canDownload) e.preventDefault();
+                }}
                 autoPlay
                 playsInline
                 className="h-full w-full bg-black object-contain"
               />
             ) : (
               <div className="flex h-full flex-col items-center justify-center px-6 text-center text-sm text-slate-300">
-                <p>
-                  {blobError
-                    ? 'Не удалось загрузить локальный файл из памяти браузера.'
-                    : 'Видеофайл недоступен.'}
-                </p>
+                <p>{blobError || 'Видеофайл недоступен.'}</p>
               </div>
             )
           ) : parsed?.kind === 'direct-video' && parsed.embedUrl ? (
             <video
               src={parsed.embedUrl}
               controls
+              controlsList={canDownload ? undefined : 'nodownload noplaybackrate'}
+              disablePictureInPicture={!canDownload}
+              onContextMenu={(e) => {
+                if (!canDownload) e.preventDefault();
+              }}
               autoPlay
               playsInline
               className="h-full w-full bg-black object-contain"
@@ -161,6 +258,7 @@ export function VideoPlayerModal({
               src={parsed.embedUrl}
               title={video.title}
               className="h-full w-full border-0"
+              referrerPolicy="strict-origin-when-cross-origin"
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
               allowFullScreen
             />
@@ -193,18 +291,26 @@ export function VideoPlayerModal({
           </button>
         </div>
 
-        <div className="overflow-y-auto px-6 py-5">
+        <div className="overflow-y-auto px-4 py-5 sm:px-6">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
-            <span className="text-[#64748B] tabular-nums dark:text-slate-400">
+            <span className="kadr-muted-text text-[#64748B] tabular-nums dark:text-slate-400">
               Добавлено:{' '}
               <span className="font-mono text-[#334155] dark:text-slate-200">
                 {formatDateRu(video.addedAt)}
               </span>
             </span>
+            {video.uploaderName && (
+              <>
+                <span className="text-[#CBD5E1] dark:text-slate-600" aria-hidden="true">·</span>
+                <span className="kadr-muted-text text-[#64748B] dark:text-slate-400">
+                  От: <span className="font-medium text-[#334155] dark:text-slate-200">{video.uploaderName}</span>
+                </span>
+              </>
+            )}
             {video.fileSize ? (
               <>
                 <span className="text-[#CBD5E1] dark:text-slate-600" aria-hidden="true">·</span>
-                <span className="font-mono text-[#64748B] tabular-nums dark:text-slate-400">
+                <span className="kadr-muted-text font-mono text-[#64748B] tabular-nums dark:text-slate-400">
                   {formatFileSize(video.fileSize)}
                 </span>
               </>
@@ -224,10 +330,10 @@ export function VideoPlayerModal({
                   <button
                     key={net.id}
                     type="button"
-                    disabled={!canEdit}
+                    disabled={!canMark}
                     onClick={() => onTogglePlatform(video, net.id)}
                     title={
-                      canEdit
+                      canMark
                         ? done
                           ? `Снять отметку для ${net.label}`
                           : `Отметить выложенным в ${net.label}`
@@ -236,8 +342,8 @@ export function VideoPlayerModal({
                     className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
                       done
                         ? 'border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D] dark:border-emerald-900/70 dark:bg-emerald-950/35 dark:text-emerald-300'
-                        : 'border-[#E4E7EC] bg-[#F8FAFC] text-[#475569] dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300'
-                    } ${canEdit ? 'hover:opacity-85' : 'cursor-default'}`}
+                        : 'kadr-control'
+                    } ${canMark ? 'hover:opacity-90' : 'cursor-default'}`}
                   >
                     <span className="inline-flex items-center gap-1.5 font-semibold truncate">
                       {done ? (
@@ -261,13 +367,13 @@ export function VideoPlayerModal({
           )}
 
           {video.caption && (
-            <div className="mt-4 rounded-lg border border-[#E4E7EC] bg-[#F8FAFC] p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+            <div className="kadr-subsurface mt-4 rounded-lg border p-3.5">
               <div className="mb-1.5 flex items-center justify-between">
-                <span className="text-xs font-medium text-[#64748B] dark:text-slate-400">Текст поста</span>
+                <span className="kadr-muted-text text-xs font-medium text-[#64748B] dark:text-slate-400">Текст поста</span>
                 <button
                   type="button"
                   onClick={handleCopy}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-[#1D4ED8] hover:text-[#1E40AF] dark:text-blue-400 dark:hover:text-blue-300"
+                  className="kadr-accent-text inline-flex items-center gap-1 text-xs font-medium text-[#1D4ED8] hover:text-[#1E40AF] dark:text-blue-400 dark:hover:text-blue-300"
                 >
                   {copied ? (
                     <>
@@ -289,31 +395,40 @@ export function VideoPlayerModal({
           )}
 
           {video.tags.length > 0 && (
-            <p className="mt-3 text-xs text-[#64748B] dark:text-slate-400">{video.tags.join(' · ')}</p>
+            <p className="kadr-muted-text mt-3 text-xs text-[#64748B] dark:text-slate-400">{video.tags.join(' · ')}</p>
           )}
 
-          <div className="mt-5 flex flex-wrap items-center justify-between gap-2.5 border-t border-[#E4E7EC] pt-4 dark:border-slate-800">
+          <div className="kadr-divider mt-5 flex flex-wrap items-center justify-between gap-2.5 border-t pt-4">
             <div className="flex flex-wrap items-center gap-2">
-              {video.sourceType === 'file' && !blobError && (
+              {video.sourceType === 'file' && canDownload && !blobError && (
                 <button
                   type="button"
                   onClick={() => void handleDownloadFile()}
                   disabled={isLoadingBlob}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-md border border-[#E4E7EC] bg-white px-3 text-xs font-medium text-[#334155] transition-colors hover:bg-[#F8FAFC] disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  className="kadr-control inline-flex h-9 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors disabled:opacity-60"
                 >
                   <Download className="h-3.5 w-3.5" />
                   Скачать
                 </button>
               )}
-              {video.sourceType === 'url' && video.videoUrl && isSafeHttpUrl(video.videoUrl) && (
+              {video.sourceType === 'file' && !canDownload && (
+                <span className="kadr-subsurface inline-flex h-9 items-center gap-1.5 rounded-md border px-3 text-xs text-[#64748B] dark:text-slate-400">
+                  <Lock className="h-3.5 w-3.5" />
+                  Скачивание отключено создателем
+                </span>
+              )}
+              {video.sourceType === 'url' &&
+                video.videoUrl &&
+                isSafeHttpUrl(video.videoUrl) &&
+                (canDownload || parsed?.kind !== 'direct-video') && (
                 <a
                   href={video.videoUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  download={parsed?.kind === 'direct-video' ? true : undefined}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-md border border-[#E4E7EC] bg-white px-3 text-xs font-medium text-[#334155] transition-colors hover:bg-[#F8FAFC] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  download={canDownload && parsed?.kind === 'direct-video' ? true : undefined}
+                  className="kadr-control inline-flex h-9 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors"
                 >
-                  {parsed?.kind === 'direct-video' ? (
+                  {canDownload && parsed?.kind === 'direct-video' ? (
                     <>
                       <Download className="h-3.5 w-3.5" />
                       Скачать
@@ -330,7 +445,7 @@ export function VideoPlayerModal({
                 <button
                   type="button"
                   onClick={onPickRandomUnpublished}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-md border border-[#E4E7EC] bg-white px-3 text-xs font-medium text-[#334155] transition-colors hover:bg-[#F8FAFC] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  className="kadr-control inline-flex h-9 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors"
                 >
                   <Shuffle className="h-3.5 w-3.5" />
                   Другой
@@ -338,43 +453,49 @@ export function VideoPlayerModal({
               )}
             </div>
 
-            {canEdit && (
+            {(canMark || canModify || canRemove) && (
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onPublish(video);
-                  }}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[#1D4ED8] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#1E40AF] dark:bg-blue-600 dark:hover:bg-blue-500"
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  {allPublished ? 'Статус' : anyPublished ? 'Довыложить' : 'Выложить'}
-                </button>
+                {canMark && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onPublish(video);
+                    }}
+                    className="kadr-btn-primary inline-flex h-9 items-center gap-1.5 rounded-md px-3.5 text-xs font-semibold transition-colors"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    {allPublished ? 'Статус' : anyPublished ? 'Довыложить' : 'Выложить'}
+                  </button>
+                )}
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onEdit(video);
-                  }}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-md border border-[#E4E7EC] bg-white px-3 text-xs font-medium text-[#334155] transition-colors hover:bg-[#F8FAFC] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                  Изменить
-                </button>
+                {canModify && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onEdit(video);
+                    }}
+                    className="kadr-control inline-flex h-9 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    Изменить
+                  </button>
+                )}
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onDelete(video);
-                  }}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-md border border-[#FECACA] bg-white px-3 text-xs font-medium text-[#DC2626] transition-colors hover:bg-[#FEF2F2] dark:border-red-900 dark:bg-slate-900 dark:text-red-400 dark:hover:bg-red-950/60"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Удалить
-                </button>
+                {canRemove && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onDelete(video);
+                    }}
+                    className="kadr-control inline-flex h-9 items-center gap-1.5 rounded-md border border-[#FECACA]/80 px-3 text-xs font-medium text-[#DC2626] transition-colors hover:bg-[#FEF2F2] dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950/60"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Удалить
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -383,3 +504,4 @@ export function VideoPlayerModal({
     </div>
   );
 }
+
