@@ -7,8 +7,10 @@ import {
   type ReactNode,
 } from 'react';
 import {
+  getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -27,6 +29,28 @@ interface FirebaseContextValue {
 
 const FirebaseContext = createContext<FirebaseContextValue | null>(null);
 
+function formatAuthErrorMessage(err: unknown): string {
+  const code = (err as { code?: string })?.code;
+  const host = typeof window !== 'undefined' ? window.location.hostname : '';
+
+  if (code === 'auth/unauthorized-domain') {
+    return `Домен ${host || 'сайта'} не добавлен в Firebase (Authentication → Settings → Authorized domains).`;
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Нет соединения с сервером входа Google. Проверьте интернет или VPN.';
+  }
+  if (code === 'auth/popup-blocked') {
+    return 'Браузер заблокировал окно входа. Разрешите всплывающие окна и попробуйте снова.';
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return 'Вход через Google выключен в настройках Firebase Authentication.';
+  }
+  if (code) {
+    return `Не удалось войти через Google (${code}). Попробуйте ещё раз.`;
+  }
+  return 'Не удалось войти через Google. Попробуйте ещё раз.';
+}
+
 export function FirebaseProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -36,6 +60,16 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let active = true;
+
+    getRedirectResult(auth).catch((err) => {
+      if (!active) return;
+      const code = (err as { code?: string })?.code;
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return;
+      }
+      setAuthError(formatAuthErrorMessage(err));
+    });
+
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
       if (!active) return;
       setUser(nextUser);
@@ -73,11 +107,19 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         return;
       }
-      if (code === 'auth/popup-blocked') {
-        setAuthError('Браузер заблокировал окно входа. Разрешите всплывающие окна и попробуйте снова.');
-        return;
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment'
+      ) {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectErr) {
+          setAuthError(formatAuthErrorMessage(redirectErr));
+          return;
+        }
       }
-      setAuthError('Не удалось войти через Google. Попробуйте ещё раз.');
+      setAuthError(formatAuthErrorMessage(err));
     } finally {
       setSigningIn(false);
     }

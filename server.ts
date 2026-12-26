@@ -7,7 +7,16 @@ import express, { type Request, type Response } from 'express';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = Number(process.env.PORT) || 3000;
+function readCliArg(flag: string): string | undefined {
+  const idx = process.argv.indexOf(flag);
+  if (idx !== -1 && idx + 1 < process.argv.length) {
+    return process.argv[idx + 1];
+  }
+  return undefined;
+}
+
+const PORT = Number(readCliArg('--port') ?? process.env.PORT) || 3000;
+const HOST = readCliArg('--host') ?? '0.0.0.0';
 const IS_PROD = process.env.NODE_ENV === 'production';
 
 async function startServer() {
@@ -29,12 +38,15 @@ async function startServer() {
     res.sendFile(manifestPath);
   });
 
+  let viteClose: (() => Promise<void>) | null = null;
+
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
+    viteClose = () => vite.close();
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
@@ -44,9 +56,30 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, HOST, () => {
     console.log(`Server listening on http://localhost:${PORT}`);
   });
+
+  server.on('error', (err) => {
+    console.error('HTTP server error:', err);
+    process.exit(1);
+  });
+
+  const shutdown = (signal: string) => {
+    console.log(`Received ${signal}, shutting down...`);
+    const finish = () => process.exit(0);
+    server.close(() => {
+      if (viteClose) {
+        void viteClose().finally(finish);
+      } else {
+        finish();
+      }
+    });
+    setTimeout(finish, 3000).unref();
+  };
+
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }
 
 startServer().catch((err) => {
