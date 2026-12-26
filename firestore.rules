@@ -1,0 +1,298 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===== Global Primitives =====
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidOptionalUrl(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (
+        data[field] is string &&
+        data[field].size() <= maxLen &&
+        data[field].matches('^https?://.+')
+      );
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (
+        data[field] is string &&
+        data[field].size() <= maxLen
+      );
+    }
+
+    function isValidOptionalNumber(data, field, minVal, maxVal) {
+      return !(field in data) || data[field] == null || (
+        data[field] is number &&
+        data[field] >= minVal &&
+        data[field] <= maxVal
+      );
+    }
+
+    function isValidTags(tags) {
+      return tags is list &&
+        tags.size() <= 8 &&
+        (tags.size() == 0 || (tags[0] is string && tags[0].size() <= 40));
+    }
+
+    function isValidPublishedPlatforms(data) {
+      return !('publishedPlatforms' in data) || (
+        data.publishedPlatforms is map &&
+        data.publishedPlatforms.keys().hasAll(['telegram', 'vk']) &&
+        data.publishedPlatforms.keys().hasOnly(['telegram', 'vk']) &&
+        (data.publishedPlatforms.telegram == null || (
+          data.publishedPlatforms.telegram is string &&
+          data.publishedPlatforms.telegram.size() >= 10 &&
+          data.publishedPlatforms.telegram.size() <= 40
+        )) &&
+        (data.publishedPlatforms.vk == null || (
+          data.publishedPlatforms.vk is string &&
+          data.publishedPlatforms.vk.size() >= 10 &&
+          data.publishedPlatforms.vk.size() <= 40
+        ))
+      );
+    }
+
+    // ===== Entity Validation Blueprints =====
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid.size() <= 128 && data.uid == userId &&
+        data.uid == request.auth.uid &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidUserSettings(data, userId) {
+      return data.keys().hasAll(['ownerId', 'publicChannelName', 'publicChannelUrl', 'theme', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'publicChannelName', 'publicChannelUrl', 'telegramChannelUrl', 'theme', 'updatedAt']) &&
+        data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.publicChannelName is string && data.publicChannelName.size() <= 100 &&
+        data.publicChannelUrl is string && data.publicChannelUrl.size() <= 300 &&
+        isValidOptionalString(data, 'telegramChannelUrl', 300) &&
+        data.theme is string && data.theme in ['light', 'dark', 'system'] &&
+        data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidVideoRecord(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'title',
+          'caption',
+          'sourceType',
+          'platform',
+          'tags',
+          'status',
+          'addedAt',
+          'publishedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'title',
+          'caption',
+          'sourceType',
+          'videoUrl',
+          'fileName',
+          'fileSize',
+          'mimeType',
+          'durationSec',
+          'contentHash',
+          'platform',
+          'tags',
+          'status',
+          'addedAt',
+          'publishedAt',
+          'publishedPlatforms',
+          'publicUrl',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.caption is string && data.caption.size() <= 2000 &&
+        data.sourceType is string && data.sourceType in ['file', 'url'] &&
+        isValidOptionalUrl(data, 'videoUrl', 1000) &&
+        isValidOptionalString(data, 'fileName', 255) &&
+        isValidOptionalNumber(data, 'fileSize', 0, 5000000000) &&
+        isValidOptionalString(data, 'mimeType', 100) &&
+        isValidOptionalNumber(data, 'durationSec', 0, 86400) &&
+        isValidOptionalString(data, 'contentHash', 128) &&
+        data.platform is string && data.platform in ['telegram', 'vk'] &&
+        isValidTags(data.tags) &&
+        data.status is string && data.status in ['draft', 'published'] &&
+        data.addedAt is string && data.addedAt.size() >= 10 && data.addedAt.size() <= 40 &&
+        (data.publishedAt == null || (data.publishedAt is string && data.publishedAt.size() >= 10 && data.publishedAt.size() <= 40)) &&
+        isValidPublishedPlatforms(data) &&
+        isValidOptionalUrl(data, 'publicUrl', 1000) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidPublishedHistoryRecord(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'title',
+          'sourceType',
+          'publishedPlatforms',
+          'publishedAt',
+          'deletedAt',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'title',
+          'sourceType',
+          'videoUrl',
+          'fileName',
+          'fileSize',
+          'durationSec',
+          'contentHash',
+          'publishedPlatforms',
+          'publishedAt',
+          'deletedAt',
+          'createdAt'
+        ]) &&
+        data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.sourceType is string && data.sourceType in ['file', 'url'] &&
+        isValidOptionalUrl(data, 'videoUrl', 1000) &&
+        isValidOptionalString(data, 'fileName', 255) &&
+        isValidOptionalNumber(data, 'fileSize', 0, 5000000000) &&
+        isValidOptionalNumber(data, 'durationSec', 0, 86400) &&
+        isValidOptionalString(data, 'contentHash', 128) &&
+        isValidPublishedPlatforms(data) &&
+        data.publishedAt is string && data.publishedAt.size() >= 10 && data.publishedAt.size() <= 40 &&
+        data.deletedAt is string && data.deletedAt.size() >= 10 && data.deletedAt.size() <= 40 &&
+        data.createdAt is timestamp;
+    }
+
+    // ===== Parent Profile Document =====
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time;
+      allow update: if isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']);
+      allow delete: if false;
+
+      // ===== User Settings (preferences doc only) =====
+      match /settings/{settingId} {
+        allow get: if isOwner(userId) && settingId == 'preferences';
+        allow list: if false;
+        allow create: if isOwner(userId) &&
+          settingId == 'preferences' &&
+          isValidUserSettings(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isOwner(userId) &&
+          settingId == 'preferences' &&
+          isValidUserSettings(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'publicChannelName',
+            'publicChannelUrl',
+            'telegramChannelUrl',
+            'theme',
+            'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && settingId == 'preferences';
+      }
+
+      // ===== User Videos Queue =====
+      match /videos/{videoId} {
+        allow get: if isOwner(userId) && isValidId(videoId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(videoId) &&
+          isValidVideoRecord(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isOwner(userId) &&
+          isValidId(videoId) &&
+          isValidVideoRecord(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            // Action: publish or revert status
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'publishedAt',
+              'publishedPlatforms',
+              'platform',
+              'updatedAt'
+            ]) ||
+            // Action: edit video metadata
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title',
+              'caption',
+              'sourceType',
+              'videoUrl',
+              'fileName',
+              'fileSize',
+              'mimeType',
+              'durationSec',
+              'contentHash',
+              'platform',
+              'tags',
+              'status',
+              'addedAt',
+              'publishedAt',
+              'publishedPlatforms',
+              'publicUrl',
+              'updatedAt'
+            ])
+          );
+        allow delete: if isOwner(userId) && isValidId(videoId);
+      }
+
+      // ===== Deleted Published Videos Archive =====
+      match /publishedHistory/{historyId} {
+        allow get: if isOwner(userId) && isValidId(historyId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(historyId) &&
+          isValidPublishedHistoryRecord(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(historyId);
+      }
+    }
+  }
+}

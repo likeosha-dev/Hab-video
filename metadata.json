@@ -1,0 +1,6 @@
+{
+  "name": "Кадр — Видеохаб",
+  "description": "Личный хаб для хранения, сортировки и публикации видеороликов в ваш паблик с учётом дат добавления и публикации.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

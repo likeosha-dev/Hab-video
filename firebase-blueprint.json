@@ -1,0 +1,282 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Minimal owner profile document without PII used as the parent gate for private subcollections.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the owner."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Display name shown in the hub header."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated."
+        }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    },
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "Per-user hub preferences synced across devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the settings owner."
+        },
+        "publicChannelName": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Optional display label for the target channel."
+        },
+        "publicChannelUrl": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional VK website URL for quick opening."
+        },
+        "telegramChannelUrl": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional Telegram website URL for quick opening."
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark", "system"],
+          "description": "Preferred UI color theme."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last settings update."
+        }
+      },
+      "required": ["ownerId", "publicChannelName", "publicChannelUrl", "theme", "updatedAt"]
+    },
+    "VideoRecord": {
+      "title": "VideoRecord",
+      "description": "Video metadata item in the user's personal publishing queue. Binary video files and thumbnails remain in local IndexedDB.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the video owner."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140,
+          "description": "Video title."
+        },
+        "caption": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "Post caption text ready to copy when publishing."
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["file", "url"],
+          "description": "Whether the video originates from a local file or external URL."
+        },
+        "videoUrl": {
+          "type": "string",
+          "maxLength": 1000,
+          "pattern": "^https?://.+",
+          "description": "Optional external HTTP(S) URL for link-based videos."
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 255,
+          "description": "Original file name for local videos."
+        },
+        "fileSize": {
+          "type": "number",
+          "description": "File size in bytes for local videos."
+        },
+        "mimeType": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "MIME type of the local video file."
+        },
+        "durationSec": {
+          "type": "number",
+          "description": "Video duration in seconds."
+        },
+        "contentHash": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Fast SHA-256 content fingerprint used to detect duplicate files even if renamed."
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["telegram", "vk"],
+          "description": "Target publishing app."
+        },
+        "tags": {
+          "type": "array",
+          "description": "Up to 8 short string tags."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "published"],
+          "description": "Publication state."
+        },
+        "addedAt": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "ISO timestamp when the video was added to the hub."
+        },
+        "publishedAt": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "ISO timestamp when published, or null while draft."
+        },
+        "publishedPlatforms": {
+          "type": "object",
+          "description": "Per-platform ISO publish timestamps for telegram and vk (null if not yet published there)."
+        },
+        "publicUrl": {
+          "type": "string",
+          "maxLength": 1000,
+          "pattern": "^https?://.+",
+          "description": "Optional public post URL."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "caption",
+        "sourceType",
+        "platform",
+        "tags",
+        "status",
+        "addedAt",
+        "publishedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublishedHistoryRecord": {
+      "title": "PublishedHistoryRecord",
+      "description": "Persistent archive of videos that were published to at least one platform and then deleted from the hub, used to prevent accidental re-uploads.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the owner."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140,
+          "description": "Title of the published video."
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["file", "url"],
+          "description": "Whether the original video was a local file or an external URL."
+        },
+        "videoUrl": {
+          "type": "string",
+          "maxLength": 1000,
+          "pattern": "^https?://.+",
+          "description": "Optional external HTTP(S) URL of the original video."
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 255,
+          "description": "Original file name for local videos."
+        },
+        "fileSize": {
+          "type": "number",
+          "description": "Original file size in bytes for local videos."
+        },
+        "durationSec": {
+          "type": "number",
+          "description": "Original video duration in seconds."
+        },
+        "contentHash": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Fast SHA-256 content fingerprint for duplicate matching."
+        },
+        "publishedPlatforms": {
+          "type": "object",
+          "description": "Per-platform ISO publish timestamps for telegram and vk (null if not published there)."
+        },
+        "publishedAt": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "ISO timestamp of the latest publication."
+        },
+        "deletedAt": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "ISO timestamp when the video was deleted from the hub."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the archive record was created."
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "sourceType",
+        "publishedPlatforms",
+        "publishedAt",
+        "deletedAt",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner profile document gating access to personal subcollections."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/UserSettings" },
+      "description": "Per-user hub preferences stored at document ID 'preferences'."
+    },
+    "/users/{userId}/videos/{videoId}": {
+      "schema": { "$ref": "#/entities/VideoRecord" },
+      "description": "Per-user queue of video metadata items."
+    },
+    "/users/{userId}/publishedHistory/{historyId}": {
+      "schema": { "$ref": "#/entities/PublishedHistoryRecord" },
+      "description": "Persistent archive of published videos deleted from the hub."
+    }
+  }
+}

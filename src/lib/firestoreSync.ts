@@ -1,0 +1,555 @@
+import type { User } from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  deleteField,
+  doc,
+  getDoc,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+  type FieldValue,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import type {
+  HubSettings,
+  PlatformPublishMap,
+  PublishedHistoryItem,
+  ThemeMode,
+  VideoItem,
+  VideoPlatform,
+} from '../types/video';
+import { getPublishedPlatforms, isSafeHttpUrl } from '../utils/videoHelpers';
+import { db, handleFirestoreError, OperationType } from './firebase';
+
+// Blueprint-synced constants (verbatim from firebase-blueprint.json)
+const MAX_DISPLAY_NAME = 100;
+const MAX_CHANNEL_NAME = 100;
+const MAX_CHANNEL_URL = 300;
+const MAX_TITLE = 140;
+const MAX_CAPTION = 2000;
+const MAX_VIDEO_URL = 1000;
+const MAX_FILE_NAME = 255;
+const MAX_MIME_TYPE = 100;
+const MAX_FILE_SIZE = 5_000_000_000;
+const MAX_DURATION_SEC = 86_400;
+const MAX_CONTENT_HASH = 128;
+const MAX_TAGS = 8;
+const MAX_TAG_LENGTH = 40;
+const MAX_DATE_ISO = 40;
+const ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
+
+function isValidDocId(id: string): boolean {
+  return ID_PATTERN.test(id);
+}
+
+function clampString(raw: unknown, maxLen: number): string {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().slice(0, maxLen);
+}
+
+function clampIsoDate(raw: unknown): string {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  if (s.length >= 10 && s.length <= MAX_DATE_ISO) return s;
+  return new Date().toISOString();
+}
+
+function clampTags(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is string => typeof item === 'string')
+    .map((t) => t.trim().slice(0, MAX_TAG_LENGTH))
+    .filter(Boolean)
+    .slice(0, MAX_TAGS);
+}
+
+function clampTheme(raw: unknown): ThemeMode {
+  if (raw === 'dark' || raw === 'light' || raw === 'system') return raw;
+  return 'light';
+}
+
+function clampPublishedPlatforms(item: VideoItem): PlatformPublishMap {
+  const map = getPublishedPlatforms(item);
+  return {
+    telegram: map.telegram ? clampIsoDate(map.telegram) : null,
+    vk: map.vk ? clampIsoDate(map.vk) : null,
+  };
+}
+
+function buildVideoCreatePayload(ownerId: string, item: VideoItem): Record<string, unknown> {
+  const title = clampString(item.title, MAX_TITLE) || 'Видео';
+  const publishedPlatforms = clampPublishedPlatforms(item);
+  const payload: Record<string, unknown> = {
+    ownerId,
+    title,
+    caption: clampString(item.caption, MAX_CAPTION),
+    sourceType: item.sourceType === 'url' ? 'url' : 'file',
+    platform: item.platform === 'vk' ? 'vk' : 'telegram',
+    tags: clampTags(item.tags),
+    status: item.status === 'published' ? 'published' : 'draft',
+    addedAt: clampIsoDate(item.addedAt),
+    publishedAt: item.status === 'published' ? clampIsoDate(item.publishedAt) : null,
+    publishedPlatforms,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (item.sourceType === 'url' && item.videoUrl && isSafeHttpUrl(item.videoUrl)) {
+    payload.videoUrl = clampString(item.videoUrl, MAX_VIDEO_URL);
+  }
+  if (item.sourceType === 'file') {
+    if (item.fileName) payload.fileName = clampString(item.fileName, MAX_FILE_NAME);
+    if (typeof item.fileSize === 'number' && item.fileSize >= 0 && item.fileSize <= MAX_FILE_SIZE) {
+      payload.fileSize = Math.round(item.fileSize);
+    }
+    if (item.mimeType) payload.mimeType = clampString(item.mimeType, MAX_MIME_TYPE);
+  }
+  if (
+    typeof item.durationSec === 'number' &&
+    Number.isFinite(item.durationSec) &&
+    item.durationSec >= 0 &&
+    item.durationSec <= MAX_DURATION_SEC
+  ) {
+    payload.durationSec = item.durationSec;
+  }
+  if (item.contentHash) {
+    payload.contentHash = clampString(item.contentHash, MAX_CONTENT_HASH);
+  }
+  if (item.publicUrl && isSafeHttpUrl(item.publicUrl)) {
+    payload.publicUrl = clampString(item.publicUrl, MAX_VIDEO_URL);
+  }
+
+  return payload;
+}
+
+function buildVideoEditPayload(item: VideoItem): Record<string, unknown | FieldValue> {
+  const title = clampString(item.title, MAX_TITLE) || 'Видео';
+  const payload: Record<string, unknown | FieldValue> = {
+    title,
+    caption: clampString(item.caption, MAX_CAPTION),
+    sourceType: item.sourceType === 'url' ? 'url' : 'file',
+    platform: item.platform === 'vk' ? 'vk' : 'telegram',
+    tags: clampTags(item.tags),
+    status: item.status === 'published' ? 'published' : 'draft',
+    addedAt: clampIsoDate(item.addedAt),
+    publishedAt: item.status === 'published' ? clampIsoDate(item.publishedAt) : null,
+    publishedPlatforms: clampPublishedPlatforms(item),
+    updatedAt: serverTimestamp(),
+    videoUrl:
+      item.sourceType === 'url' && item.videoUrl && isSafeHttpUrl(item.videoUrl)
+        ? clampString(item.videoUrl, MAX_VIDEO_URL)
+        : deleteField(),
+    fileName:
+      item.sourceType === 'file' && item.fileName
+        ? clampString(item.fileName, MAX_FILE_NAME)
+        : deleteField(),
+    fileSize:
+      item.sourceType === 'file' &&
+      typeof item.fileSize === 'number' &&
+      item.fileSize >= 0 &&
+      item.fileSize <= MAX_FILE_SIZE
+        ? Math.round(item.fileSize)
+        : deleteField(),
+    mimeType:
+      item.sourceType === 'file' && item.mimeType
+        ? clampString(item.mimeType, MAX_MIME_TYPE)
+        : deleteField(),
+    durationSec:
+      typeof item.durationSec === 'number' &&
+      Number.isFinite(item.durationSec) &&
+      item.durationSec >= 0 &&
+      item.durationSec <= MAX_DURATION_SEC
+        ? item.durationSec
+        : deleteField(),
+    contentHash: item.contentHash ? clampString(item.contentHash, MAX_CONTENT_HASH) : deleteField(),
+    publicUrl:
+      item.publicUrl && isSafeHttpUrl(item.publicUrl)
+        ? clampString(item.publicUrl, MAX_VIDEO_URL)
+        : deleteField(),
+  };
+
+  return payload;
+}
+
+export async function ensureUserProfile(user: User): Promise<void> {
+  if (!isValidDocId(user.uid)) return;
+  const path = `users/${user.uid}`;
+  const ref = doc(db, 'users', user.uid);
+  const displayName = clampString(user.displayName || 'Автор', MAX_DISPLAY_NAME) || 'Автор';
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        uid: user.uid,
+        displayName,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else if (snap.data()?.displayName !== displayName) {
+      await updateDoc(ref, {
+        displayName,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function loadCloudSettings(
+  uid: string,
+): Promise<Partial<Pick<HubSettings, 'publicChannelName' | 'publicChannelUrl' | 'telegramChannelUrl' | 'theme'>> | null> {
+  if (!isValidDocId(uid)) return null;
+  const path = `users/${uid}/settings/preferences`;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid, 'settings', 'preferences'));
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    return {
+      publicChannelName: clampString(data?.publicChannelName, MAX_CHANNEL_NAME),
+      publicChannelUrl: clampString(data?.publicChannelUrl, MAX_CHANNEL_URL),
+      telegramChannelUrl: clampString(data?.telegramChannelUrl, MAX_CHANNEL_URL),
+      theme: clampTheme(data?.theme),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function saveCloudSettings(uid: string, settings: HubSettings): Promise<void> {
+  if (!isValidDocId(uid)) return;
+  const path = `users/${uid}/settings/preferences`;
+  const ref = doc(db, 'users', uid, 'settings', 'preferences');
+  const payload = {
+    publicChannelName: clampString(settings.publicChannelName, MAX_CHANNEL_NAME),
+    publicChannelUrl: clampString(settings.publicChannelUrl, MAX_CHANNEL_URL),
+    telegramChannelUrl: clampString(settings.telegramChannelUrl, MAX_CHANNEL_URL),
+    theme: clampTheme(settings.theme),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, { ownerId: uid, ...payload });
+    } else {
+      await updateDoc(ref, payload);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeToCloudVideos(
+  uid: string,
+  onChange: (items: VideoItem[]) => void,
+  onError: (err: Error) => void,
+): Unsubscribe {
+  const path = `users/${uid}/videos`;
+  const q = query(
+    collection(db, 'users', uid, 'videos'),
+    where('ownerId', '==', uid),
+    limit(200),
+  );
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: VideoItem[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        const status: 'draft' | 'published' = data.status === 'published' ? 'published' : 'draft';
+        const platform: VideoPlatform = data.platform === 'vk' ? 'vk' : 'telegram';
+        const addedAt = typeof data.addedAt === 'string' ? data.addedAt : new Date().toISOString();
+        const publishedAt = typeof data.publishedAt === 'string' ? data.publishedAt : null;
+        const rawMap =
+          data.publishedPlatforms && typeof data.publishedPlatforms === 'object'
+            ? (data.publishedPlatforms as { telegram?: unknown; vk?: unknown })
+            : undefined;
+        const publishedPlatforms = getPublishedPlatforms({
+          status,
+          platform,
+          publishedAt,
+          addedAt,
+          publishedPlatforms: rawMap
+            ? {
+                telegram: typeof rawMap.telegram === 'string' ? rawMap.telegram : null,
+                vk: typeof rawMap.vk === 'string' ? rawMap.vk : null,
+              }
+            : undefined,
+        });
+
+        return {
+          id: d.id,
+          title: typeof data.title === 'string' ? data.title : 'Видео',
+          caption: typeof data.caption === 'string' ? data.caption : '',
+          sourceType: data.sourceType === 'url' ? 'url' : 'file',
+          videoUrl: typeof data.videoUrl === 'string' ? data.videoUrl : undefined,
+          fileName: typeof data.fileName === 'string' ? data.fileName : undefined,
+          fileSize: typeof data.fileSize === 'number' ? data.fileSize : undefined,
+          mimeType: typeof data.mimeType === 'string' ? data.mimeType : undefined,
+          durationSec: typeof data.durationSec === 'number' ? data.durationSec : undefined,
+          contentHash: typeof data.contentHash === 'string' ? data.contentHash : undefined,
+          platform,
+          tags: Array.isArray(data.tags)
+            ? data.tags.filter((t): t is string => typeof t === 'string')
+            : [],
+          status,
+          addedAt,
+          publishedAt,
+          publishedPlatforms,
+          publicUrl: typeof data.publicUrl === 'string' ? data.publicUrl : undefined,
+        };
+      });
+      onChange(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    },
+  );
+}
+
+export async function createCloudVideo(uid: string, item: VideoItem): Promise<void> {
+  if (!isValidDocId(uid) || !isValidDocId(item.id)) return;
+  const path = `users/${uid}/videos/${item.id}`;
+  try {
+    await setDoc(doc(db, 'users', uid, 'videos', item.id), buildVideoCreatePayload(uid, item));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function createCloudVideosBatch(uid: string, items: VideoItem[]): Promise<void> {
+  if (!isValidDocId(uid) || items.length === 0) return;
+  const path = `users/${uid}/videos`;
+  try {
+    // Firestore writeBatch limit is 500 ops
+    for (let i = 0; i < items.length; i += 400) {
+      const batch = writeBatch(db);
+      const slice = items.slice(i, i + 400);
+      for (const item of slice) {
+        if (!isValidDocId(item.id)) continue;
+        batch.set(doc(db, 'users', uid, 'videos', item.id), buildVideoCreatePayload(uid, item));
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function updateCloudVideo(uid: string, item: VideoItem): Promise<void> {
+  if (!isValidDocId(uid) || !isValidDocId(item.id)) return;
+  const path = `users/${uid}/videos/${item.id}`;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'videos', item.id), buildVideoEditPayload(item));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateCloudVideoStatus(
+  uid: string,
+  videoId: string,
+  status: 'draft' | 'published',
+  publishedAt: string | null,
+  publishedPlatforms: PlatformPublishMap,
+  platform?: VideoPlatform,
+): Promise<void> {
+  if (!isValidDocId(uid) || !isValidDocId(videoId)) return;
+  const path = `users/${uid}/videos/${videoId}`;
+  const patch: Record<string, unknown> = {
+    status,
+    publishedAt: status === 'published' ? clampIsoDate(publishedAt) : null,
+    publishedPlatforms: {
+      telegram: publishedPlatforms.telegram ? clampIsoDate(publishedPlatforms.telegram) : null,
+      vk: publishedPlatforms.vk ? clampIsoDate(publishedPlatforms.vk) : null,
+    },
+    updatedAt: serverTimestamp(),
+  };
+  if (platform) {
+    patch.platform = platform === 'vk' ? 'vk' : 'telegram';
+  }
+  try {
+    await updateDoc(doc(db, 'users', uid, 'videos', videoId), patch);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateCloudVideosStatusBatch(
+  uid: string,
+  updates: Array<{
+    videoId: string;
+    status: 'draft' | 'published';
+    publishedAt: string | null;
+    publishedPlatforms: PlatformPublishMap;
+    platform?: VideoPlatform;
+  }>,
+): Promise<void> {
+  if (!isValidDocId(uid) || updates.length === 0) return;
+  const path = `users/${uid}/videos`;
+  try {
+    for (let i = 0; i < updates.length; i += 400) {
+      const batch = writeBatch(db);
+      const slice = updates.slice(i, i + 400);
+      for (const entry of slice) {
+        if (!isValidDocId(entry.videoId)) continue;
+        const patch: Record<string, unknown> = {
+          status: entry.status,
+          publishedAt: entry.status === 'published' ? clampIsoDate(entry.publishedAt) : null,
+          publishedPlatforms: {
+            telegram: entry.publishedPlatforms.telegram
+              ? clampIsoDate(entry.publishedPlatforms.telegram)
+              : null,
+            vk: entry.publishedPlatforms.vk ? clampIsoDate(entry.publishedPlatforms.vk) : null,
+          },
+          updatedAt: serverTimestamp(),
+        };
+        if (entry.platform) {
+          patch.platform = entry.platform === 'vk' ? 'vk' : 'telegram';
+        }
+        batch.update(doc(db, 'users', uid, 'videos', entry.videoId), patch);
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteCloudVideo(uid: string, videoId: string): Promise<void> {
+  if (!isValidDocId(uid) || !isValidDocId(videoId)) return;
+  const path = `users/${uid}/videos/${videoId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'videos', videoId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeToPublishedHistory(
+  uid: string,
+  onChange: (items: PublishedHistoryItem[]) => void,
+  onError: (err: Error) => void,
+): Unsubscribe {
+  const path = `users/${uid}/publishedHistory`;
+  const q = query(
+    collection(db, 'users', uid, 'publishedHistory'),
+    where('ownerId', '==', uid),
+    limit(500),
+  );
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: PublishedHistoryItem[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        const rawMap =
+          data.publishedPlatforms && typeof data.publishedPlatforms === 'object'
+            ? (data.publishedPlatforms as { telegram?: unknown; vk?: unknown })
+            : {};
+        const deletedAt =
+          typeof data.deletedAt === 'string' ? data.deletedAt : new Date().toISOString();
+        const publishedAt =
+          typeof data.publishedAt === 'string' ? data.publishedAt : deletedAt;
+
+        return {
+          id: d.id,
+          title: typeof data.title === 'string' ? data.title : 'Видео',
+          sourceType: data.sourceType === 'url' ? 'url' : 'file',
+          videoUrl: typeof data.videoUrl === 'string' ? data.videoUrl : undefined,
+          fileName: typeof data.fileName === 'string' ? data.fileName : undefined,
+          fileSize: typeof data.fileSize === 'number' ? data.fileSize : undefined,
+          durationSec: typeof data.durationSec === 'number' ? data.durationSec : undefined,
+          contentHash: typeof data.contentHash === 'string' ? data.contentHash : undefined,
+          publishedPlatforms: {
+            telegram: typeof rawMap.telegram === 'string' ? rawMap.telegram : null,
+            vk: typeof rawMap.vk === 'string' ? rawMap.vk : null,
+          },
+          publishedAt,
+          deletedAt,
+        };
+      });
+      onChange(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    },
+  );
+}
+
+export async function addPublishedHistoryEntry(
+  uid: string,
+  entry: PublishedHistoryItem,
+): Promise<void> {
+  if (!isValidDocId(uid) || !isValidDocId(entry.id)) return;
+  const path = `users/${uid}/publishedHistory/${entry.id}`;
+  const payload: Record<string, unknown> = {
+    ownerId: uid,
+    title: clampString(entry.title, MAX_TITLE) || 'Видео',
+    sourceType: entry.sourceType === 'url' ? 'url' : 'file',
+    publishedPlatforms: {
+      telegram: entry.publishedPlatforms.telegram
+        ? clampIsoDate(entry.publishedPlatforms.telegram)
+        : null,
+      vk: entry.publishedPlatforms.vk ? clampIsoDate(entry.publishedPlatforms.vk) : null,
+    },
+    publishedAt: clampIsoDate(entry.publishedAt),
+    deletedAt: clampIsoDate(entry.deletedAt),
+    createdAt: serverTimestamp(),
+  };
+
+  if (entry.sourceType === 'url' && entry.videoUrl && isSafeHttpUrl(entry.videoUrl)) {
+    payload.videoUrl = clampString(entry.videoUrl, MAX_VIDEO_URL);
+  }
+  if (entry.sourceType === 'file') {
+    if (entry.fileName) payload.fileName = clampString(entry.fileName, MAX_FILE_NAME);
+    if (typeof entry.fileSize === 'number' && entry.fileSize >= 0 && entry.fileSize <= MAX_FILE_SIZE) {
+      payload.fileSize = Math.round(entry.fileSize);
+    }
+  }
+  if (
+    typeof entry.durationSec === 'number' &&
+    Number.isFinite(entry.durationSec) &&
+    entry.durationSec >= 0 &&
+    entry.durationSec <= MAX_DURATION_SEC
+  ) {
+    payload.durationSec = entry.durationSec;
+  }
+  if (entry.contentHash) {
+    payload.contentHash = clampString(entry.contentHash, MAX_CONTENT_HASH);
+  }
+
+  try {
+    await setDoc(doc(db, 'users', uid, 'publishedHistory', entry.id), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deletePublishedHistoryEntry(
+  uid: string,
+  historyId: string,
+): Promise<void> {
+  if (!isValidDocId(uid) || !isValidDocId(historyId)) return;
+  const path = `users/${uid}/publishedHistory/${historyId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'publishedHistory', historyId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
