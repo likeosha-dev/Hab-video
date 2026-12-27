@@ -140,6 +140,16 @@
       })();
     </script>
     <style>
+      :root {
+        --kadr-boot-start-scale: 3.3;
+      }
+
+      @media (min-width: 640px) {
+        :root {
+          --kadr-boot-start-scale: 2.5;
+        }
+      }
+
       #kadr-boot-splash {
         position: fixed;
         inset: 0;
@@ -152,13 +162,18 @@
         -webkit-user-select: none;
         cursor: pointer;
         font-family: 'Manrope', system-ui, -apple-system, sans-serif;
-        background-color: var(--kadr-bg, var(--kadr-boot-bg, #f6f7f9));
+        background-color: #0f172a;
         background-image: var(--kadr-bg-image, none);
         color: var(--kadr-text, var(--kadr-boot-text, #0f172a));
         transition:
+          background-color 1100ms cubic-bezier(0.22, 1, 0.36, 1) 450ms,
           opacity 550ms cubic-bezier(0.22, 1, 0.36, 1),
           transform 550ms cubic-bezier(0.22, 1, 0.36, 1);
-        will-change: opacity, transform;
+        will-change: opacity, transform, background-color;
+      }
+
+      #kadr-boot-splash.is-playing {
+        background-color: var(--kadr-bg, var(--kadr-boot-bg, #f6f7f9));
       }
 
       #kadr-boot-splash.is-exiting {
@@ -173,20 +188,25 @@
         height: 340px;
         border-radius: 9999px;
         pointer-events: none;
+        opacity: 0;
         background: radial-gradient(
           circle,
           color-mix(in srgb, var(--kadr-accent, var(--kadr-boot-accent, #3b82f6)) 26%, transparent) 0%,
           transparent 68%
         );
-        animation: kadrBootGlow 1500ms cubic-bezier(0.22, 1, 0.36, 1) 750ms both;
+      }
+
+      #kadr-boot-splash.is-playing .kadr-boot-glow {
+        animation: kadrBootGlow 1800ms cubic-bezier(0.22, 1, 0.36, 1) 1500ms both;
       }
 
       .kadr-boot-inner {
         position: relative;
         display: flex;
-        flex-direction: column;
         align-items: center;
-        padding: 0 24px;
+        justify-content: center;
+        width: 96px;
+        height: 96px;
         text-align: center;
       }
 
@@ -199,12 +219,15 @@
         height: 96px;
         border-radius: 21px;
         background: #0f172a;
-        box-shadow:
-          0 24px 48px -12px rgba(2, 6, 23, 0.45),
-          inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+        box-shadow: none;
         transform-origin: center center;
+        transform: translate3d(0, 0, 0)
+          scale3d(var(--kadr-boot-start-scale, 3.3), var(--kadr-boot-start-scale, 3.3), 1);
         will-change: transform, box-shadow;
-        animation: kadrBootBadge 1250ms cubic-bezier(0.22, 1, 0.36, 1) both;
+      }
+
+      #kadr-boot-splash.is-playing .kadr-boot-badge {
+        animation: kadrBootBadge 2100ms cubic-bezier(0.22, 1, 0.36, 1) both;
       }
 
       .kadr-boot-halo {
@@ -212,9 +235,13 @@
         inset: 0;
         border-radius: 21px;
         pointer-events: none;
+        opacity: 0;
         border: 2px solid
           color-mix(in srgb, var(--kadr-accent, var(--kadr-boot-accent, #3b82f6)) 65%, transparent);
-        animation: kadrBootHalo 1150ms cubic-bezier(0.22, 1, 0.36, 1) 1200ms both;
+      }
+
+      #kadr-boot-splash.is-playing .kadr-boot-halo {
+        animation: kadrBootHalo 1500ms cubic-bezier(0.22, 1, 0.36, 1) 2150ms both;
       }
 
       .kadr-boot-svg {
@@ -225,23 +252,46 @@
       .kadr-boot-frame {
         stroke-dasharray: 224;
         stroke-dashoffset: 0;
-        animation: kadrBootFramePulse 1000ms cubic-bezier(0.22, 1, 0.36, 1) 1000ms both;
+      }
+
+      #kadr-boot-splash.is-playing .kadr-boot-frame {
+        animation: kadrBootFramePulse 1400ms cubic-bezier(0.22, 1, 0.36, 1) 1800ms both;
       }
 
       .kadr-boot-play {
-        fill: var(--kadr-accent, var(--kadr-boot-accent, #3b82f6));
+        fill: #3b82f6;
         transform-box: fill-box;
         transform-origin: center;
-        animation: kadrBootPlayPop 800ms cubic-bezier(0.22, 1, 0.36, 1) 1350ms both;
+      }
+
+      #kadr-boot-splash.is-playing .kadr-boot-play {
+        animation: kadrBootPlayPop 1100ms cubic-bezier(0.22, 1, 0.36, 1) 2400ms both;
+      }
+
+      .kadr-boot-meta {
+        position: absolute;
+        top: calc(100% - 28px);
+        left: 50%;
+        width: max-content;
+        max-width: 90vw;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        transform: translateX(-50%);
+        pointer-events: none;
       }
 
       .kadr-boot-title {
-        margin: 20px 0 0;
+        margin: 0;
         font-size: 30px;
         line-height: 1.15;
         font-weight: 700;
         letter-spacing: -0.025em;
-        animation: kadrBootTextUp 750ms cubic-bezier(0.22, 1, 0.36, 1) 1250ms both;
+        opacity: 0;
+      }
+
+      #kadr-boot-splash.is-playing .kadr-boot-title {
+        animation: kadrBootTextUp 1000ms cubic-bezier(0.22, 1, 0.36, 1) 2300ms both;
       }
 
       .kadr-boot-subtitle {
@@ -252,7 +302,11 @@
         letter-spacing: 0.14em;
         text-transform: uppercase;
         color: var(--kadr-muted, var(--kadr-boot-muted, #64748b));
-        animation: kadrBootTextUp 750ms cubic-bezier(0.22, 1, 0.36, 1) 1450ms both;
+        opacity: 0;
+      }
+
+      #kadr-boot-splash.is-playing .kadr-boot-subtitle {
+        animation: kadrBootTextUp 1000ms cubic-bezier(0.22, 1, 0.36, 1) 2700ms both;
       }
 
       .kadr-boot-track {
@@ -262,7 +316,11 @@
         overflow: hidden;
         border-radius: 9999px;
         background: rgba(148, 163, 184, 0.25);
-        animation: kadrBootTrackFade 500ms cubic-bezier(0.22, 1, 0.36, 1) 1450ms both;
+        opacity: 0;
+      }
+
+      #kadr-boot-splash.is-playing .kadr-boot-track {
+        animation: kadrBootTrackFade 600ms cubic-bezier(0.22, 1, 0.36, 1) 2700ms both;
       }
 
       .kadr-boot-line {
@@ -271,7 +329,11 @@
         border-radius: 9999px;
         transform-origin: center;
         background-color: var(--kadr-accent, var(--kadr-boot-accent, #3b82f6));
-        animation: kadrBootLineSweep 950ms cubic-bezier(0.22, 1, 0.36, 1) 1550ms both;
+        opacity: 0;
+      }
+
+      #kadr-boot-splash.is-playing .kadr-boot-line {
+        animation: kadrBootLineSweep 1400ms cubic-bezier(0.22, 1, 0.36, 1) 2950ms both;
       }
 
       @keyframes kadrBootGlow {
@@ -291,16 +353,15 @@
 
       @keyframes kadrBootBadge {
         0%,
-        28% {
+        20% {
           opacity: 1;
-          transform: translate3d(0, 49px, 0) scale3d(1.56, 1.56, 1);
-          box-shadow:
-            0 10px 24px -10px rgba(2, 6, 23, 0.25),
-            inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+          transform: translate3d(0, 0, 0)
+            scale3d(var(--kadr-boot-start-scale, 3.3), var(--kadr-boot-start-scale, 3.3), 1);
+          box-shadow: none;
         }
         100% {
           opacity: 1;
-          transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+          transform: translate3d(0, -48px, 0) scale3d(1, 1, 1);
           box-shadow:
             0 24px 48px -12px rgba(2, 6, 23, 0.45),
             inset 0 0 0 1px rgba(255, 255, 255, 0.1);
@@ -309,12 +370,12 @@
 
       @keyframes kadrBootHalo {
         0% {
-          opacity: 0.75;
-          transform: scale3d(0.94, 0.94, 1);
+          opacity: 0.78;
+          transform: translate3d(0, -48px, 0) scale3d(0.94, 0.94, 1);
         }
         100% {
           opacity: 0;
-          transform: scale3d(1.48, 1.48, 1);
+          transform: translate3d(0, -48px, 0) scale3d(1.52, 1.52, 1);
         }
       }
 
@@ -323,9 +384,9 @@
           stroke-dashoffset: 0;
           opacity: 1;
         }
-        28% {
+        35% {
           stroke-dashoffset: 224;
-          opacity: 0.4;
+          opacity: 0.38;
         }
         100% {
           stroke-dashoffset: 0;
@@ -335,15 +396,18 @@
 
       @keyframes kadrBootPlayPop {
         0% {
+          fill: #3b82f6;
           transform: scale3d(1, 1, 1);
         }
         35% {
-          transform: scale3d(0.72, 0.72, 1);
+          transform: scale3d(0.7, 0.7, 1);
         }
         72% {
-          transform: scale3d(1.14, 1.14, 1);
+          fill: var(--kadr-accent, var(--kadr-boot-accent, #3b82f6));
+          transform: scale3d(1.16, 1.16, 1);
         }
         100% {
+          fill: var(--kadr-accent, var(--kadr-boot-accent, #3b82f6));
           transform: scale3d(1, 1, 1);
         }
       }
@@ -351,7 +415,7 @@
       @keyframes kadrBootTextUp {
         0% {
           opacity: 0;
-          transform: translate3d(0, 12px, 0);
+          transform: translate3d(0, 14px, 0);
         }
         100% {
           opacity: 1;
@@ -393,8 +457,8 @@
     <div id="kadr-boot-splash" aria-hidden="true" onclick="this.classList.add('is-exiting')">
       <div class="kadr-boot-glow"></div>
       <div class="kadr-boot-inner">
+        <div class="kadr-boot-halo"></div>
         <div class="kadr-boot-badge">
-          <div class="kadr-boot-halo"></div>
           <svg
             viewBox="0 0 96 96"
             class="kadr-boot-svg"
@@ -416,10 +480,12 @@
             <polygon points="41,36 41,60 61,48" class="kadr-boot-play" />
           </svg>
         </div>
-        <h1 class="kadr-boot-title">Кадр</h1>
-        <p class="kadr-boot-subtitle">Личный видеохаб</p>
-        <div class="kadr-boot-track">
-          <div class="kadr-boot-line"></div>
+        <div class="kadr-boot-meta">
+          <h1 class="kadr-boot-title">Кадр</h1>
+          <p class="kadr-boot-subtitle">Личный видеохаб</p>
+          <div class="kadr-boot-track">
+            <div class="kadr-boot-line"></div>
+          </div>
         </div>
       </div>
     </div>
