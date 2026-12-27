@@ -28,31 +28,378 @@
     <link
       href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
     />
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
     <script>
       (function () {
+        window.__kadrBootStartedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
         try {
-          var raw = localStorage.getItem('kadr_settings_v1');
+          var settingsRaw = localStorage.getItem('kadr_settings_v1');
           var theme = 'light';
-          if (raw) {
-            var parsed = JSON.parse(raw);
-            if (parsed && (parsed.theme === 'dark' || parsed.theme === 'light' || parsed.theme === 'system')) {
-              theme = parsed.theme;
+          if (settingsRaw) {
+            var parsedSettings = JSON.parse(settingsRaw);
+            if (
+              parsedSettings &&
+              (parsedSettings.theme === 'dark' ||
+                parsedSettings.theme === 'light' ||
+                parsedSettings.theme === 'system')
+            ) {
+              theme = parsedSettings.theme;
             }
           }
-          var isDark =
-            theme === 'dark' ||
-            (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+
+          var custRaw = localStorage.getItem('kadr_customization_v1');
+          var preset = 'classic';
+          var accentId = null;
+          if (custRaw) {
+            var parsedCust = JSON.parse(custRaw);
+            if (parsedCust && typeof parsedCust.stylePreset === 'string') {
+              preset = parsedCust.stylePreset;
+            }
+            if (parsedCust && typeof parsedCust.accentColor === 'string') {
+              accentId = parsedCust.accentColor;
+            }
+          }
+
+          var forceDarkPresets = { oled: 1, neon: 1, titanium: 1, newyear: 1, halloween: 1 };
+          var forceLightPresets = { plaid: 1, marble: 1, spring: 1, summer: 1, autumn: 1, winter: 1 };
+          var prefersDark =
+            window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var isDark = forceDarkPresets[preset]
+            ? true
+            : forceLightPresets[preset]
+              ? false
+              : theme === 'dark' || (theme === 'system' && prefersDark);
+
+          var presetBg = {
+            oled: '#000000',
+            neon: '#070314',
+            glass: isDark ? '#0b1224' : '#dbeafe',
+            matte: isDark ? '#161920' : '#dde3ec',
+            plaid: '#f3e8da',
+            marble: '#f6f4f0',
+            titanium: '#1e2126',
+            steel: isDark ? '#1e2936' : '#cfd8e3',
+            newyear: '#072019',
+            halloween: '#150920',
+            spring: '#fdf2f8',
+            summer: '#e0f2fe',
+            autumn: '#fef3c7',
+            winter: '#eef6fc',
+          };
+          var presetAccent = {
+            neon: '#00d4e5',
+            glass: isDark ? '#818cf8' : '#4f46e5',
+            matte: isDark ? '#64748b' : '#475569',
+            plaid: '#9b2c2c',
+            marble: '#8c6d46',
+            titanium: '#9fb0c5',
+            steel: isDark ? '#829ab1' : '#334e68',
+            newyear: '#d97706',
+            halloween: '#ea580c',
+            spring: '#db2777',
+            summer: '#0284c7',
+            autumn: '#c2410c',
+            winter: '#0369a1',
+          };
+          var accentHexMap = {
+            blue: '#1D4ED8',
+            violet: '#7C3AED',
+            emerald: '#059669',
+            rose: '#E11D48',
+            amber: '#D97706',
+            cyan: '#0891B2',
+            indigo: '#4F46E5',
+            crimson: '#B91C1C',
+          };
+
+          var root = document.documentElement;
           if (isDark) {
-            document.documentElement.classList.add('dark');
+            root.classList.add('dark');
             var meta = document.querySelector('meta[name="theme-color"]');
             if (meta) meta.setAttribute('content', '#0B1120');
           }
+          root.style.setProperty(
+            '--kadr-boot-bg',
+            presetBg[preset] || (isDark ? '#0b1120' : '#f6f7f9'),
+          );
+          root.style.setProperty('--kadr-boot-text', isDark ? '#f1f5f9' : '#0f172a');
+          root.style.setProperty('--kadr-boot-muted', isDark ? '#94a3b8' : '#64748b');
+          root.style.setProperty(
+            '--kadr-boot-accent',
+            (accentId && accentHexMap[accentId]) || presetAccent[preset] || '#3B82F6',
+          );
         } catch (e) {}
       })();
     </script>
+    <style>
+      #kadr-boot-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 70;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+        user-select: none;
+        -webkit-user-select: none;
+        cursor: pointer;
+        font-family: 'Manrope', system-ui, -apple-system, sans-serif;
+        background-color: var(--kadr-bg, var(--kadr-boot-bg, #f6f7f9));
+        background-image: var(--kadr-bg-image, none);
+        color: var(--kadr-text, var(--kadr-boot-text, #0f172a));
+        transition:
+          opacity 440ms cubic-bezier(0.22, 1, 0.36, 1),
+          transform 440ms cubic-bezier(0.22, 1, 0.36, 1);
+        will-change: opacity, transform;
+      }
+
+      #kadr-boot-splash.is-exiting {
+        opacity: 0;
+        transform: scale3d(1.035, 1.035, 1);
+        pointer-events: none;
+      }
+
+      .kadr-boot-glow {
+        position: absolute;
+        width: 320px;
+        height: 320px;
+        border-radius: 9999px;
+        pointer-events: none;
+        background: radial-gradient(
+          circle,
+          color-mix(in srgb, var(--kadr-accent, var(--kadr-boot-accent, #3b82f6)) 24%, transparent) 0%,
+          transparent 68%
+        );
+        animation: kadrBootGlow 900ms cubic-bezier(0.22, 1, 0.36, 1) both;
+      }
+
+      .kadr-boot-inner {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding: 0 24px;
+        text-align: center;
+      }
+
+      .kadr-boot-badge {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 96px;
+        height: 96px;
+        border-radius: 24px;
+        background: #0f172a;
+        box-shadow:
+          0 24px 48px -12px rgba(2, 6, 23, 0.45),
+          inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+        animation: kadrBootBadge 440ms cubic-bezier(0.22, 1, 0.36, 1) both;
+      }
+
+      .kadr-boot-halo {
+        position: absolute;
+        inset: 0;
+        border-radius: 24px;
+        pointer-events: none;
+        border: 2px solid
+          color-mix(in srgb, var(--kadr-accent, var(--kadr-boot-accent, #3b82f6)) 60%, transparent);
+        animation: kadrBootHalo 820ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both;
+      }
+
+      .kadr-boot-svg {
+        width: 96px;
+        height: 96px;
+      }
+
+      .kadr-boot-frame {
+        stroke-dasharray: 224;
+        stroke-dashoffset: 224;
+        animation: kadrBootFrameDraw 540ms cubic-bezier(0.22, 1, 0.36, 1) 20ms both;
+      }
+
+      .kadr-boot-play {
+        fill: var(--kadr-accent, var(--kadr-boot-accent, #3b82f6));
+        transform-box: fill-box;
+        transform-origin: center;
+        animation: kadrBootPlayPop 420ms cubic-bezier(0.22, 1, 0.36, 1) 160ms both;
+      }
+
+      .kadr-boot-title {
+        margin: 20px 0 0;
+        font-size: 30px;
+        line-height: 1.15;
+        font-weight: 700;
+        letter-spacing: -0.025em;
+        animation: kadrBootTextUp 440ms cubic-bezier(0.22, 1, 0.36, 1) 150ms both;
+      }
+
+      .kadr-boot-subtitle {
+        margin: 6px 0 0;
+        font-size: 12px;
+        line-height: 1.3;
+        font-weight: 600;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--kadr-muted, var(--kadr-boot-muted, #64748b));
+        animation: kadrBootTextUp 440ms cubic-bezier(0.22, 1, 0.36, 1) 230ms both;
+      }
+
+      .kadr-boot-track {
+        margin-top: 20px;
+        width: 112px;
+        height: 2px;
+        overflow: hidden;
+        border-radius: 9999px;
+        background: rgba(148, 163, 184, 0.25);
+      }
+
+      .kadr-boot-line {
+        width: 100%;
+        height: 100%;
+        border-radius: 9999px;
+        transform-origin: center;
+        background-color: var(--kadr-accent, var(--kadr-boot-accent, #3b82f6));
+        animation: kadrBootLineSweep 560ms cubic-bezier(0.22, 1, 0.36, 1) 200ms both;
+      }
+
+      @keyframes kadrBootGlow {
+        0% {
+          opacity: 0;
+          transform: scale3d(0.55, 0.55, 1);
+        }
+        60% {
+          opacity: 1;
+          transform: scale3d(1.08, 1.08, 1);
+        }
+        100% {
+          opacity: 0.72;
+          transform: scale3d(1, 1, 1);
+        }
+      }
+
+      @keyframes kadrBootBadge {
+        0% {
+          opacity: 0;
+          transform: translate3d(0, 10px, 0) scale3d(0.84, 0.84, 1);
+        }
+        100% {
+          opacity: 1;
+          transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+        }
+      }
+
+      @keyframes kadrBootHalo {
+        0% {
+          opacity: 0.7;
+          transform: scale3d(0.92, 0.92, 1);
+        }
+        100% {
+          opacity: 0;
+          transform: scale3d(1.44, 1.44, 1);
+        }
+      }
+
+      @keyframes kadrBootFrameDraw {
+        0% {
+          stroke-dashoffset: 224;
+          opacity: 0.4;
+        }
+        100% {
+          stroke-dashoffset: 0;
+          opacity: 1;
+        }
+      }
+
+      @keyframes kadrBootPlayPop {
+        0% {
+          opacity: 0;
+          transform: scale3d(0.55, 0.55, 1);
+        }
+        70% {
+          opacity: 1;
+          transform: scale3d(1.08, 1.08, 1);
+        }
+        100% {
+          opacity: 1;
+          transform: scale3d(1, 1, 1);
+        }
+      }
+
+      @keyframes kadrBootTextUp {
+        0% {
+          opacity: 0;
+          transform: translate3d(0, 10px, 0);
+        }
+        100% {
+          opacity: 1;
+          transform: translate3d(0, 0, 0);
+        }
+      }
+
+      @keyframes kadrBootLineSweep {
+        0% {
+          opacity: 0;
+          transform: scaleX(0);
+        }
+        35% {
+          opacity: 1;
+        }
+        100% {
+          opacity: 0.92;
+          transform: scaleX(1);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        #kadr-boot-splash {
+          display: none !important;
+        }
+      }
+    </style>
   </head>
   <body class="bg-[#F6F7F9] text-[#0F172A] dark:bg-[#0B1120] dark:text-slate-100 antialiased selection:bg-[#1D4ED8]/15 selection:text-[#1E3A8A] dark:selection:bg-blue-500/30 dark:selection:text-blue-100">
+    <div id="kadr-boot-splash" aria-hidden="true" onclick="this.classList.add('is-exiting')">
+      <div class="kadr-boot-glow"></div>
+      <div class="kadr-boot-inner">
+        <div class="kadr-boot-badge">
+          <div class="kadr-boot-halo"></div>
+          <svg
+            viewBox="0 0 96 96"
+            class="kadr-boot-svg"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+          >
+            <rect
+              x="17"
+              y="22"
+              width="62"
+              height="52"
+              rx="10"
+              stroke="#FFFFFF"
+              stroke-width="5.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              class="kadr-boot-frame"
+            />
+            <polygon points="41,36 41,60 61,48" class="kadr-boot-play" />
+          </svg>
+        </div>
+        <h1 class="kadr-boot-title">Кадр</h1>
+        <p class="kadr-boot-subtitle">Личный видеохаб</p>
+        <div class="kadr-boot-track">
+          <div class="kadr-boot-line"></div>
+        </div>
+      </div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
