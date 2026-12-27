@@ -46,7 +46,7 @@ export function LaunchSplash({ onPhaseChange }: LaunchSplashProps) {
 
       const startedAt = window.__kadrBootStartedAt ?? 0;
       const elapsed = Math.max(0, performance.now() - startedAt);
-      const remaining = Math.max(0, 880 - elapsed);
+      const remaining = Math.max(0, 1240 - elapsed);
 
       const exitTimer = window.setTimeout(() => {
         setPhase('exit');
