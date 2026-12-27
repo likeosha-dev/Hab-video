@@ -84,6 +84,8 @@ export interface HubSettings {
   locked: boolean;
   theme: ThemeMode;
   socialNetworks: SocialNetwork[];
+  soundEnabled: boolean;
+  hapticsEnabled: boolean;
 }
 
 export const MAX_SOCIAL_NETWORKS = 12;

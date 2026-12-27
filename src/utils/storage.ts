@@ -49,6 +49,8 @@ export const DEFAULT_SETTINGS: HubSettings = {
   locked: false,
   theme: 'light',
   socialNetworks: DEFAULT_SOCIAL_NETWORKS,
+  soundEnabled: true,
+  hapticsEnabled: true,
 };
 
 function normalizePublishedPlatforms(item: VideoItem): PlatformPublishMap {
@@ -327,6 +329,8 @@ export function loadSettings(): HubSettings {
         Array.isArray(parsed.socialNetworks)
           ? normalizeSocialNetworks(parsed.socialNetworks)
           : DEFAULT_SOCIAL_NETWORKS,
+      soundEnabled: typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : true,
+      hapticsEnabled: typeof parsed.hapticsEnabled === 'boolean' ? parsed.hapticsEnabled : true,
     };
   } catch {
     return DEFAULT_SETTINGS;

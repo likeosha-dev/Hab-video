@@ -68,15 +68,26 @@
             }
           }
 
+          var customPhotoPalette =
+            parsedCust &&
+            parsedCust.customBackground &&
+            parsedCust.customBackground.enabled &&
+            parsedCust.customBackground.adaptPalette &&
+            parsedCust.customBackground.palette
+              ? parsedCust.customBackground.palette
+              : null;
+
           var forceDarkPresets = { oled: 1, neon: 1, titanium: 1, newyear: 1, halloween: 1 };
           var forceLightPresets = { plaid: 1, marble: 1, spring: 1, summer: 1, autumn: 1, winter: 1 };
           var prefersDark =
             window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-          var isDark = forceDarkPresets[preset]
-            ? true
-            : forceLightPresets[preset]
-              ? false
-              : theme === 'dark' || (theme === 'system' && prefersDark);
+          var isDark = customPhotoPalette
+            ? Boolean(customPhotoPalette.isDark)
+            : forceDarkPresets[preset]
+              ? true
+              : forceLightPresets[preset]
+                ? false
+                : theme === 'dark' || (theme === 'system' && prefersDark);
 
           var presetBg = {
             oled: '#000000',
@@ -84,7 +95,7 @@
             glass: isDark ? '#0b1224' : '#dbeafe',
             matte: isDark ? '#161920' : '#dde3ec',
             plaid: '#f3e8da',
-            marble: '#f6f4f0',
+            marble: '#faf9f7',
             titanium: '#1e2126',
             steel: isDark ? '#1e2936' : '#cfd8e3',
             newyear: '#072019',
@@ -99,7 +110,7 @@
             glass: isDark ? '#818cf8' : '#4f46e5',
             matte: isDark ? '#64748b' : '#475569',
             plaid: '#9b2c2c',
-            marble: '#8c6d46',
+            marble: '#b37806',
             titanium: '#9fb0c5',
             steel: isDark ? '#829ab1' : '#334e68',
             newyear: '#d97706',
@@ -128,13 +139,24 @@
           }
           root.style.setProperty(
             '--kadr-boot-bg',
-            presetBg[preset] || (isDark ? '#0b1120' : '#f6f7f9'),
+            (customPhotoPalette && customPhotoPalette.bgHex) ||
+              presetBg[preset] ||
+              (isDark ? '#0b1120' : '#f6f7f9'),
           );
-          root.style.setProperty('--kadr-boot-text', isDark ? '#f1f5f9' : '#0f172a');
-          root.style.setProperty('--kadr-boot-muted', isDark ? '#94a3b8' : '#64748b');
+          root.style.setProperty(
+            '--kadr-boot-text',
+            (customPhotoPalette && customPhotoPalette.textHex) || (isDark ? '#f1f5f9' : '#0f172a'),
+          );
+          root.style.setProperty(
+            '--kadr-boot-muted',
+            (customPhotoPalette && customPhotoPalette.mutedHex) || (isDark ? '#94a3b8' : '#64748b'),
+          );
           root.style.setProperty(
             '--kadr-boot-accent',
-            (accentId && accentHexMap[accentId]) || presetAccent[preset] || '#3B82F6',
+            (accentId && accentHexMap[accentId]) ||
+              (customPhotoPalette && customPhotoPalette.accentHex) ||
+              presetAccent[preset] ||
+              '#3B82F6',
           );
         } catch (e) {}
       })();

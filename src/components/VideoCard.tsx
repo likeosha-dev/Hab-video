@@ -283,7 +283,7 @@ export const VideoCard = memo(function VideoCard({
     return (
       <article
         onClick={selectionMode ? handlePrimaryAction : undefined}
-        className={`kadr-card relative flex flex-col overflow-hidden rounded-lg border transition-colors duration-150 ${
+        className={`kadr-card relative isolate flex flex-col overflow-hidden rounded-lg border transition-colors duration-150 ${
           selectionMode ? 'cursor-pointer' : ''
         } ${isSelected ? 'kadr-selected kadr-row-selected' : ''}`}
       >
@@ -355,7 +355,7 @@ export const VideoCard = memo(function VideoCard({
   return (
     <article
       onClick={selectionMode ? handlePrimaryAction : undefined}
-      className={`kadr-card relative flex flex-col overflow-hidden rounded-[10px] border transition-colors duration-150 ${
+      className={`kadr-card relative isolate flex flex-col overflow-hidden rounded-[10px] border transition-colors duration-150 ${
         selectionMode ? 'cursor-pointer' : ''
       } ${isSelected ? 'kadr-selected kadr-row-selected' : ''}`}
     >

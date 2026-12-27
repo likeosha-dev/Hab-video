@@ -1,13 +1,16 @@
 import type {
   AccentColorId,
+  CustomBackgroundSettings,
   CustomizationSettings,
   GlassEffectSettings,
   LayoutBlockId,
+  PhotoPalette,
   StylePresetId,
 } from '../types/customization';
 import {
   ACCENT_COLORS,
   DEFAULT_BLOCK_ORDER,
+  DEFAULT_CUSTOM_BACKGROUND,
   DEFAULT_CUSTOMIZATION,
   DEFAULT_GLASS_EFFECT,
   DEFAULT_MATTE_EFFECT,
@@ -17,6 +20,7 @@ import {
 import type { HubTab } from '../types/video';
 
 const CUSTOMIZATION_KEY = 'kadr_customization_v1';
+const CUSTOM_BG_PHOTO_KEY = 'kadr_custom_bg_photo_v1';
 
 const VALID_STYLES = new Set<string>(STYLE_PRESETS.map((s) => s.id));
 const VALID_ACCENTS = new Set<string>(ACCENT_COLORS.map((a) => a.id));
@@ -74,6 +78,76 @@ function normalizeGlassEffect(
   return { transparency, blur };
 }
 
+function isValidPalette(raw: unknown): raw is PhotoPalette {
+  if (!raw || typeof raw !== 'object') return false;
+  const p = raw as Partial<PhotoPalette>;
+  return (
+    typeof p.isDark === 'boolean' &&
+    typeof p.dominantHex === 'string' &&
+    typeof p.accentHex === 'string' &&
+    typeof p.bgHex === 'string' &&
+    typeof p.surfaceRgba === 'string' &&
+    typeof p.textHex === 'string' &&
+    Array.isArray(p.swatches)
+  );
+}
+
+function normalizeCustomBackground(raw: unknown): CustomBackgroundSettings {
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_CUSTOM_BACKGROUND };
+  }
+  const obj = raw as Partial<CustomBackgroundSettings>;
+  const palette = isValidPalette(obj.palette) ? obj.palette : null;
+  const hasStoredPhoto = Boolean(loadCustomBackgroundPhoto());
+  const hasPhoto = Boolean(obj.hasPhoto) && hasStoredPhoto;
+
+  return {
+    enabled: Boolean(obj.enabled) && hasPhoto,
+    hasPhoto,
+    adaptPalette: typeof obj.adaptPalette === 'boolean' ? obj.adaptPalette : true,
+    selectedSwatchIndex:
+      typeof obj.selectedSwatchIndex === 'number' && Number.isFinite(obj.selectedSwatchIndex)
+        ? Math.max(0, Math.floor(obj.selectedSwatchIndex))
+        : 0,
+    photoBlur:
+      typeof obj.photoBlur === 'number' && Number.isFinite(obj.photoBlur)
+        ? Math.min(16, Math.max(0, Math.round(obj.photoBlur)))
+        : DEFAULT_CUSTOM_BACKGROUND.photoBlur,
+    scrimOpacity:
+      typeof obj.scrimOpacity === 'number' && Number.isFinite(obj.scrimOpacity)
+        ? Math.min(65, Math.max(10, Math.round(obj.scrimOpacity)))
+        : DEFAULT_CUSTOM_BACKGROUND.scrimOpacity,
+    cardTransparency:
+      typeof obj.cardTransparency === 'number' && Number.isFinite(obj.cardTransparency)
+        ? Math.min(75, Math.max(15, Math.round(obj.cardTransparency)))
+        : DEFAULT_CUSTOM_BACKGROUND.cardTransparency,
+    palette,
+  };
+}
+
+export function loadCustomBackgroundPhoto(): string | null {
+  try {
+    const val = localStorage.getItem(CUSTOM_BG_PHOTO_KEY);
+    if (!val || !val.startsWith('data:image/')) return null;
+    return val;
+  } catch {
+    return null;
+  }
+}
+
+export function saveCustomBackgroundPhoto(dataUrl: string | null): boolean {
+  try {
+    if (!dataUrl) {
+      localStorage.removeItem(CUSTOM_BG_PHOTO_KEY);
+      return true;
+    }
+    localStorage.setItem(CUSTOM_BG_PHOTO_KEY, dataUrl);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function loadCustomization(): CustomizationSettings {
   try {
     const raw = localStorage.getItem(CUSTOMIZATION_KEY);
@@ -109,6 +183,7 @@ export function loadCustomization(): CustomizationSettings {
       autoHalloweenEnabled: Boolean(parsed.autoHalloweenEnabled),
       glassEffect: normalizeGlassEffect(parsed.glassEffect, DEFAULT_GLASS_EFFECT),
       matteEffect: normalizeGlassEffect(parsed.matteEffect, DEFAULT_MATTE_EFFECT),
+      customBackground: normalizeCustomBackground(parsed.customBackground),
       blockOrder,
       hiddenBlocks,
       tabOrder,

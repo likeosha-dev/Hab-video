@@ -319,45 +319,35 @@ html[data-style="plaid"] {
 }
 
 html[data-style="marble"] {
-  --kadr-bg: #f6f4f0;
-  --kadr-bg-image:
-    linear-gradient(
-      118deg,
-      transparent 0%,
-      transparent 24%,
-      rgba(148, 144, 136, 0.14) 24.4%,
-      transparent 25.5%,
-      transparent 60%,
-      rgba(168, 162, 152, 0.12) 60.5%,
-      transparent 62%
-    ),
-    linear-gradient(
-      52deg,
-      transparent 0%,
-      transparent 38%,
-      rgba(130, 126, 120, 0.11) 38.6%,
-      transparent 40%,
-      transparent 78%,
-      rgba(180, 162, 132, 0.14) 78.4%,
-      transparent 79.4%
-    ),
-    linear-gradient(135deg, #fbfaf8 0%, #efece7 48%, #faf9f6 100%);
-  --kadr-surface: rgba(255, 255, 255, 0.94);
-  --kadr-surface-alt: #f4f1ec;
-  --kadr-surface-tint: #ece7df;
-  --kadr-control-bg: #ffffff;
-  --kadr-control-hover: #f4f1ec;
-  --kadr-row-hover: rgba(140, 109, 70, 0.05);
-  --kadr-header-bg: rgba(252, 251, 249, 0.92);
-  --kadr-border: #dcd7ce;
-  --kadr-border-strong: #c4bdb1;
-  --kadr-text: #1c1917;
-  --kadr-muted: #57534e;
-  --kadr-accent: #8c6d46;
-  --kadr-accent-hover: #735736;
+  --kadr-bg: #faf9f7;
+  --kadr-bg-image: none;
+  --kadr-surface: rgba(255, 255, 255, 0.86);
+  --kadr-surface-alt: rgba(250, 247, 238, 0.92);
+  --kadr-surface-tint: rgba(246, 239, 220, 0.92);
+  --kadr-modal-bg: rgba(255, 255, 255, 0.96);
+  --kadr-control-bg: rgba(255, 255, 255, 0.92);
+  --kadr-control-hover: #fef8e6;
+  --kadr-row-hover: rgba(212, 152, 24, 0.08);
+  --kadr-selected-bg: rgba(234, 179, 8, 0.16);
+  --kadr-header-bg: rgba(255, 255, 255, 0.88);
+  --kadr-border: rgba(212, 152, 24, 0.44);
+  --kadr-border-strong: rgba(192, 130, 10, 0.74);
+  --kadr-text: #18181b;
+  --kadr-muted: #52525b;
+  --kadr-accent: #b37806;
+  --kadr-accent-hover: #966304;
   --kadr-accent-text: #ffffff;
-  --kadr-accent-soft: rgba(140, 109, 70, 0.12);
-  --kadr-card-shadow: 0 3px 14px rgba(28, 25, 23, 0.05);
+  --kadr-accent-soft: rgba(234, 179, 8, 0.2);
+  --kadr-glow: 0 2px 12px rgba(212, 148, 16, 0.28);
+  --kadr-surface-overlay: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.54) 0%,
+    rgba(254, 243, 199, 0.26) 100%
+  );
+  --kadr-card-shadow:
+    0 4px 18px rgba(24, 24, 27, 0.05),
+    0 1px 6px rgba(212, 148, 16, 0.16),
+    inset 0 1px 0 rgba(255, 249, 224, 0.92);
 }
 
 html[data-style="titanium"] {
@@ -626,6 +616,11 @@ html[data-style="newyear"] body::before {
   background-color: var(--kadr-bg);
   background-image: var(--kadr-bg-image);
   color: var(--kadr-text);
+}
+
+html[data-photo-bg="true"] .kadr-shell {
+  background-color: transparent;
+  background-image: none;
 }
 
 .kadr-header {

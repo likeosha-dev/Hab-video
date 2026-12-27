@@ -25,6 +25,7 @@ import type {
 import { FULL_OWNER_PERMISSIONS } from '../types/video';
 import { getStoredVideoBlobKeys } from '../utils/videoDb';
 import { formatFileSize } from '../utils/videoHelpers';
+import { triggerFeedback } from '../utils/feedback';
 
 interface TransferToGroupModalProps {
   isOpen: boolean;
@@ -82,6 +83,12 @@ export function TransferToGroupModal({
     pct: number;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (error || unlockError) {
+      triggerFeedback('error');
+    }
+  }, [error, unlockError]);
 
   useEffect(() => {
     if (!isOpen || !userUid) return;
@@ -218,6 +225,7 @@ export function TransferToGroupModal({
       setPassword('');
       setUnlockAttempts(0);
       setUnlockLockedUntil(0);
+      triggerFeedback('success');
       onUnlockSuccess(selectedHeader.id, key);
     } catch {
       setUnlockError('Не удалось проверить пароль группы.');

@@ -27,6 +27,7 @@ import {
 } from '../utils/videoHelpers';
 import { GROUP_MAX_FILE_BYTES } from '../lib/groupSync';
 import { saveVideoBlob } from '../utils/videoDb';
+import { triggerFeedback } from '../utils/feedback';
 
 interface VideoFormModalProps {
   isOpen: boolean;
@@ -98,6 +99,12 @@ export function VideoFormModal({
   const [uploadPct, setUploadPct] = useState<number | null>(null);
 
   const isBatchMode = !editingVideo && sourceType === 'file' && selectedFiles.length > 1;
+
+  useEffect(() => {
+    if (error) {
+      triggerFeedback('error');
+    }
+  }, [error]);
 
   useEffect(() => {
     if (!isOpen) return;

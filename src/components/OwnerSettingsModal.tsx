@@ -1,11 +1,28 @@
 import { useEffect, useState } from 'react';
-import { Bell, BellOff, Cloud, Lock, LogIn, LogOut, Monitor, Moon, Plus, Sun, Unlock, X } from 'lucide-react';
+import {
+  Bell,
+  BellOff,
+  Cloud,
+  Lock,
+  LogIn,
+  LogOut,
+  Monitor,
+  Moon,
+  Plus,
+  Smartphone,
+  Sun,
+  Unlock,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
 import { useFirebase } from '../contexts/FirebaseContext';
 import type { HubSettings, SocialNetwork, ThemeMode } from '../types/video';
 import { MAX_SOCIAL_NETWORKS, PRESET_SOCIAL_NETWORKS } from '../types/video';
 import type { BrowserNotificationPermission } from '../utils/notifications';
 import { hashPin, isLegacyPinHash, verifyPin } from '../utils/storage';
 import { deriveShortLabel, sanitizeNetworkId } from '../utils/videoHelpers';
+import { isHapticsSupported, triggerFeedback } from '../utils/feedback';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface OwnerSettingsModalProps {
@@ -18,6 +35,7 @@ interface OwnerSettingsModalProps {
   onClose: () => void;
   onSaveSettings: (next: HubSettings) => void;
   onThemeChange: (theme: ThemeMode) => void;
+  onFeedbackChange?: (patch: Partial<Pick<HubSettings, 'soundEnabled' | 'hapticsEnabled'>>) => void;
 }
 
 const THEME_OPTIONS: { id: ThemeMode; label: string; icon: typeof Sun }[] = [
@@ -36,6 +54,7 @@ export function OwnerSettingsModal({
   onClose,
   onSaveSettings,
   onThemeChange,
+  onFeedbackChange,
 }: OwnerSettingsModalProps) {
   const { user, signingIn, authError, signInWithGoogle, signOutUser } = useFirebase();
   const [networks, setNetworks] = useState<SocialNetwork[]>(settings.socialNetworks);
@@ -63,10 +82,15 @@ export function OwnerSettingsModal({
     (preset) => !networks.some((n) => n.id === preset.id),
   );
 
+  const showError = (msg: string) => {
+    setError(msg);
+    triggerFeedback('error');
+  };
+
   const handleAddPreset = (preset: SocialNetwork) => {
     setError(null);
     if (networks.length >= MAX_SOCIAL_NETWORKS) {
-      setError(`Можно добавить не больше ${MAX_SOCIAL_NETWORKS} соцсетей.`);
+      showError(`Можно добавить не больше ${MAX_SOCIAL_NETWORKS} соцсетей.`);
       return;
     }
     if (networks.some((n) => n.id === preset.id)) return;
@@ -77,15 +101,15 @@ export function OwnerSettingsModal({
     setError(null);
     const label = customName.trim().slice(0, 32);
     if (!label) {
-      setError('Введите название соцсети.');
+      showError('Введите название соцсети.');
       return;
     }
     if (networks.length >= MAX_SOCIAL_NETWORKS) {
-      setError(`Можно добавить не больше ${MAX_SOCIAL_NETWORKS} соцсетей.`);
+      showError(`Можно добавить не больше ${MAX_SOCIAL_NETWORKS} соцсетей.`);
       return;
     }
     if (networks.some((n) => n.label.toLowerCase() === label.toLowerCase())) {
-      setError(`Соцсеть «${label}» уже добавлена.`);
+      showError(`Соцсеть «${label}» уже добавлена.`);
       return;
     }
 
@@ -111,11 +135,11 @@ export function OwnerSettingsModal({
     const now = Date.now();
     if (pinLockedUntil > now) {
       const waitSec = Math.ceil((pinLockedUntil - now) / 1000);
-      setError(`Слишком много неверных попыток. Подождите ${waitSec} сек.`);
+      showError(`Слишком много неверных попыток. Подождите ${waitSec} сек.`);
       return;
     }
     if (!unlockPin.trim()) {
-      setError('Введите PIN-код автора.');
+      showError('Введите PIN-код автора.');
       return;
     }
     const ok = await verifyPin(unlockPin, settings.ownerPinHash);
@@ -125,9 +149,9 @@ export function OwnerSettingsModal({
       if (nextAttempts >= 5) {
         const delayMs = Math.min(60_000, 15_000 * Math.pow(2, nextAttempts - 5));
         setPinLockedUntil(Date.now() + delayMs);
-        setError(`Неверный PIN-код. Повторите через ${Math.ceil(delayMs / 1000)} сек.`);
+        showError(`Неверный PIN-код. Повторите через ${Math.ceil(delayMs / 1000)} сек.`);
       } else {
-        setError('Неверный PIN-код.');
+        showError('Неверный PIN-код.');
       }
       return;
     }
@@ -147,7 +171,7 @@ export function OwnerSettingsModal({
     let ownerPinHash = settings.ownerPinHash;
     if (newPin.trim()) {
       if (newPin.trim().length < 4) {
-        setError('PIN-код должен быть не короче 4 символов.');
+        showError('PIN-код должен быть не короче 4 символов.');
         return;
       }
       ownerPinHash = await hashPin(newPin);
@@ -431,6 +455,121 @@ export function OwnerSettingsModal({
                       </button>
                     );
                   })}
+                </div>
+              </div>
+
+              {/* Sound & Haptics Feedback */}
+              <div className="kadr-divider border-t pt-4">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[#475569] dark:text-slate-300">
+                    Звук и виброотклик
+                  </span>
+                  {(settings.soundEnabled || settings.hapticsEnabled) && (
+                    <button
+                      type="button"
+                      data-no-feedback="true"
+                      onClick={() =>
+                        triggerFeedback('success', {
+                          forceSound: settings.soundEnabled,
+                          forceHaptics: settings.hapticsEnabled,
+                        })
+                      }
+                      className="text-[11px] font-semibold text-[#1D4ED8] hover:underline dark:text-blue-400"
+                    >
+                      Проверить отклик
+                    </button>
+                  )}
+                </div>
+                <div className="kadr-subsurface space-y-3 rounded-lg border p-3.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <Smartphone className="kadr-accent-text h-4 w-4 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-[#0F172A] dark:text-slate-100">
+                          Виброотклик
+                        </p>
+                        <p className="kadr-muted-text text-[11px] text-[#64748B] dark:text-slate-400">
+                          {isHapticsSupported()
+                            ? 'Лёгкая вибрация при нажатиях, ошибках и синхронизации'
+                            : 'Не поддерживается текущим браузером (будет работать на Android)'}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={settings.hapticsEnabled}
+                      aria-label="Переключить виброотклик"
+                      data-no-feedback="true"
+                      onClick={() => {
+                        const next = !settings.hapticsEnabled;
+                        onFeedbackChange?.({ hapticsEnabled: next });
+                        if (next) {
+                          triggerFeedback('toggle', {
+                            forceHaptics: true,
+                            forceSound: settings.soundEnabled,
+                          });
+                        }
+                      }}
+                      className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+                        settings.hapticsEnabled
+                          ? 'kadr-btn-primary bg-[#1D4ED8]'
+                          : 'bg-[#CBD5E1] dark:bg-slate-700'
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                          settings.hapticsEnabled ? 'translate-x-5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  <div className="kadr-divider flex items-center justify-between gap-3 border-t pt-3">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      {settings.soundEnabled ? (
+                        <Volume2 className="kadr-accent-text h-4 w-4 shrink-0" />
+                      ) : (
+                        <VolumeX className="kadr-muted-text h-4 w-4 shrink-0 text-[#64748B] dark:text-slate-400" />
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-[#0F172A] dark:text-slate-100">
+                          Звуки интерфейса
+                        </p>
+                        <p className="kadr-muted-text text-[11px] text-[#64748B] dark:text-slate-400">
+                          Мягкие звуковые сигналы действий, завершения и ошибок
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={settings.soundEnabled}
+                      aria-label="Переключить звуки интерфейса"
+                      data-no-feedback="true"
+                      onClick={() => {
+                        const next = !settings.soundEnabled;
+                        onFeedbackChange?.({ soundEnabled: next });
+                        if (next) {
+                          triggerFeedback('success', {
+                            forceSound: true,
+                            forceHaptics: settings.hapticsEnabled,
+                          });
+                        }
+                      }}
+                      className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+                        settings.soundEnabled
+                          ? 'kadr-btn-primary bg-[#1D4ED8]'
+                          : 'bg-[#CBD5E1] dark:bg-slate-700'
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                          settings.soundEnabled ? 'translate-x-5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
                 </div>
               </div>
 

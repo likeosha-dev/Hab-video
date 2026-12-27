@@ -51,6 +51,7 @@ import type {
 import { DEFAULT_MEMBER_PERMISSIONS } from '../types/video';
 import { validateStrongPassword } from '../utils/groupCrypto';
 import { copyToClipboard } from '../utils/videoHelpers';
+import { triggerFeedback } from '../utils/feedback';
 
 interface GroupsModalProps {
   isOpen: boolean;
@@ -157,6 +158,12 @@ export function GroupsModal({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (error) {
+      triggerFeedback('error');
+    }
+  }, [error]);
+
+  useEffect(() => {
     setInvitePermissions({ ...DEFAULT_MEMBER_PERMISSIONS });
   }, [activeGroupId]);
 
@@ -196,8 +203,11 @@ export function GroupsModal({
     if (!myProfile?.handle) return;
     const ok = await copyToClipboard(myProfile.handle);
     if (ok) {
+      triggerFeedback('success');
       setCopiedId(true);
       window.setTimeout(() => setCopiedId(false), 1800);
+    } else {
+      triggerFeedback('error');
     }
   };
 

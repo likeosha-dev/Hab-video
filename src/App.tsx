@@ -101,6 +101,7 @@ import {
   ACCENT_COLORS,
   getStylePresetMeta,
   resolveActiveStylePreset,
+  WHITE_GOLD_MARBLE_BG_URL,
 } from './types/customization';
 import type {
   AppNotification,
@@ -125,7 +126,12 @@ import {
   getNetworkLabel,
   getVideoStorageKey,
 } from './types/video';
-import { loadCustomization, saveCustomization } from './utils/customizationStorage';
+import {
+  loadCustomBackgroundPhoto,
+  loadCustomization,
+  saveCustomBackgroundPhoto,
+  saveCustomization,
+} from './utils/customizationStorage';
 import {
   getNotificationPermissionState,
   isBrowserNotificationSupported,
@@ -171,6 +177,11 @@ import {
   isPublishedAnywhere,
   normalizeUrlForMatch,
 } from './utils/videoHelpers';
+import {
+  initGlobalInteractionFeedback,
+  setFeedbackPreferences,
+  triggerFeedback,
+} from './utils/feedback';
 
 const NAV_TABS: { id: HubTab; label: string; fullTitle: string }[] = [
   { id: 'unpublished', label: 'Не выложенные', fullTitle: 'Не выложенные видео' },
@@ -286,34 +297,90 @@ function clampAlpha(value: number, min: number, max: number): string {
 }
 
 const SURFACE_OVERRIDE_PROPS = [
+  '--kadr-bg',
+  '--kadr-bg-image',
   '--kadr-surface',
   '--kadr-surface-alt',
   '--kadr-surface-tint',
+  '--kadr-modal-bg',
   '--kadr-control-bg',
   '--kadr-control-hover',
+  '--kadr-row-hover',
+  '--kadr-selected-bg',
   '--kadr-header-bg',
-  '--kadr-modal-bg',
+  '--kadr-border',
+  '--kadr-border-strong',
+  '--kadr-text',
+  '--kadr-muted',
+  '--kadr-card-shadow',
   '--kadr-card-backdrop',
+  '--kadr-modal-backdrop',
+  '--kadr-surface-overlay',
+  '--kadr-glow',
 ] as const;
 
-function applyAppearanceToDocument(theme: ThemeMode, customization: CustomizationSettings) {
+function applyAppearanceToDocument(
+  theme: ThemeMode,
+  customization: CustomizationSettings,
+  hasPhotoUrl: boolean,
+) {
+  const customBg = customization.customBackground;
+  const isPhotoActive = Boolean(customBg?.enabled && customBg?.hasPhoto && hasPhotoUrl);
+  const photoPalette =
+    isPhotoActive && customBg?.adaptPalette && customBg.palette ? customBg.palette : null;
+
   const { presetId } = resolveActiveStylePreset(customization);
   const preset = getStylePresetMeta(presetId);
 
   const prefersDark =
     typeof window !== 'undefined' &&
     window.matchMedia('(prefers-color-scheme: dark)').matches;
-  const isDark = preset.forcesDark
-    ? true
-    : preset.forcesLight
-      ? false
-      : theme === 'dark' || (theme === 'system' && prefersDark);
+  const isDark = photoPalette
+    ? photoPalette.isDark
+    : preset.forcesDark
+      ? true
+      : preset.forcesLight
+        ? false
+        : theme === 'dark' || (theme === 'system' && prefersDark);
 
   const root = document.documentElement;
   root.classList.toggle('dark', isDark);
   root.dataset.style = presetId;
+  if (isPhotoActive) {
+    root.dataset.photoBg = 'true';
+  } else {
+    delete root.dataset.photoBg;
+  }
 
-  if (presetId === 'glass' || presetId === 'matte') {
+  for (const prop of SURFACE_OVERRIDE_PROPS) {
+    root.style.removeProperty(prop);
+  }
+
+  if (photoPalette) {
+    root.style.setProperty('--kadr-bg', photoPalette.bgHex);
+    root.style.setProperty('--kadr-bg-image', 'none');
+    root.style.setProperty('--kadr-surface', photoPalette.surfaceRgba);
+    root.style.setProperty('--kadr-surface-alt', photoPalette.surfaceAltRgba);
+    root.style.setProperty('--kadr-surface-tint', photoPalette.surfaceTintRgba);
+    root.style.setProperty('--kadr-modal-bg', photoPalette.modalBgRgba);
+    root.style.setProperty('--kadr-control-bg', photoPalette.controlBgRgba);
+    root.style.setProperty('--kadr-control-hover', photoPalette.controlHoverRgba);
+    root.style.setProperty('--kadr-row-hover', photoPalette.rowHoverRgba);
+    root.style.setProperty('--kadr-selected-bg', photoPalette.selectedBgRgba);
+    root.style.setProperty('--kadr-header-bg', photoPalette.headerBgRgba);
+    root.style.setProperty('--kadr-border', photoPalette.borderRgba);
+    root.style.setProperty('--kadr-border-strong', photoPalette.borderStrongRgba);
+    root.style.setProperty('--kadr-text', photoPalette.textHex);
+    root.style.setProperty('--kadr-muted', photoPalette.mutedHex);
+    root.style.setProperty('--kadr-card-backdrop', 'none');
+    root.style.setProperty('--kadr-modal-backdrop', 'none');
+    root.style.setProperty(
+      '--kadr-card-shadow',
+      photoPalette.isDark
+        ? '0 8px 28px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.08)'
+        : '0 8px 24px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.65)',
+    );
+  } else if (presetId === 'glass' || presetId === 'matte') {
     const effect = presetId === 'glass' ? customization.glassEffect : customization.matteEffect;
     const transparency = Math.min(85, Math.max(10, effect?.transparency ?? (presetId === 'glass' ? 55 : 34)));
     const blur = Math.min(28, Math.max(0, effect?.blur ?? 0));
@@ -360,10 +427,6 @@ function applyAppearanceToDocument(theme: ThemeMode, customization: Customizatio
       root.style.setProperty('--kadr-modal-bg', `rgba(${rgbModal}, ${clampAlpha(surfaceAlpha + 0.18, 0.5, 0.95)})`);
       root.style.setProperty('--kadr-card-backdrop', blur > 0 ? `blur(${blur}px) saturate(110%)` : 'none');
     }
-  } else {
-    for (const prop of SURFACE_OVERRIDE_PROPS) {
-      root.style.removeProperty(prop);
-    }
   }
 
   const accentMeta = customization.accentColor
@@ -375,6 +438,11 @@ function applyAppearanceToDocument(theme: ThemeMode, customization: Customizatio
     root.style.setProperty('--kadr-accent-hover', accentMeta.hoverHex);
     root.style.setProperty('--kadr-accent-soft', accentMeta.softHex);
     root.style.setProperty('--kadr-accent-text', '#ffffff');
+  } else if (photoPalette) {
+    root.style.setProperty('--kadr-accent', photoPalette.accentHex);
+    root.style.setProperty('--kadr-accent-hover', photoPalette.accentHoverHex);
+    root.style.setProperty('--kadr-accent-soft', photoPalette.accentSoftHex);
+    root.style.setProperty('--kadr-accent-text', photoPalette.accentTextHex);
   } else {
     root.style.removeProperty('--kadr-accent');
     root.style.removeProperty('--kadr-accent-hover');
@@ -384,7 +452,7 @@ function applyAppearanceToDocument(theme: ThemeMode, customization: Customizatio
 
   const themeMeta = document.querySelector('meta[name="theme-color"]');
   if (themeMeta) {
-    themeMeta.setAttribute('content', isDark ? '#0B1120' : '#FFFFFF');
+    themeMeta.setAttribute('content', photoPalette ? photoPalette.bgHex : isDark ? '#0B1120' : '#FFFFFF');
   }
 
   const iosBarMeta = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
@@ -414,6 +482,9 @@ export default function App() {
   const [settings, setSettings] = useState<HubSettings>(() => loadSettings());
   const [customization, setCustomization] = useState<CustomizationSettings>(() =>
     loadCustomization(),
+  );
+  const [customBgPhoto, setCustomBgPhoto] = useState<string | null>(() =>
+    loadCustomBackgroundPhoto(),
   );
 
   const [activeTab, setActiveTab] = useState<HubTab>('unpublished');
@@ -514,6 +585,8 @@ export default function App() {
         customMessage ||
         (failed ? 'Не удалось синхронизировать' : 'Синхронизировано с сервером'),
     });
+
+    triggerFeedback(failed ? 'error' : 'sync');
 
     syncHideTimerRef.current = window.setTimeout(
       () => {
@@ -704,7 +777,19 @@ export default function App() {
 
   useEffect(() => {
     saveSettings(settings);
+    setFeedbackPreferences({
+      soundEnabled: settings.soundEnabled,
+      hapticsEnabled: settings.hapticsEnabled,
+    });
   }, [settings]);
+
+  useEffect(() => {
+    setFeedbackPreferences({
+      soundEnabled: settings.soundEnabled,
+      hapticsEnabled: settings.hapticsEnabled,
+    });
+    return initGlobalInteractionFeedback();
+  }, []);
 
   useEffect(() => {
     saveCustomization(customization);
@@ -838,6 +923,7 @@ export default function App() {
         settleInitialSync(offline);
         if (!offline) {
           setToast('Ошибка синхронизации с облаком.');
+          triggerFeedback('error');
         }
       },
     );
@@ -1012,6 +1098,7 @@ export default function App() {
           void purgeGroupVideoCaches(activeGroupId).catch(() => {});
           setActiveGroupId(null);
           setToast('Вы были исключены из группы.');
+          triggerFeedback('error');
         }
         sawMemberSnapshot = true;
       },
@@ -1478,14 +1565,14 @@ export default function App() {
   }, [isGroupMode, activeGroupId, user, myGroupMember, activeGroupHeader?.ownerId]);
 
   useLayoutEffect(() => {
-    applyAppearanceToDocument(settings.theme, customization);
+    applyAppearanceToDocument(settings.theme, customization, Boolean(customBgPhoto));
 
     if (settings.theme !== 'system') return;
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    const handler = () => applyAppearanceToDocument('system', customization);
+    const handler = () => applyAppearanceToDocument('system', customization, Boolean(customBgPhoto));
     mq.addEventListener('change', handler);
     return () => mq.removeEventListener('change', handler);
-  }, [settings.theme, customization]);
+  }, [settings.theme, customization, customBgPhoto]);
 
   useEffect(() => {
     if (splashPhase === 'enter' || introAnimDone) return;
@@ -1509,7 +1596,23 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  const showToast = (msg: string) => setToast(msg);
+  const showToast = useCallback(
+    (msg: string, kind?: 'error' | 'success' | 'info') => {
+      setToast(msg);
+      const looksLikeError =
+        kind === 'error' ||
+        (!kind &&
+          /ошибк|не удалось|нет прав|заблок|исключ|не найден|превыш|недостаточно|некорректн|неверн|устарел|сначала|запрещ|не поддерж|больше не|прекращ/i.test(
+            msg,
+          ));
+      if (looksLikeError) {
+        triggerFeedback('error');
+      } else if (kind === 'success') {
+        triggerFeedback('success');
+      }
+    },
+    [],
+  );
 
   const stats = useMemo(() => {
     const total = videos.length;
@@ -1681,6 +1784,39 @@ export default function App() {
       return new Date(b.addedAt).getTime() - new Date(a.addedAt).getTime();
     });
   }, [videos, activeTab, publishFilter, searchQuery, sortBy, activeNetworks, activeNetworkIds]);
+
+  const VIDEO_BATCH_SIZE = 24;
+  const [visibleVideoLimit, setVisibleVideoLimit] = useState(VIDEO_BATCH_SIZE);
+  const loadMoreVideosRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setVisibleVideoLimit(VIDEO_BATCH_SIZE);
+  }, [activeTab, publishFilter, searchQuery, sortBy, activeGroupId, viewMode]);
+
+  const renderedVideos = useMemo(
+    () => filteredVideos.slice(0, visibleVideoLimit),
+    [filteredVideos, visibleVideoLimit],
+  );
+  const hasMoreRenderedVideos = visibleVideoLimit < filteredVideos.length;
+
+  useEffect(() => {
+    if (!hasMoreRenderedVideos) return;
+    const node = loadMoreVideosRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setVisibleVideoLimit((prev) =>
+            Math.min(filteredVideos.length, prev + VIDEO_BATCH_SIZE),
+          );
+        }
+      },
+      { rootMargin: '600px 0px' },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMoreRenderedVideos, filteredVideos.length]);
 
   const handleSelectTab = (tabId: HubTab) => {
     setActiveTab(tabId);
@@ -1933,13 +2069,14 @@ export default function App() {
         } else {
           setGroupUnlockError('Неверный пароль группы.');
         }
+        triggerFeedback('error');
         return;
       }
       setGroupUnlockAttempts(0);
       setGroupUnlockLockedUntil(0);
       setGroupKeys((prev) => ({ ...prev, [activeGroupHeader.id]: key }));
       setGroupUnlockPassword('');
-      showToast(`Группа «${activeGroupHeader.name}» расшифрована.`);
+      showToast(`Группа «${activeGroupHeader.name}» расшифрована.`, 'success');
     } finally {
       setUnlockingGroup(false);
     }
@@ -2061,7 +2198,7 @@ export default function App() {
       })();
     }
 
-    showToast(isEdit ? 'Изменения сохранены.' : 'Видео добавлено в хаб.');
+    showToast(isEdit ? 'Изменения сохранены.' : 'Видео добавлено в хаб.', 'success');
   };
 
   const handleSavedVideosBatch = (
@@ -2182,7 +2319,7 @@ export default function App() {
       })();
     }
 
-    showToast(`Добавлено видео: ${items.length}.`);
+    showToast(`Добавлено видео: ${items.length}.`, 'success');
   };
 
   const handleSyncLocalFilesToCloud = async () => {
@@ -2439,6 +2576,7 @@ export default function App() {
     const nextPublished = !currentMap[platform];
     const netLabel = getNetworkLabel(activeNetworks, platform);
     handleSetPlatformPublished(video.id, platform, nextPublished);
+    triggerFeedback('toggle');
     showToast(
       nextPublished
         ? `Отмечено: выложено в ${netLabel}.`
@@ -2623,7 +2761,7 @@ export default function App() {
 
       const actionLabel = removeFromPersonal ? 'Перенесено' : 'Скопировано';
       const skipSuffix = skippedCount > 0 ? `, пропущено: ${skippedCount}` : '';
-      showToast(`${actionLabel} в «${groupName}»: ${transferredIds.length}${skipSuffix}.`);
+      showToast(`${actionLabel} в «${groupName}»: ${transferredIds.length}${skipSuffix}.`, 'success');
     }
 
     return { transferredIds, skippedCount };
@@ -2738,11 +2876,11 @@ export default function App() {
     setSelectedIds([]);
 
     if (target === 'clear') {
-      showToast(`Сняты отметки публикации: ${count} видео.`);
+      showToast(`Сняты отметки публикации: ${count} видео.`, 'success');
     } else if (target === 'all') {
-      showToast(`Отмечено во всех соцсетях: ${count} видео.`);
+      showToast(`Отмечено во всех соцсетях: ${count} видео.`, 'success');
     } else {
-      showToast(`Отмечено в ${getNetworkLabel(activeNetworks, target)}: ${count} видео.`);
+      showToast(`Отмечено в ${getNetworkLabel(activeNetworks, target)}: ${count} видео.`, 'success');
     }
   };
 
@@ -2769,6 +2907,7 @@ export default function App() {
       if (deleteTarget?.id === video.id) setDeleteTarget(null);
       try {
         await trackServerSync(deleteGroupVideo(activeGroupId, video.id, video.chunkCount ?? 0));
+        triggerFeedback('delete');
         showToast('Видео удалено из группы.');
       } catch {
         showToast('Не удалось удалить видео из группы.');
@@ -2853,6 +2992,7 @@ export default function App() {
         return next;
       });
     }
+    triggerFeedback('delete');
     showToast(
       wasPublished
         ? 'Видео удалено и сохранено в «Истории» выложенных.'
@@ -3282,143 +3422,236 @@ export default function App() {
             )}
           </div>
         </div>
-      ) : viewMode === 'grid' ? (
-        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          {filteredVideos.map((video) => (
-            <VideoCard
-              key={video.id}
-              video={video}
-              networks={activeNetworks}
-              viewMode="grid"
-              canEdit={canEditVideos}
-              canMarkStatus={canMarkVideos}
-              canEditMeta={canEditVideos}
-              canDeleteVideo={canDeleteVideos}
-              storageKey={storageKeyFor(video.id)}
-              selectionMode={selectionMode}
-              isSelected={selectedIdSet.has(video.id)}
-              onToggleSelect={handleToggleSelectVideo}
-              onPlay={handlePlayVideo}
-              onPublish={handlePublishVideo}
-              onTogglePlatform={stableTogglePlatform}
-              onEdit={handleEditVideo}
-              onDelete={handleDeleteVideo}
-              onTransferToGroup={canOfferGroupTransfer ? handleTransferToGroup : undefined}
-            />
-          ))}
-        </div>
-      ) : viewMode === 'compact' ? (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-          {filteredVideos.map((video) => (
-            <VideoCard
-              key={video.id}
-              video={video}
-              networks={activeNetworks}
-              viewMode="compact"
-              canEdit={canEditVideos}
-              canMarkStatus={canMarkVideos}
-              canEditMeta={canEditVideos}
-              canDeleteVideo={canDeleteVideos}
-              storageKey={storageKeyFor(video.id)}
-              selectionMode={selectionMode}
-              isSelected={selectedIdSet.has(video.id)}
-              onToggleSelect={handleToggleSelectVideo}
-              onPlay={handlePlayVideo}
-              onPublish={handlePublishVideo}
-              onTogglePlatform={stableTogglePlatform}
-              onEdit={handleEditVideo}
-              onDelete={handleDeleteVideo}
-            />
-          ))}
-        </div>
-      ) : viewMode === 'table' ? (
-        <div className="kadr-card overflow-hidden rounded-[10px] border">
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left">
-              <thead>
-                <tr className="kadr-table-head border-b text-[11px] font-semibold tracking-wide uppercase">
-                  {selectionMode && <th className="w-10 py-2.5 pr-1 pl-3.5" aria-label="Выбор" />}
-                  <th className="py-2.5 pr-3 pl-4">Видео</th>
-                  {activeNetworks.map((net) => (
-                    <th key={net.id} className="px-3 py-2.5 whitespace-nowrap">
-                      {net.label}
-                    </th>
-                  ))}
-                  <th className="px-3 py-2.5">Длина</th>
-                  <th className="px-3 py-2.5">Размер</th>
-                  <th className="px-3 py-2.5">Добавлено</th>
-                  {(canMarkVideos || canEditVideos || canDeleteVideos || canOfferGroupTransfer) && (
-                    <th className="py-2.5 pr-4 pl-2 text-right">Действия</th>
-                  )}
-                </tr>
-              </thead>
-              <tbody>
-                {filteredVideos.map((video) => (
-                  <VideoTableRow
-                    key={video.id}
-                    video={video}
-                    networks={activeNetworks}
-                    canEdit={canEditVideos}
-                    canMarkStatus={canMarkVideos}
-                    canEditMeta={canEditVideos}
-                    canDeleteVideo={canDeleteVideos}
-                    storageKey={storageKeyFor(video.id)}
-                    selectionMode={selectionMode}
-                    isSelected={selectedIdSet.has(video.id)}
-                    onToggleSelect={handleToggleSelectVideo}
-                    onPlay={handlePlayVideo}
-                    onPublish={handlePublishVideo}
-                    onTogglePlatform={stableTogglePlatform}
-                    onEdit={handleEditVideo}
-                    onDelete={handleDeleteVideo}
-                    onTransferToGroup={canOfferGroupTransfer ? handleTransferToGroup : undefined}
-                  />
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
       ) : (
-        <div className="kadr-card overflow-hidden rounded-[10px] border">
-          {filteredVideos.map((video) => (
-            <VideoCard
-              key={video.id}
-              video={video}
-              networks={activeNetworks}
-              viewMode="list"
-              canEdit={canEditVideos}
-              canMarkStatus={canMarkVideos}
-              canEditMeta={canEditVideos}
-              canDeleteVideo={canDeleteVideos}
-              storageKey={storageKeyFor(video.id)}
-              selectionMode={selectionMode}
-              isSelected={selectedIdSet.has(video.id)}
-              onToggleSelect={handleToggleSelectVideo}
-              onPlay={handlePlayVideo}
-              onPublish={handlePublishVideo}
-              onTogglePlatform={stableTogglePlatform}
-              onEdit={handleEditVideo}
-              onDelete={handleDeleteVideo}
-              onTransferToGroup={canOfferGroupTransfer ? handleTransferToGroup : undefined}
-            />
-          ))}
-        </div>
+        <>
+          {viewMode === 'grid' ? (
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+              {renderedVideos.map((video) => (
+                <VideoCard
+                  key={video.id}
+                  video={video}
+                  networks={activeNetworks}
+                  viewMode="grid"
+                  canEdit={canEditVideos}
+                  canMarkStatus={canMarkVideos}
+                  canEditMeta={canEditVideos}
+                  canDeleteVideo={canDeleteVideos}
+                  storageKey={storageKeyFor(video.id)}
+                  selectionMode={selectionMode}
+                  isSelected={selectedIdSet.has(video.id)}
+                  onToggleSelect={handleToggleSelectVideo}
+                  onPlay={handlePlayVideo}
+                  onPublish={handlePublishVideo}
+                  onTogglePlatform={stableTogglePlatform}
+                  onEdit={handleEditVideo}
+                  onDelete={handleDeleteVideo}
+                  onTransferToGroup={canOfferGroupTransfer ? handleTransferToGroup : undefined}
+                />
+              ))}
+            </div>
+          ) : viewMode === 'compact' ? (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+              {renderedVideos.map((video) => (
+                <VideoCard
+                  key={video.id}
+                  video={video}
+                  networks={activeNetworks}
+                  viewMode="compact"
+                  canEdit={canEditVideos}
+                  canMarkStatus={canMarkVideos}
+                  canEditMeta={canEditVideos}
+                  canDeleteVideo={canDeleteVideos}
+                  storageKey={storageKeyFor(video.id)}
+                  selectionMode={selectionMode}
+                  isSelected={selectedIdSet.has(video.id)}
+                  onToggleSelect={handleToggleSelectVideo}
+                  onPlay={handlePlayVideo}
+                  onPublish={handlePublishVideo}
+                  onTogglePlatform={stableTogglePlatform}
+                  onEdit={handleEditVideo}
+                  onDelete={handleDeleteVideo}
+                />
+              ))}
+            </div>
+          ) : viewMode === 'table' ? (
+            <div className="kadr-card overflow-hidden rounded-[10px] border">
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left">
+                  <thead>
+                    <tr className="kadr-table-head border-b text-[11px] font-semibold tracking-wide uppercase">
+                      {selectionMode && <th className="w-10 py-2.5 pr-1 pl-3.5" aria-label="Выбор" />}
+                      <th className="py-2.5 pr-3 pl-4">Видео</th>
+                      {activeNetworks.map((net) => (
+                        <th key={net.id} className="px-3 py-2.5 whitespace-nowrap">
+                          {net.label}
+                        </th>
+                      ))}
+                      <th className="px-3 py-2.5">Длина</th>
+                      <th className="px-3 py-2.5">Размер</th>
+                      <th className="px-3 py-2.5">Добавлено</th>
+                      {(canMarkVideos || canEditVideos || canDeleteVideos || canOfferGroupTransfer) && (
+                        <th className="py-2.5 pr-4 pl-2 text-right">Действия</th>
+                      )}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {renderedVideos.map((video) => (
+                      <VideoTableRow
+                        key={video.id}
+                        video={video}
+                        networks={activeNetworks}
+                        canEdit={canEditVideos}
+                        canMarkStatus={canMarkVideos}
+                        canEditMeta={canEditVideos}
+                        canDeleteVideo={canDeleteVideos}
+                        storageKey={storageKeyFor(video.id)}
+                        selectionMode={selectionMode}
+                        isSelected={selectedIdSet.has(video.id)}
+                        onToggleSelect={handleToggleSelectVideo}
+                        onPlay={handlePlayVideo}
+                        onPublish={handlePublishVideo}
+                        onTogglePlatform={stableTogglePlatform}
+                        onEdit={handleEditVideo}
+                        onDelete={handleDeleteVideo}
+                        onTransferToGroup={canOfferGroupTransfer ? handleTransferToGroup : undefined}
+                      />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : (
+            <div className="kadr-card overflow-hidden rounded-[10px] border">
+              {renderedVideos.map((video) => (
+                <VideoCard
+                  key={video.id}
+                  video={video}
+                  networks={activeNetworks}
+                  viewMode="list"
+                  canEdit={canEditVideos}
+                  canMarkStatus={canMarkVideos}
+                  canEditMeta={canEditVideos}
+                  canDeleteVideo={canDeleteVideos}
+                  storageKey={storageKeyFor(video.id)}
+                  selectionMode={selectionMode}
+                  isSelected={selectedIdSet.has(video.id)}
+                  onToggleSelect={handleToggleSelectVideo}
+                  onPlay={handlePlayVideo}
+                  onPublish={handlePublishVideo}
+                  onTogglePlatform={stableTogglePlatform}
+                  onEdit={handleEditVideo}
+                  onDelete={handleDeleteVideo}
+                  onTransferToGroup={canOfferGroupTransfer ? handleTransferToGroup : undefined}
+                />
+              ))}
+            </div>
+          )}
+          {hasMoreRenderedVideos && (
+            <div ref={loadMoreVideosRef} className="flex justify-center pt-5">
+              <button
+                type="button"
+                onClick={() =>
+                  setVisibleVideoLimit((prev) =>
+                    Math.min(filteredVideos.length, prev + VIDEO_BATCH_SIZE),
+                  )
+                }
+                className="kadr-control h-9 rounded-md border px-4 text-xs font-medium transition-colors"
+              >
+                Показать ещё ({filteredVideos.length - renderedVideos.length})
+              </button>
+            </div>
+          )}
+        </>
       )}
     </section>
   );
 
+  const activeStylePresetId = resolveActiveStylePreset(customization).presetId;
+  const isCustomPhotoActive = Boolean(
+    customization.customBackground?.enabled &&
+      customization.customBackground?.hasPhoto &&
+      customBgPhoto,
+  );
+  const isMarblePresetActive = !isCustomPhotoActive && activeStylePresetId === 'marble';
+  const customPhotoScrimRgba = (() => {
+    const opacity = ((customization.customBackground?.scrimOpacity ?? 28) / 100).toFixed(2);
+    const isDarkPhoto = customization.customBackground?.palette
+      ? customization.customBackground.palette.isDark
+      : true;
+    return isDarkPhoto ? `rgba(6, 10, 20, ${opacity})` : `rgba(248, 250, 252, ${opacity})`;
+  })();
+
+  const handleSaveCustomBgPhoto = (dataUrl: string | null) => {
+    const ok = saveCustomBackgroundPhoto(dataUrl);
+    if (!ok) {
+      showToast('Не удалось сохранить фото: недостаточно места в памяти браузера.');
+      return false;
+    }
+    setCustomBgPhoto(dataUrl);
+    return true;
+  };
+
   return (
-    <div className="kadr-shell min-h-screen transition-colors duration-200">
+    <div className="kadr-shell relative min-h-screen transition-colors duration-200">
+      {isCustomPhotoActive && customBgPhoto && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+        >
+          <img
+            src={customBgPhoto}
+            alt=""
+            decoding="async"
+            className="h-full w-full scale-105 object-cover transition-[filter] duration-200"
+            style={{
+              filter:
+                (customization.customBackground?.photoBlur ?? 0) > 0
+                  ? `blur(${customization.customBackground?.photoBlur}px)`
+                  : undefined,
+            }}
+          />
+          <div
+            className="absolute inset-0 transition-colors duration-200"
+            style={{ backgroundColor: customPhotoScrimRgba }}
+          />
+        </div>
+      )}
+
+      {isMarblePresetActive && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[#FAF9F7]"
+        >
+          <img
+            src={WHITE_GOLD_MARBLE_BG_URL}
+            alt=""
+            decoding="async"
+            className="h-full w-full object-cover"
+            style={{ filter: 'saturate(1.2) contrast(1.03)' }}
+          />
+          <img
+            src={WHITE_GOLD_MARBLE_BG_URL}
+            alt=""
+            decoding="async"
+            className="absolute inset-0 h-full w-full object-cover mix-blend-multiply opacity-80"
+            style={{
+              transform: 'rotate(90deg) scale(-1.12, 1.12)',
+              filter: 'saturate(1.32) contrast(1.06) brightness(1.02)',
+            }}
+          />
+          <div
+            className="absolute inset-0"
+            style={{ backgroundColor: 'rgba(255, 255, 255, 0.08)' }}
+          />
+        </div>
+      )}
+
       <LaunchSplash onPhaseChange={setSplashPhase} />
 
       {/* Strict 3-zone Top Bar */}
       <header
         className={`kadr-header sticky top-0 z-30 border-b ${
-          splashPhase === 'enter'
-            ? 'opacity-0'
-            : !introAnimDone
-              ? 'kadr-launch-header'
-              : ''
+          splashPhase !== 'enter' && !introAnimDone ? 'kadr-launch-header' : ''
         }`}
       >
         <div className="mx-auto flex h-16 max-w-[1280px] items-center justify-between gap-4 px-4 sm:gap-8 sm:px-6">
@@ -3536,12 +3769,8 @@ export default function App() {
       </header>
 
       <main
-        className={`mx-auto max-w-[1280px] px-4 pt-6 pb-20 sm:px-6 sm:pt-8 sm:pb-20 ${
-          splashPhase === 'enter'
-            ? 'opacity-0'
-            : !introAnimDone
-              ? 'kadr-launch-main'
-              : ''
+        className={`relative z-10 mx-auto max-w-[1280px] px-4 pt-6 pb-20 sm:px-6 sm:pt-8 sm:pb-20 ${
+          splashPhase !== 'enter' && !introAnimDone ? 'kadr-launch-main' : ''
         }`}
       >
         {/* Mobile tab strip */}
@@ -3953,9 +4182,11 @@ export default function App() {
       <CustomizationModal
         isOpen={isCustomizationOpen}
         customization={customization}
+        customBgPhoto={customBgPhoto}
         networks={activeNetworks}
         onClose={() => setIsCustomizationOpen(false)}
         onChangeCustomization={setCustomization}
+        onSaveCustomBgPhoto={handleSaveCustomBgPhoto}
         onReorderNetworks={handleReorderNetworks}
       />
 
@@ -3984,7 +4215,11 @@ export default function App() {
             ownerModal.mode === 'unlock'
               ? 'Доступ автора разблокирован.'
               : 'Настройки сохранены.',
+            'success',
           );
+        }}
+        onFeedbackChange={(patch) => {
+          setSettings((prev) => ({ ...prev, ...patch }));
         }}
         onThemeChange={(theme) => {
           const next = { ...settings, theme };

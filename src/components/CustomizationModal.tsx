@@ -1,20 +1,25 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
   CalendarDays,
+  Check,
   Eye,
   EyeOff,
+  ImagePlus,
   LayoutTemplate,
   Palette,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
+  Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import type {
   AccentColorId,
+  CustomBackgroundSettings,
   CustomizationSettings,
   GlassEffectSettings,
   LayoutBlockId,
@@ -22,6 +27,7 @@ import type {
 } from '../types/customization';
 import {
   ACCENT_COLORS,
+  DEFAULT_CUSTOM_BACKGROUND,
   DEFAULT_CUSTOMIZATION,
   DEFAULT_GLASS_EFFECT,
   DEFAULT_MATTE_EFFECT,
@@ -35,13 +41,16 @@ import {
 } from '../types/customization';
 import type { HubTab, SocialNetwork } from '../types/video';
 import { TAB_LABELS } from '../types/video';
+import { buildPhotoPalette, processCustomBackgroundPhoto } from '../utils/photoTheme';
 
 interface CustomizationModalProps {
   isOpen: boolean;
   customization: CustomizationSettings;
+  customBgPhoto: string | null;
   networks: SocialNetwork[];
   onClose: () => void;
   onChangeCustomization: (next: CustomizationSettings) => void;
+  onSaveCustomBgPhoto: (dataUrl: string | null) => boolean;
   onReorderNetworks: (next: SocialNetwork[]) => void;
 }
 
@@ -362,21 +371,274 @@ function MaterialEffectEditor({
   );
 }
 
+interface PhotoBackgroundEditorProps {
+  photoUrl: string;
+  value: CustomBackgroundSettings;
+  onCommit: (next: CustomBackgroundSettings, resetAccent?: boolean) => void;
+  onPickPhoto: () => void;
+  onDeletePhoto: () => void;
+  onBack: () => void;
+}
+
+function PhotoBackgroundEditor({
+  photoUrl,
+  value,
+  onCommit,
+  onPickPhoto,
+  onDeletePhoto,
+  onBack,
+}: PhotoBackgroundEditorProps) {
+  const palette = value.palette;
+  const swatches = palette?.swatches ?? [];
+  const activeAccent = palette?.accentHex ?? '#1D4ED8';
+  const isDarkPhoto = palette ? palette.isDark : true;
+  const scrimColor = isDarkPhoto
+    ? `rgba(6, 10, 20, ${(value.scrimOpacity / 100).toFixed(2)})`
+    : `rgba(248, 250, 252, ${(value.scrimOpacity / 100).toFixed(2)})`;
+
+  const updatePhotoSetting = (patch: Partial<CustomBackgroundSettings>, resetAccent = false) => {
+    const next: CustomBackgroundSettings = { ...value, ...patch };
+    if (next.palette && (patch.cardTransparency !== undefined || patch.selectedSwatchIndex !== undefined)) {
+      next.palette = buildPhotoPalette(
+        next.palette.dominantHex,
+        next.palette.swatches,
+        next.palette.isDark,
+        next.selectedSwatchIndex,
+        next.cardTransparency,
+      );
+    }
+    onCommit(next, resetAccent);
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={onBack}
+          className="kadr-control inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          <span>Назад к стилям</span>
+        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onPickPhoto}
+            className="kadr-control inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            <span>Другое фото</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onDeletePhoto();
+              onBack();
+            }}
+            className="kadr-control inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium text-rose-600 transition-colors dark:text-rose-400"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            <span>Удалить</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Live preview card over the uploaded photo */}
+      <div className="relative overflow-hidden rounded-xl border border-black/15 p-4 sm:p-5">
+        <div
+          className="absolute inset-0 scale-105 bg-cover bg-center"
+          style={{
+            backgroundImage: `url(${photoUrl})`,
+            filter: value.photoBlur > 0 ? `blur(${value.photoBlur}px)` : undefined,
+          }}
+        />
+        <div className="absolute inset-0" style={{ backgroundColor: scrimColor }} />
+        <div
+          className="relative mx-auto flex max-w-sm flex-col gap-2.5 rounded-lg border p-3.5 shadow-sm"
+          style={{
+            backgroundColor: palette?.surfaceRgba ?? 'rgba(15, 23, 42, 0.78)',
+            borderColor: palette?.borderRgba ?? 'rgba(255, 255, 255, 0.25)',
+            color: palette?.textHex ?? '#F8FAFC',
+          }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold">Предпросмотр темы по фото</span>
+            <span
+              className="rounded px-2 py-0.5 text-[10px] font-semibold"
+              style={{
+                backgroundColor: activeAccent,
+                color: palette?.accentTextHex ?? '#FFFFFF',
+              }}
+            >
+              Кнопка
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {swatches.map((hex) => (
+              <span
+                key={hex}
+                className="h-3.5 w-3.5 rounded-full border border-white/50"
+                style={{ backgroundColor: hex }}
+              />
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Auto palette toggle */}
+      <label className="kadr-subsurface flex cursor-pointer items-center justify-between gap-4 rounded-xl border px-3.5 py-3">
+        <div className="min-w-0">
+          <p className="text-xs font-semibold">Подстраивать палитру под фото</p>
+          <p className="kadr-muted-text mt-0.5 text-[11px] text-[#64748B] dark:text-slate-400">
+            Автоматически меняет оттенки карточек, текста и кнопок под цвета изображения
+          </p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={value.adaptPalette}
+          onClick={() => updatePhotoSetting({ adaptPalette: !value.adaptPalette })}
+          className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+            value.adaptPalette ? 'kadr-btn-primary bg-[#1D4ED8]' : 'bg-[#CBD5E1] dark:bg-slate-700'
+          }`}
+        >
+          <span
+            className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
+              value.adaptPalette ? 'translate-x-5' : 'translate-x-0'
+            }`}
+          />
+        </button>
+      </label>
+
+      {/* Extracted swatches selector */}
+      {value.adaptPalette && swatches.length > 0 && (
+        <div className="kadr-subsurface space-y-2 rounded-xl border p-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold">Оттенок акцента из фото</span>
+            <span className="kadr-muted-text text-[11px] text-[#64748B] dark:text-slate-400">
+              {isDarkPhoto ? 'Тёмная база' : 'Светлая база'}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {swatches.map((hex, index) => {
+              const selected = value.selectedSwatchIndex === index;
+              return (
+                <button
+                  key={`${hex}-${index}`}
+                  type="button"
+                  onClick={() => updatePhotoSetting({ selectedSwatchIndex: index }, true)}
+                  aria-label={`Выбрать цвет ${hex} из фото`}
+                  className={`inline-flex h-9 items-center gap-2 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                    selected ? 'kadr-selected kadr-row-selected' : 'kadr-control'
+                  }`}
+                >
+                  <span
+                    className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-white/50"
+                    style={{ backgroundColor: hex }}
+                  >
+                    {selected && <Check className="h-2.5 w-2.5 text-white drop-shadow" />}
+                  </span>
+                  <span className="font-mono text-[11px] uppercase">{hex}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Photo & Surface sliders */}
+      <div className="kadr-subsurface space-y-4 rounded-xl border p-4">
+        <label className="block space-y-1.5">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold">Размытие фото</span>
+            <span className="font-mono text-xs font-semibold tabular-nums">
+              {value.photoBlur === 0 ? 'Выкл (0 px)' : `${value.photoBlur} px`}
+            </span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={16}
+            step={1}
+            value={value.photoBlur}
+            onChange={(e) => updatePhotoSetting({ photoBlur: Number(e.target.value) })}
+            className="h-6 w-full cursor-pointer accent-[#1D4ED8] dark:accent-blue-500"
+          />
+        </label>
+
+        <label className="kadr-divider block space-y-1.5 border-t pt-3.5">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold">Подложка контраста фона</span>
+            <span className="font-mono text-xs font-semibold tabular-nums">
+              {value.scrimOpacity}%
+            </span>
+          </div>
+          <input
+            type="range"
+            min={10}
+            max={65}
+            step={1}
+            value={value.scrimOpacity}
+            onChange={(e) => updatePhotoSetting({ scrimOpacity: Number(e.target.value) })}
+            className="h-6 w-full cursor-pointer accent-[#1D4ED8] dark:accent-blue-500"
+          />
+        </label>
+
+        <label className="kadr-divider block space-y-1.5 border-t pt-3.5">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold">Прозрачность карточек</span>
+            <span className="font-mono text-xs font-semibold tabular-nums">
+              {value.cardTransparency}%
+            </span>
+          </div>
+          <input
+            type="range"
+            min={15}
+            max={75}
+            step={1}
+            value={value.cardTransparency}
+            onChange={(e) => updatePhotoSetting({ cardTransparency: Number(e.target.value) })}
+            className="h-6 w-full cursor-pointer accent-[#1D4ED8] dark:accent-blue-500"
+          />
+        </label>
+      </div>
+
+      <button
+        type="button"
+        onClick={onBack}
+        className="kadr-btn-primary w-full rounded-lg bg-[#1D4ED8] py-2.5 text-xs font-semibold text-white hover:bg-[#1E40AF]"
+      >
+        Применить и вернуться к стилям
+      </button>
+    </div>
+  );
+}
+
 export function CustomizationModal({
   isOpen,
   customization,
+  customBgPhoto,
   networks,
   onClose,
   onChangeCustomization,
+  onSaveCustomBgPhoto,
   onReorderNetworks,
 }: CustomizationModalProps) {
   const [tab, setTab] = useState<ModalTab>('styles');
   const [effectEditorPreset, setEffectEditorPreset] = useState<MaterialPresetId | null>(null);
+  const [isPhotoEditorOpen, setIsPhotoEditorOpen] = useState(false);
+  const [isProcessingPhoto, setIsProcessingPhoto] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   if (!isOpen) return null;
 
   const resolved = resolveActiveStylePreset(customization);
   const activeMeta = getStylePresetMeta(resolved.presetId);
+  const customBg = customization.customBackground ?? DEFAULT_CUSTOM_BACKGROUND;
+  const hasPhoto = Boolean(customBg.hasPhoto && customBgPhoto);
+  const isPhotoActive = Boolean(customBg.enabled && hasPhoto);
   const calendarSeason = getCalendarSeason();
   const isNYNow = isNewYearPeriod();
   const isHalloweenNow = isHalloweenPeriod();
@@ -387,7 +649,10 @@ export function CustomizationModal({
 
   const handleSelectStyle = (id: StylePresetId) => {
     // If an auto override is currently active and user picks a manual style, let them see it immediately
-    const patch: Partial<CustomizationSettings> = { stylePreset: id };
+    const patch: Partial<CustomizationSettings> = {
+      stylePreset: id,
+      customBackground: { ...customBg, enabled: false },
+    };
     if (resolved.reason === 'season') patch.autoSeasonEnabled = false;
     if (resolved.reason === 'newyear') patch.autoNewYearEnabled = false;
     if (resolved.reason === 'halloween') patch.autoHalloweenEnabled = false;
@@ -404,8 +669,75 @@ export function CustomizationModal({
     update({ [key]: next });
   };
 
+  const handlePickPhotoClick = () => {
+    setPhotoError(null);
+    fileInputRef.current?.click();
+  };
+
+  const handlePhotoFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setPhotoError(null);
+    setIsProcessingPhoto(true);
+    try {
+      const { dataUrl, palette } = await processCustomBackgroundPhoto(
+        file,
+        customBg.cardTransparency,
+      );
+      const saved = onSaveCustomBgPhoto(dataUrl);
+      if (!saved) {
+        setPhotoError('Не удалось сохранить изображение в памяти браузера.');
+        return;
+      }
+      update({
+        accentColor: null,
+        customBackground: {
+          ...customBg,
+          enabled: true,
+          hasPhoto: true,
+          adaptPalette: true,
+          selectedSwatchIndex: 0,
+          palette,
+        },
+      });
+    } catch (err) {
+      setPhotoError(
+        err instanceof Error ? err.message : 'Не удалось обработать выбранное изображение.',
+      );
+    } finally {
+      setIsProcessingPhoto(false);
+    }
+  };
+
+  const handleActivateSavedPhoto = () => {
+    if (!hasPhoto) {
+      handlePickPhotoClick();
+      return;
+    }
+    update({
+      customBackground: {
+        ...customBg,
+        enabled: true,
+      },
+    });
+  };
+
+  const handleRemovePhoto = () => {
+    onSaveCustomBgPhoto(null);
+    setIsPhotoEditorOpen(false);
+    update({
+      customBackground: {
+        ...DEFAULT_CUSTOM_BACKGROUND,
+      },
+    });
+  };
+
   const handleCloseModal = () => {
     setEffectEditorPreset(null);
+    setIsPhotoEditorOpen(false);
+    setPhotoError(null);
     onClose();
   };
 
@@ -452,10 +784,14 @@ export function CustomizationModal({
                 Кастомизация и стили
               </h2>
               <p className="kadr-muted-text text-[11px] text-[#64748B] dark:text-slate-400">
-                Сейчас активен: <span className="font-semibold">{activeMeta.label}</span>
-                {resolved.reason === 'newyear' && ' (авто: Новый год)'}
-                {resolved.reason === 'halloween' && ' (авто: Хэллоуин)'}
-                {resolved.reason === 'season' && ' (авто по сезону)'}
+                Сейчас активен:{' '}
+                <span className="font-semibold">
+                  {isPhotoActive ? 'Своё фото' : activeMeta.label}
+                </span>
+                {isPhotoActive && customBg.adaptPalette && ' (палитра по фото)'}
+                {!isPhotoActive && resolved.reason === 'newyear' && ' (авто: Новый год)'}
+                {!isPhotoActive && resolved.reason === 'halloween' && ' (авто: Хэллоуин)'}
+                {!isPhotoActive && resolved.reason === 'season' && ' (авто по сезону)'}
               </p>
             </div>
           </div>
@@ -468,6 +804,14 @@ export function CustomizationModal({
             <X className="h-4 w-4" />
           </button>
         </div>
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          onChange={handlePhotoFileChange}
+          className="hidden"
+        />
 
         {/* Sub-navigation */}
         <div className="kadr-modal-band grid grid-cols-3 gap-1 border-b px-4 py-2 sm:flex sm:px-5">
@@ -487,6 +831,7 @@ export function CustomizationModal({
                 onClick={() => {
                   setTab(item.id);
                   setEffectEditorPreset(null);
+                  setIsPhotoEditorOpen(false);
                 }}
                 className={`inline-flex flex-col items-center justify-center gap-1 rounded-md px-2.5 py-2 text-[11px] font-semibold transition-colors whitespace-nowrap sm:h-9 sm:flex-row sm:gap-1.5 sm:px-3.5 sm:py-0 sm:text-xs ${
                   active
@@ -502,7 +847,23 @@ export function CustomizationModal({
         </div>
 
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
-          {tab === 'styles' && effectEditorPreset && (
+          {tab === 'styles' && isPhotoEditorOpen && hasPhoto && customBgPhoto && (
+            <PhotoBackgroundEditor
+              photoUrl={customBgPhoto}
+              value={customBg}
+              onCommit={(next, resetAccent) =>
+                update({
+                  ...(resetAccent ? { accentColor: null } : {}),
+                  customBackground: { ...next, enabled: true, hasPhoto: true },
+                })
+              }
+              onPickPhoto={handlePickPhotoClick}
+              onDeletePhoto={handleRemovePhoto}
+              onBack={() => setIsPhotoEditorOpen(false)}
+            />
+          )}
+
+          {tab === 'styles' && !isPhotoEditorOpen && effectEditorPreset && (
             <MaterialEffectEditor
               presetId={effectEditorPreset}
               value={
@@ -518,8 +879,134 @@ export function CustomizationModal({
             />
           )}
 
-          {tab === 'styles' && !effectEditorPreset && (
+          {tab === 'styles' && !isPhotoEditorOpen && !effectEditorPreset && (
             <div className="space-y-5">
+              {/* Custom photo background + adaptive palette */}
+              <div>
+                <h3 className="mb-2.5 text-xs font-semibold uppercase tracking-wide text-[#64748B] dark:text-slate-400">
+                  Свой фон по фотографии
+                </h3>
+                <div
+                  className={`kadr-subsurface rounded-xl border p-3.5 transition-colors ${
+                    isPhotoActive ? 'kadr-selected ring-2 ring-[#1D4ED8]/25' : ''
+                  }`}
+                >
+                  {!hasPhoto || !customBgPhoto ? (
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="flex items-start gap-3">
+                        <div className="kadr-control flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border">
+                          <ImagePlus className="kadr-accent-text h-5 w-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold">Загрузить свою фотографию</p>
+                          <p className="kadr-muted-text mt-0.5 text-[11px] leading-snug text-[#64748B] dark:text-slate-400">
+                            Цвета карточек, кнопок и интерфейса автоматически подстроятся под оттенки фото.
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isProcessingPhoto}
+                        onClick={handlePickPhotoClick}
+                        className="kadr-btn-primary inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#1D4ED8] px-3.5 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60"
+                      >
+                        <Upload className="h-3.5 w-3.5" />
+                        <span>{isProcessingPhoto ? 'Обработка...' : 'Выбрать фото'}</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                        <button
+                          type="button"
+                          onClick={handleActivateSavedPhoto}
+                          className="relative h-16 w-full shrink-0 overflow-hidden rounded-lg border border-black/15 text-left sm:w-28"
+                        >
+                          <img
+                            src={customBgPhoto}
+                            alt="Загруженный фон"
+                            className="h-full w-full object-cover"
+                          />
+                          {isPhotoActive && (
+                            <span className="absolute right-1.5 bottom-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                              Активен
+                            </span>
+                          )}
+                        </button>
+
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-xs font-semibold">Фотография фона</p>
+                            {customBg.palette && (
+                              <div className="flex items-center gap-1">
+                                {customBg.palette.swatches.map((hex) => (
+                                  <span
+                                    key={hex}
+                                    title={hex}
+                                    className="h-3.5 w-3.5 rounded-full border border-white/50 shadow-2xs"
+                                    style={{ backgroundColor: hex }}
+                                  />
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                          <p className="kadr-muted-text text-[11px] text-[#64748B] dark:text-slate-400">
+                            {customBg.adaptPalette
+                              ? 'Адаптивная палитра подстроена под оттенки фото'
+                              : 'Используются цвета выбранного стиля'}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                            {!isPhotoActive && (
+                              <button
+                                type="button"
+                                onClick={handleActivateSavedPhoto}
+                                className="kadr-btn-primary inline-flex h-7 items-center gap-1 rounded-md bg-[#1D4ED8] px-2.5 text-[11px] font-semibold text-white"
+                              >
+                                Применить фото
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handleActivateSavedPhoto();
+                                setIsPhotoEditorOpen(true);
+                              }}
+                              className="kadr-control inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[11px] font-medium"
+                            >
+                              <SlidersHorizontal className="h-3 w-3" />
+                              <span>Настроить и цвета</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isProcessingPhoto}
+                              onClick={handlePickPhotoClick}
+                              className="kadr-control inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-[11px] font-medium"
+                            >
+                              <Upload className="h-3 w-3" />
+                              <span>{isProcessingPhoto ? '...' : 'Заменить'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleRemovePhoto}
+                              aria-label="Удалить фоновую фотографию"
+                              className="kadr-control inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-medium text-rose-600 dark:text-rose-400"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {photoError && (
+                    <p className="mt-2 text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                      {photoError}
+                    </p>
+                  )}
+                </div>
+              </div>
+
               {CATEGORY_TITLES.map((cat) => {
                 const items = STYLE_PRESETS.filter((p) => p.category === cat.id);
                 return (
@@ -529,7 +1016,7 @@ export function CustomizationModal({
                     </h3>
                     <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3">
                       {items.map((preset) => {
-                        const isSelected = resolved.presetId === preset.id;
+                        const isSelected = !isPhotoActive && resolved.presetId === preset.id;
                         const isConfigurableMaterial =
                           preset.id === 'glass' || preset.id === 'matte';
                         const materialEffect =
@@ -985,7 +1472,11 @@ export function CustomizationModal({
         <div className="kadr-modal-band flex items-center justify-between gap-2.5 border-t px-4 py-3.5 sm:px-5">
           <button
             type="button"
-            onClick={() => onChangeCustomization({ ...DEFAULT_CUSTOMIZATION })}
+            onClick={() => {
+              onSaveCustomBgPhoto(null);
+              setIsPhotoEditorOpen(false);
+              onChangeCustomization({ ...DEFAULT_CUSTOMIZATION });
+            }}
             className="kadr-control inline-flex h-9 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors"
           >
             <RotateCcw className="h-3.5 w-3.5" />

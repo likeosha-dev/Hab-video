@@ -19,6 +19,7 @@ import {
   isPublishedAnywhere,
   triggerBlobDownload,
 } from '../utils/videoHelpers';
+import { triggerFeedback } from '../utils/feedback';
 
 interface PublishModalProps {
   video: VideoItem | null;
@@ -72,8 +73,11 @@ export function PublishModal({
   const handleCopyText = async () => {
     const ok = await copyToClipboard(postText);
     if (ok) {
+      triggerFeedback('success');
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
+    } else {
+      triggerFeedback('error');
     }
   };
 
@@ -87,6 +91,7 @@ export function PublishModal({
         blob = await onDownloadGroupBlob(video);
       }
       if (!blob) {
+        triggerFeedback('error');
         setNotice('Файл видео не найден в памяти этого браузера.');
         return;
       }
@@ -95,7 +100,9 @@ export function PublishModal({
         '_',
       );
       triggerBlobDownload(blob, safeDownloadName || 'video.mp4');
+      triggerFeedback('success');
     } catch (err) {
+      triggerFeedback('error');
       setNotice(err instanceof Error ? err.message : 'Не удалось скачать видео.');
     } finally {
       setDownloading(false);
@@ -108,6 +115,7 @@ export function PublishModal({
     if (nextPublished) {
       void copyToClipboard(postText);
     }
+    triggerFeedback('toggle');
     const label = getNetworkLabel(networks, platformId);
     setNotice(
       nextPublished
@@ -122,6 +130,7 @@ export function PublishModal({
     if (nextPublished) {
       void copyToClipboard(postText);
     }
+    triggerFeedback(nextPublished ? 'success' : 'toggle');
     setNotice(
       nextPublished
         ? 'Отмечено: выложено во все соцсети. Текст скопирован.'

@@ -1,4 +1,7 @@
 import type { HubTab } from './video';
+import whiteGoldMarbleImg from '../assets/images/white_gold_marble_1798364554455.jpg';
+
+export const WHITE_GOLD_MARBLE_BG_URL = whiteGoldMarbleImg;
 
 export type StylePresetId =
   | 'classic'
@@ -120,14 +123,14 @@ export const STYLE_PRESETS: StylePresetMeta[] = [
   {
     id: 'marble',
     label: 'Белый мрамор',
-    description: 'Благородный светлый камень с тонкими серыми прожилками',
+    description: 'Белоснежный мрамор с обильными золотыми и серыми прожилками',
     category: 'material',
     forcesLight: true,
-    previewBg: 'linear-gradient(135deg, #FAF9F6 0%, #EAE7E1 50%, #F7F6F3 100%)',
-    previewCard: '#FFFFFF',
-    previewAccent: '#8C6D46',
-    previewText: '#1C1917',
-    previewBorder: '#DCD7CE',
+    previewBg: `#FAF9F7 url("${whiteGoldMarbleImg}") center / cover no-repeat`,
+    previewCard: 'rgba(255, 255, 255, 0.9)',
+    previewAccent: '#B87D08',
+    previewText: '#18181B',
+    previewBorder: 'rgba(212, 152, 24, 0.5)',
   },
   {
     id: 'titanium',
@@ -250,6 +253,41 @@ export interface GlassEffectSettings {
   blur: number; // 0..28 (px)
 }
 
+export interface PhotoPalette {
+  isDark: boolean;
+  dominantHex: string;
+  accentHex: string;
+  accentHoverHex: string;
+  accentSoftHex: string;
+  accentTextHex: string;
+  swatches: string[];
+  bgHex: string;
+  surfaceRgba: string;
+  surfaceAltRgba: string;
+  surfaceTintRgba: string;
+  modalBgRgba: string;
+  controlBgRgba: string;
+  controlHoverRgba: string;
+  headerBgRgba: string;
+  rowHoverRgba: string;
+  selectedBgRgba: string;
+  borderRgba: string;
+  borderStrongRgba: string;
+  textHex: string;
+  mutedHex: string;
+}
+
+export interface CustomBackgroundSettings {
+  enabled: boolean;
+  hasPhoto: boolean;
+  adaptPalette: boolean;
+  selectedSwatchIndex: number;
+  photoBlur: number; // 0..16 px
+  scrimOpacity: number; // 10..65 %
+  cardTransparency: number; // 15..75 %
+  palette: PhotoPalette | null;
+}
+
 export interface CustomizationSettings {
   stylePreset: StylePresetId;
   accentColor: AccentColorId | null; // null = use preset's signature accent
@@ -258,6 +296,7 @@ export interface CustomizationSettings {
   autoHalloweenEnabled: boolean;
   glassEffect: GlassEffectSettings;
   matteEffect: GlassEffectSettings;
+  customBackground: CustomBackgroundSettings;
   blockOrder: LayoutBlockId[];
   hiddenBlocks: LayoutBlockId[];
   tabOrder: HubTab[];
@@ -300,6 +339,17 @@ export const DEFAULT_MATTE_EFFECT: GlassEffectSettings = {
   blur: 0,
 };
 
+export const DEFAULT_CUSTOM_BACKGROUND: CustomBackgroundSettings = {
+  enabled: false,
+  hasPhoto: false,
+  adaptPalette: true,
+  selectedSwatchIndex: 0,
+  photoBlur: 0,
+  scrimOpacity: 28,
+  cardTransparency: 22,
+  palette: null,
+};
+
 export const DEFAULT_CUSTOMIZATION: CustomizationSettings = {
   stylePreset: 'classic',
   accentColor: null,
@@ -308,6 +358,7 @@ export const DEFAULT_CUSTOMIZATION: CustomizationSettings = {
   autoHalloweenEnabled: false,
   glassEffect: { ...DEFAULT_GLASS_EFFECT },
   matteEffect: { ...DEFAULT_MATTE_EFFECT },
+  customBackground: { ...DEFAULT_CUSTOM_BACKGROUND },
   blockOrder: DEFAULT_BLOCK_ORDER,
   hiddenBlocks: [],
   tabOrder: DEFAULT_TAB_ORDER,
