@@ -36,6 +36,7 @@ export interface SystemNotificationPayload {
   tag?: string;
   groupId?: string | null;
   url?: string;
+  silent?: boolean;
 }
 
 /**
@@ -109,6 +110,7 @@ export async function showSystemNotification(payload: SystemNotificationPayload)
     icon: '/pwa-192x192.png',
     badge: '/pwa-192x192.png',
     tag: payload.tag,
+    ...(typeof payload.silent === 'boolean' ? { silent: payload.silent } : {}),
     data: {
       url: sanitizeSafeRelativeUrl(payload.url),
       groupId: payload.groupId ?? null,

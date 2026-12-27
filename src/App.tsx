@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   CheckSquare,
@@ -33,6 +33,7 @@ import { AdminNoticeModal } from './components/AdminNoticeModal';
 import { ConfirmDeleteModal } from './components/ConfirmDeleteModal';
 import { CustomizationModal } from './components/CustomizationModal';
 import { GroupsModal } from './components/GroupsModal';
+import { LaunchSplash, type SplashPhase } from './components/LaunchSplash';
 import { NotificationPermissionModal } from './components/NotificationPermissionModal';
 import { NotificationsModal } from './components/NotificationsModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -41,7 +42,11 @@ import { PublishedHistoryList } from './components/PublishedHistoryList';
 import { PublishModal } from './components/PublishModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { RecentOpenedList } from './components/RecentOpenedList';
-import { SyncStatusBanner, type SyncBannerState } from './components/SyncStatusBanner';
+import {
+  SyncStatusBanner,
+  type SyncBannerProgress,
+  type SyncBannerState,
+} from './components/SyncStatusBanner';
 import { TransferToGroupModal } from './components/TransferToGroupModal';
 import { VideoCard, VideoTableRow, type VideoViewMode } from './components/VideoCard';
 import { VideoFormModal } from './components/VideoFormModal';
@@ -401,9 +406,11 @@ export default function App() {
   const [isMigrating, setIsMigrating] = useState(false);
   const [storedPersonalBlobKeys, setStoredPersonalBlobKeys] = useState<Set<string> | null>(null);
   const [isSyncingFiles, setIsSyncingFiles] = useState(false);
-  const [fileSyncProgress, setFileSyncProgress] = useState<{ current: number; total: number } | null>(
-    null,
-  );
+  const [fileSyncProgress, setFileSyncProgress] = useState<{
+    current: number;
+    total: number;
+    percent: number;
+  } | null>(null);
   const [settings, setSettings] = useState<HubSettings>(() => loadSettings());
   const [customization, setCustomization] = useState<CustomizationSettings>(() =>
     loadCustomization(),
@@ -455,6 +462,8 @@ export default function App() {
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [isNotifPromptOpen, setIsNotifPromptOpen] = useState(false);
+  const [splashPhase, setSplashPhase] = useState<SplashPhase>('enter');
+  const [introAnimDone, setIntroAnimDone] = useState(false);
   const [notificationPermission, setNotificationPermission] =
     useState<BrowserNotificationPermission>(() => getNotificationPermissionState());
   const [requestingNotifPerm, setRequestingNotifPerm] = useState(false);
@@ -517,15 +526,42 @@ export default function App() {
     );
   }, []);
 
+  const updateSyncProgress = useCallback(
+    (message: string, progress: SyncBannerProgress) => {
+      if (syncHideTimerRef.current !== null) {
+        window.clearTimeout(syncHideTimerRef.current);
+        syncHideTimerRef.current = null;
+      }
+      if (pendingSyncCountRef.current === 0) return;
+      setSyncBanner({
+        phase: 'syncing',
+        message,
+        progress,
+      });
+    },
+    [],
+  );
+
   const trackServerSync = useCallback(
-    async <T,>(promise: Promise<T>): Promise<T> => {
-      beginSync();
+    async <T,>(
+      promise: Promise<T>,
+      options?: {
+        startMessage?: string;
+        successMessage?: string | (() => string);
+        errorMessage?: string;
+      },
+    ): Promise<T> => {
+      beginSync(options?.startMessage);
       try {
         const result = await promise;
-        endSync(true);
+        const resolvedSuccess =
+          typeof options?.successMessage === 'function'
+            ? options.successMessage()
+            : options?.successMessage;
+        endSync(true, resolvedSuccess);
         return result;
       } catch (err) {
-        endSync(false);
+        endSync(false, options?.errorMessage);
         throw err;
       }
     },
@@ -1171,6 +1207,7 @@ export default function App() {
   // Auto-open the notification permission popup once if permission has not been decided yet
   useEffect(() => {
     if (notifPromptAutoShownRef.current) return;
+    if (splashPhase !== 'done') return;
     if (!authReady) return;
     if (user && !profileReady) return;
     if (!isBrowserNotificationSupported()) return;
@@ -1197,10 +1234,11 @@ export default function App() {
       if (getNotificationPermissionState() !== 'default') return;
       notifPromptAutoShownRef.current = true;
       setIsNotifPromptOpen(true);
-    }, 650);
+    }, 300);
 
     return () => window.clearTimeout(timer);
   }, [
+    splashPhase,
     authReady,
     user,
     profileReady,
@@ -1439,7 +1477,7 @@ export default function App() {
     }
   }, [isGroupMode, activeGroupId, user, myGroupMember, activeGroupHeader?.ownerId]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     applyAppearanceToDocument(settings.theme, customization);
 
     if (settings.theme !== 'system') return;
@@ -1448,6 +1486,12 @@ export default function App() {
     mq.addEventListener('change', handler);
     return () => mq.removeEventListener('change', handler);
   }, [settings.theme, customization]);
+
+  useEffect(() => {
+    if (splashPhase === 'enter' || introAnimDone) return;
+    const timer = window.setTimeout(() => setIntroAnimDone(true), 700);
+    return () => window.clearTimeout(timer);
+  }, [splashPhase, introAnimDone]);
 
   // Reset publishFilter if user removed the currently selected network
   useEffect(() => {
@@ -1777,16 +1821,32 @@ export default function App() {
           .map((m) => m.uid),
       });
       await trackServerSync(
-        uploadEncryptedGroupVideo({
-          groupId: activeGroupId,
-          key: activeGroupKey,
-          uid: user.uid,
-          uploaderName,
-          item: saved,
-          fileBlob,
-          cacheLocally: canDownloadVideos,
-          onProgress,
-        }),
+        (async () => {
+          updateSyncProgress('Загрузка в группу', {
+            current: 1,
+            total: 1,
+            percent: 0,
+            itemTitle: saved.title,
+          });
+          await uploadEncryptedGroupVideo({
+            groupId: activeGroupId,
+            key: activeGroupKey,
+            uid: user.uid,
+            uploaderName,
+            item: saved,
+            fileBlob,
+            cacheLocally: canDownloadVideos,
+            onProgress: (pct) => {
+              onProgress?.(pct);
+              updateSyncProgress('Загрузка в группу', {
+                current: 1,
+                total: 1,
+                percent: pct,
+                itemTitle: saved.title,
+              });
+            },
+          });
+        })(),
       );
       showToast('Видео зашифровано и добавлено в группу.');
     }
@@ -1819,6 +1879,12 @@ export default function App() {
       (async () => {
         for (let i = 0; i < entries.length; i++) {
           const { video, file } = entries[i];
+          updateSyncProgress('Загрузка видео в группу', {
+            current: i + 1,
+            total: entries.length,
+            percent: Math.round((i / entries.length) * 100),
+            itemTitle: video.title,
+          });
           await uploadEncryptedGroupVideo({
             groupId: activeGroupId,
             key: activeGroupKey,
@@ -1827,7 +1893,15 @@ export default function App() {
             item: video,
             fileBlob: file,
             cacheLocally: canDownloadVideos,
-            onProgress: (pct) => onFileProgress?.(i, pct),
+            onProgress: (pct) => {
+              onFileProgress?.(i, pct);
+              updateSyncProgress('Загрузка видео в группу', {
+                current: i + 1,
+                total: entries.length,
+                percent: Math.round(((i + pct / 100) / entries.length) * 100),
+                itemTitle: video.title,
+              });
+            },
           });
         }
       })(),
@@ -1924,23 +1998,63 @@ export default function App() {
             return;
           }
           try {
+            const uploadTag = `personal_upload_${saved.id}`;
+            let lastOsBucket = -1;
             if (!isEdit) {
               void showSystemNotification({
-                title: 'Загрузка видео в облако',
-                body: `Начата загрузка «${saved.title}» из личного хаба.`,
-                tag: `personal_upload_${saved.id}`,
+                title: 'Синхронизация видео с сервером (0%)',
+                body: `Загрузка «${saved.title}» из личного хаба...`,
+                tag: uploadTag,
               });
             }
             await trackServerSync(
-              uploadPersonalVideoChunks({
-                uid,
-                videoId: saved.id,
-                fileBlob,
-                oldChunkCount: isEdit ? saved.chunkCount ?? 0 : 0,
-              }),
+              (async () => {
+                updateSyncProgress('Синхронизация с сервером', {
+                  current: 1,
+                  total: 1,
+                  percent: 0,
+                  itemTitle: saved.title,
+                });
+                await uploadPersonalVideoChunks({
+                  uid,
+                  videoId: saved.id,
+                  fileBlob,
+                  oldChunkCount: isEdit ? saved.chunkCount ?? 0 : 0,
+                  onProgress: (pct) => {
+                    updateSyncProgress('Синхронизация с сервером', {
+                      current: 1,
+                      total: 1,
+                      percent: pct,
+                      itemTitle: saved.title,
+                    });
+                    const bucket = Math.floor(pct / 25);
+                    if (bucket > lastOsBucket && pct > 0 && pct < 100) {
+                      lastOsBucket = bucket;
+                      void showSystemNotification({
+                        title: `Синхронизация видео (${pct}%)`,
+                        body: `«${saved.title}» загружается на сервер...`,
+                        tag: uploadTag,
+                        silent: true,
+                      });
+                    }
+                  },
+                });
+              })(),
+              { successMessage: 'Видео синхронизировано с сервером' },
             );
+            void showSystemNotification({
+              title: 'Видео загружено на сервер',
+              body: `«${saved.title}» теперь доступно на всех ваших устройствах.`,
+              tag: uploadTag,
+              silent: true,
+            });
             showToast('Файл видео загружен в облако — доступен на всех устройствах.');
           } catch {
+            void showSystemNotification({
+              title: 'Ошибка синхронизации видео',
+              body: `Не удалось загрузить «${saved.title}» на сервер.`,
+              tag: `personal_upload_${saved.id}`,
+            });
             showToast('Метаданные сохранены, но файл не удалось загрузить в облако.');
           }
         }
@@ -1980,17 +2094,30 @@ export default function App() {
         }
 
         if (fileBlobs && fileBlobs.length > 0) {
+          const itemTitleMap = new Map(items.map((item) => [item.id, item.title]));
+          const batchTag = `personal_batch_${items[0]?.id || 'upload'}`;
+          let lastOsBucket = -1;
           void showSystemNotification({
-            title: `Загрузка ${fileBlobs.length} видео в облако`,
-            body: 'Начата загрузка файлов из личного хаба.',
-            tag: `personal_batch_${items[0]?.id || 'upload'}`,
+            title: `Синхронизация ${fileBlobs.length} видео (0%)`,
+            body: 'Начата загрузка локальных видео на сервер.',
+            tag: batchTag,
           });
           let uploaded = 0;
           let oversized = 0;
           let failed = 0;
           await trackServerSync(
             (async () => {
-              for (const entry of fileBlobs) {
+              for (let i = 0; i < fileBlobs.length; i++) {
+                const entry = fileBlobs[i];
+                const title = itemTitleMap.get(entry.id) || `Видео ${i + 1}`;
+                const basePct = Math.round((i / fileBlobs.length) * 100);
+                updateSyncProgress('Синхронизация локальных видео', {
+                  current: i + 1,
+                  total: fileBlobs.length,
+                  percent: basePct,
+                  itemTitle: title,
+                });
+
                 if (entry.file.size > PERSONAL_MAX_FILE_BYTES) {
                   oversized += 1;
                   continue;
@@ -2000,6 +2127,27 @@ export default function App() {
                     uid,
                     videoId: entry.id,
                     fileBlob: entry.file,
+                    onProgress: (pct) => {
+                      const overallPct = Math.round(
+                        ((i + pct / 100) / fileBlobs.length) * 100,
+                      );
+                      updateSyncProgress('Синхронизация локальных видео', {
+                        current: i + 1,
+                        total: fileBlobs.length,
+                        percent: overallPct,
+                        itemTitle: title,
+                      });
+                      const bucket = Math.floor(overallPct / 20);
+                      if (bucket > lastOsBucket && overallPct > 0 && overallPct < 100) {
+                        lastOsBucket = bucket;
+                        void showSystemNotification({
+                          title: `Синхронизация ${i + 1}/${fileBlobs.length} (${overallPct}%)`,
+                          body: `Загружается «${title}»...`,
+                          tag: batchTag,
+                          silent: true,
+                        });
+                      }
+                    },
                   });
                   uploaded += 1;
                 } catch {
@@ -2007,7 +2155,22 @@ export default function App() {
                 }
               }
             })(),
+            {
+              successMessage: () =>
+                uploaded > 0
+                  ? `Синхронизировано видео: ${uploaded}`
+                  : 'Синхронизация завершена',
+            },
           );
+          void showSystemNotification({
+            title: 'Синхронизация видео завершена',
+            body:
+              failed > 0
+                ? `Загружено: ${uploaded}, ошибок: ${failed}.`
+                : `Загружено на сервер: ${uploaded} из ${fileBlobs.length}.`,
+            tag: batchTag,
+            silent: true,
+          });
           if (uploaded > 0 || oversized > 0 || failed > 0) {
             const parts: string[] = [];
             if (uploaded > 0) parts.push(`загружено в облако: ${uploaded}`);
@@ -2026,20 +2189,36 @@ export default function App() {
     if (!isCloudActive || !user || isSyncingFiles || localUnsyncedFileVideos.length === 0) return;
     const uid = user.uid;
     const queue = [...localUnsyncedFileVideos];
+    const syncTag = 'kadr_local_sync_progress';
     setIsSyncingFiles(true);
-    setFileSyncProgress({ current: 0, total: queue.length });
+    setFileSyncProgress({ current: 0, total: queue.length, percent: 0 });
 
     let uploaded = 0;
     let oversized = 0;
     let missing = 0;
     let failed = 0;
+    let lastOsBucket = -1;
+
+    void showSystemNotification({
+      title: `Синхронизация локальных видео (0%)`,
+      body: `Подготовка к загрузке ${queue.length} видео на сервер...`,
+      tag: syncTag,
+    });
 
     try {
       await trackServerSync(
         (async () => {
           for (let i = 0; i < queue.length; i++) {
             const video = queue[i];
-            setFileSyncProgress({ current: i + 1, total: queue.length });
+            const startPct = Math.round((i / queue.length) * 100);
+            setFileSyncProgress({ current: i + 1, total: queue.length, percent: startPct });
+            updateSyncProgress('Синхронизация локальных видео', {
+              current: i + 1,
+              total: queue.length,
+              percent: startPct,
+              itemTitle: video.title,
+            });
+
             const blob = await getVideoBlob(video.id).catch(() => null);
             if (!blob) {
               missing += 1;
@@ -2055,6 +2234,30 @@ export default function App() {
                 videoId: video.id,
                 fileBlob: blob,
                 oldChunkCount: video.chunkCount ?? 0,
+                onProgress: (pct) => {
+                  const overallPct = Math.round(((i + pct / 100) / queue.length) * 100);
+                  setFileSyncProgress({
+                    current: i + 1,
+                    total: queue.length,
+                    percent: overallPct,
+                  });
+                  updateSyncProgress('Синхронизация локальных видео', {
+                    current: i + 1,
+                    total: queue.length,
+                    percent: overallPct,
+                    itemTitle: video.title,
+                  });
+                  const bucket = Math.floor(overallPct / 20);
+                  if (bucket > lastOsBucket && overallPct > 0 && overallPct < 100) {
+                    lastOsBucket = bucket;
+                    void showSystemNotification({
+                      title: `Синхронизация ${i + 1}/${queue.length} (${overallPct}%)`,
+                      body: `Загружается «${video.title}»...`,
+                      tag: syncTag,
+                      silent: true,
+                    });
+                  }
+                },
               });
               uploaded += 1;
             } catch {
@@ -2062,6 +2265,12 @@ export default function App() {
             }
           }
         })(),
+        {
+          successMessage: () =>
+            uploaded > 0
+              ? `Синхронизировано с сервером: ${uploaded}`
+              : 'Синхронизация завершена',
+        },
       );
     } finally {
       setIsSyncingFiles(false);
@@ -2072,15 +2281,40 @@ export default function App() {
     if (oversized > 0) parts.push(`>25 МБ: ${oversized}`);
     if (missing > 0) parts.push(`не найдено: ${missing}`);
     if (failed > 0) parts.push(`ошибок: ${failed}`);
-    showToast(`Синхронизация файлов — ${parts.join(', ')}.`);
+    const summaryText = parts.join(', ');
+
+    void showSystemNotification({
+      title: failed > 0 ? 'Синхронизация завершена с ошибками' : 'Синхронизация с сервером завершена',
+      body: `Локальные видео — ${summaryText}.`,
+      tag: syncTag,
+      silent: true,
+    });
+    showToast(`Синхронизация файлов — ${summaryText}.`);
   };
 
   const handleMigrateLocalVideos = async () => {
     if (!isCloudActive || !user || unmigratedLocalVideos.length === 0) return;
     setIsMigrating(true);
+    const total = unmigratedLocalVideos.length;
     try {
-      await trackServerSync(createCloudVideosBatch(user.uid, unmigratedLocalVideos));
-      showToast(`Перенесено в облако: ${unmigratedLocalVideos.length}.`);
+      await trackServerSync(
+        (async () => {
+          updateSyncProgress('Перенос локальных видео', {
+            current: 1,
+            total,
+            percent: 40,
+            itemTitle: unmigratedLocalVideos[0]?.title,
+          });
+          await createCloudVideosBatch(user.uid, unmigratedLocalVideos);
+          updateSyncProgress('Перенос локальных видео', {
+            current: total,
+            total,
+            percent: 100,
+          });
+        })(),
+        { successMessage: `Перенесено в облако: ${total}` },
+      );
+      showToast(`Перенесено в облако: ${total}.`);
     } catch {
       showToast('Не удалось перенести локальные видео.');
     } finally {
@@ -2324,12 +2558,22 @@ export default function App() {
             publishedPlatforms: video.publishedPlatforms,
           };
 
-          onProgress({
-            current: i + 1,
-            total: sourceVideos.length,
-            title: video.title,
-            pct: 0,
-          });
+          const reportTransferProgress = (pct: number) => {
+            onProgress({
+              current: i + 1,
+              total: sourceVideos.length,
+              title: video.title,
+              pct,
+            });
+            updateSyncProgress('Перенос видео в группу', {
+              current: i + 1,
+              total: sourceVideos.length,
+              percent: Math.round(((i + pct / 100) / sourceVideos.length) * 100),
+              itemTitle: video.title,
+            });
+          };
+
+          reportTransferProgress(0);
 
           try {
             await uploadEncryptedGroupVideo({
@@ -2340,14 +2584,7 @@ export default function App() {
               uploaderName,
               fileBlob,
               cacheLocally: canDownload,
-              onProgress: (pct) => {
-                onProgress({
-                  current: i + 1,
-                  total: sourceVideos.length,
-                  title: video.title,
-                  pct,
-                });
-              },
+              onProgress: reportTransferProgress,
             });
 
             transferredIds.push(video.id);
@@ -3172,8 +3409,18 @@ export default function App() {
 
   return (
     <div className="kadr-shell min-h-screen transition-colors duration-200">
+      <LaunchSplash onPhaseChange={setSplashPhase} />
+
       {/* Strict 3-zone Top Bar */}
-      <header className="kadr-header sticky top-0 z-30 border-b">
+      <header
+        className={`kadr-header sticky top-0 z-30 border-b ${
+          splashPhase === 'enter'
+            ? 'opacity-0'
+            : !introAnimDone
+              ? 'kadr-launch-header'
+              : ''
+        }`}
+      >
         <div className="mx-auto flex h-16 max-w-[1280px] items-center justify-between gap-4 px-4 sm:gap-8 sm:px-6">
           <button
             type="button"
@@ -3288,7 +3535,15 @@ export default function App() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1280px] px-4 pt-6 pb-20 sm:px-6 sm:pt-8 sm:pb-20">
+      <main
+        className={`mx-auto max-w-[1280px] px-4 pt-6 pb-20 sm:px-6 sm:pt-8 sm:pb-20 ${
+          splashPhase === 'enter'
+            ? 'opacity-0'
+            : !introAnimDone
+              ? 'kadr-launch-main'
+              : ''
+        }`}
+      >
         {/* Mobile tab strip */}
         <div className="mb-4 flex gap-1.5 overflow-x-auto pb-1 md:hidden">
           {visibleNavTabs.map((tab) => {
@@ -3373,7 +3628,7 @@ export default function App() {
             >
               <Cloud className="h-3.5 w-3.5" />
               {isSyncingFiles && fileSyncProgress
-                ? `Загружаем ${fileSyncProgress.current}/${fileSyncProgress.total}...`
+                ? `Загружаем ${fileSyncProgress.current}/${fileSyncProgress.total} · ${fileSyncProgress.percent}%`
                 : 'Загрузить в облако'}
             </button>
           </div>
