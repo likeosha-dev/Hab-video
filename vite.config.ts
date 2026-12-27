@@ -13,15 +13,7 @@ export default defineConfig(() => {
       VitePWA({
         registerType: 'autoUpdate',
         manifest: false,
-        includeAssets: [
-          'manifest.webmanifest',
-          'icon.svg',
-          'apple-touch-icon.png',
-          'pwa-192x192.png',
-          'pwa-512x512.png',
-          'pwa-maskable-512x512.png',
-          'sw-notifications.js',
-        ],
+        includeAssets: ['manifest.webmanifest'],
         workbox: {
           importScripts: ['/sw-notifications.js'],
           cleanupOutdatedCaches: true,
