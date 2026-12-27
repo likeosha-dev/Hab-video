@@ -166,9 +166,9 @@
         background-image: var(--kadr-bg-image, none);
         color: var(--kadr-text, var(--kadr-boot-text, #0f172a));
         transition:
-          background-color 1100ms cubic-bezier(0.22, 1, 0.36, 1) 450ms,
-          opacity 550ms cubic-bezier(0.22, 1, 0.36, 1),
-          transform 550ms cubic-bezier(0.22, 1, 0.36, 1);
+          background-color 1800ms cubic-bezier(0.4, 0, 0.2, 1) 450ms,
+          opacity 600ms cubic-bezier(0.22, 1, 0.36, 1),
+          transform 600ms cubic-bezier(0.22, 1, 0.36, 1);
         will-change: opacity, transform, background-color;
       }
 
@@ -197,7 +197,7 @@
       }
 
       #kadr-boot-splash.is-playing .kadr-boot-glow {
-        animation: kadrBootGlow 1800ms cubic-bezier(0.22, 1, 0.36, 1) 1500ms both;
+        animation: kadrBootGlow 2000ms cubic-bezier(0.22, 1, 0.36, 1) 1800ms both;
       }
 
       .kadr-boot-inner {
@@ -227,7 +227,7 @@
       }
 
       #kadr-boot-splash.is-playing .kadr-boot-badge {
-        animation: kadrBootBadge 2100ms cubic-bezier(0.22, 1, 0.36, 1) both;
+        animation: kadrBootBadge 3000ms cubic-bezier(0.37, 0, 0.18, 1) both;
       }
 
       .kadr-boot-halo {
@@ -241,7 +241,7 @@
       }
 
       #kadr-boot-splash.is-playing .kadr-boot-halo {
-        animation: kadrBootHalo 1500ms cubic-bezier(0.22, 1, 0.36, 1) 2150ms both;
+        animation: kadrBootHalo 1500ms cubic-bezier(0.22, 1, 0.36, 1) 2850ms both;
       }
 
       .kadr-boot-svg {
@@ -255,7 +255,7 @@
       }
 
       #kadr-boot-splash.is-playing .kadr-boot-frame {
-        animation: kadrBootFramePulse 1400ms cubic-bezier(0.22, 1, 0.36, 1) 1800ms both;
+        animation: kadrBootFramePulse 1500ms cubic-bezier(0.22, 1, 0.36, 1) 2350ms both;
       }
 
       .kadr-boot-play {
@@ -265,7 +265,7 @@
       }
 
       #kadr-boot-splash.is-playing .kadr-boot-play {
-        animation: kadrBootPlayPop 1100ms cubic-bezier(0.22, 1, 0.36, 1) 2400ms both;
+        animation: kadrBootPlayPop 1150ms cubic-bezier(0.22, 1, 0.36, 1) 2950ms both;
       }
 
       .kadr-boot-meta {
@@ -291,7 +291,7 @@
       }
 
       #kadr-boot-splash.is-playing .kadr-boot-title {
-        animation: kadrBootTextUp 1000ms cubic-bezier(0.22, 1, 0.36, 1) 2300ms both;
+        animation: kadrBootTextUp 1100ms cubic-bezier(0.22, 1, 0.36, 1) 2850ms both;
       }
 
       .kadr-boot-subtitle {
@@ -306,7 +306,7 @@
       }
 
       #kadr-boot-splash.is-playing .kadr-boot-subtitle {
-        animation: kadrBootTextUp 1000ms cubic-bezier(0.22, 1, 0.36, 1) 2700ms both;
+        animation: kadrBootTextUp 1100ms cubic-bezier(0.22, 1, 0.36, 1) 3200ms both;
       }
 
       .kadr-boot-track {
@@ -320,7 +320,7 @@
       }
 
       #kadr-boot-splash.is-playing .kadr-boot-track {
-        animation: kadrBootTrackFade 600ms cubic-bezier(0.22, 1, 0.36, 1) 2700ms both;
+        animation: kadrBootTrackFade 700ms cubic-bezier(0.22, 1, 0.36, 1) 3200ms both;
       }
 
       .kadr-boot-line {
@@ -333,7 +333,7 @@
       }
 
       #kadr-boot-splash.is-playing .kadr-boot-line {
-        animation: kadrBootLineSweep 1400ms cubic-bezier(0.22, 1, 0.36, 1) 2950ms both;
+        animation: kadrBootLineSweep 1500ms cubic-bezier(0.22, 1, 0.36, 1) 3400ms both;
       }
 
       @keyframes kadrBootGlow {
@@ -353,7 +353,7 @@
 
       @keyframes kadrBootBadge {
         0%,
-        20% {
+        8% {
           opacity: 1;
           transform: translate3d(0, 0, 0)
             scale3d(var(--kadr-boot-start-scale, 3.3), var(--kadr-boot-start-scale, 3.3), 1);

@@ -47,7 +47,7 @@ export function LaunchSplash({ onPhaseChange }: LaunchSplashProps) {
           el.classList.add('is-playing');
           exitTimer = window.setTimeout(() => {
             setPhase('exit');
-          }, 4450);
+          }, 4950);
         });
       });
 
@@ -63,7 +63,7 @@ export function LaunchSplash({ onPhaseChange }: LaunchSplashProps) {
     const doneTimer = window.setTimeout(() => {
       el.remove();
       setPhase('done');
-    }, 550);
+    }, 600);
     return () => window.clearTimeout(doneTimer);
   }, [phase]);
 
