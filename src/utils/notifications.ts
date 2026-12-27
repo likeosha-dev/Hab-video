@@ -62,6 +62,19 @@ export async function ensurePushServiceWorkerRegistration(): Promise<ServiceWork
       }
     }
 
+    // In production, Workbox registers /sw.js (which imports /sw-notifications.js).
+    // Wait briefly for /sw.js instead of registering /sw-notifications.js over scope '/'.
+    if (import.meta.env.PROD) {
+      try {
+        return await Promise.race([
+          navigator.serviceWorker.ready,
+          new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 4000)),
+        ]);
+      } catch {
+        return null;
+      }
+    }
+
     const registered = await navigator.serviceWorker.register('/sw-notifications.js', {
       scope: '/',
     });
