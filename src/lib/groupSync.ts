@@ -58,6 +58,12 @@ import {
   isSafeHttpUrl,
 } from '../utils/videoHelpers';
 import { db, handleFirestoreError, OperationType } from './firebase';
+import {
+  buildNotificationDocData,
+  removeMemberPushSubscriptions,
+  removePushSubscriptionFromGroup,
+  sendWebPushToGroupRecipients,
+} from './notificationsSync';
 
 export const GROUP_MAX_FILE_BYTES = 25 * 1024 * 1024; // 25 MB (~50 encrypted chunks)
 export const GROUP_CHUNK_SIZE = 500 * 1024; // 500 KB per encrypted Firestore chunk
@@ -348,6 +354,37 @@ export async function loadGroupHeader(groupId: string): Promise<VideoGroup | nul
   }
 }
 
+export async function loadMyGroupMemberPermissions(
+  groupId: string,
+  uid: string,
+): Promise<GroupPermissions | null> {
+  if (!isValidDocId(groupId) || !isValidDocId(uid)) return null;
+  const path = `groups/${groupId}/members/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'groups', groupId, 'members', uid));
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    if (data.isBlocked === true) return null;
+    if (data.role === 'owner') return FULL_OWNER_PERMISSIONS;
+    const perms = (data.permissions ?? {}) as Partial<GroupPermissions>;
+    return {
+      canUpload: Boolean(perms.canUpload),
+      canDownload: Boolean(perms.canDownload),
+      canMarkStatus: Boolean(perms.canMarkStatus),
+      canEdit: Boolean(perms.canEdit),
+      canDelete: Boolean(perms.canDelete),
+      canInvite: Boolean(perms.canInvite),
+    };
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.GET, path);
+    } catch {
+      return null;
+    }
+    return null;
+  }
+}
+
 export async function createEncryptedGroup(params: {
   user: User;
   myHandle: string;
@@ -461,6 +498,9 @@ export function subscribeToGroupMembers(
             canInvite: Boolean(perms.canInvite),
           },
           inviteId: typeof data.inviteId === 'string' ? data.inviteId : undefined,
+          isBlocked: data.isBlocked === true,
+          blockReason: typeof data.blockReason === 'string' && data.blockReason.trim() ? data.blockReason.trim() : undefined,
+          blockedAt: typeof data.blockedAt === 'string' ? data.blockedAt : null,
         };
       });
       list.sort((a, b) => (a.role === b.role ? a.displayName.localeCompare(b.displayName, 'ru') : a.role === 'owner' ? -1 : 1));
@@ -476,18 +516,220 @@ export function subscribeToGroupMembers(
   );
 }
 
+export function subscribeToMyGroupMember(
+  groupId: string,
+  uid: string,
+  onChange: (member: GroupMember | null) => void,
+): Unsubscribe {
+  if (!isValidDocId(groupId) || !isValidDocId(uid)) {
+    onChange(null);
+    return () => {};
+  }
+  return onSnapshot(
+    doc(db, 'groups', groupId, 'members', uid),
+    (snap) => {
+      if (!snap.exists()) {
+        onChange(null);
+        return;
+      }
+      const data = snap.data();
+      const perms = (data.permissions ?? {}) as Partial<GroupPermissions>;
+      onChange({
+        uid: typeof data.uid === 'string' ? data.uid : snap.id,
+        displayName: typeof data.displayName === 'string' ? data.displayName : 'Участник',
+        handle: typeof data.handle === 'string' ? data.handle : '',
+        role: data.role === 'owner' ? 'owner' : 'member',
+        permissions: {
+          canUpload: Boolean(perms.canUpload),
+          canDownload: Boolean(perms.canDownload),
+          canMarkStatus: Boolean(perms.canMarkStatus),
+          canEdit: Boolean(perms.canEdit),
+          canDelete: Boolean(perms.canDelete),
+          canInvite: Boolean(perms.canInvite),
+        },
+        inviteId: typeof data.inviteId === 'string' ? data.inviteId : undefined,
+        isBlocked: data.isBlocked === true,
+        blockReason: typeof data.blockReason === 'string' && data.blockReason.trim() ? data.blockReason.trim() : undefined,
+        blockedAt: typeof data.blockedAt === 'string' ? data.blockedAt : null,
+      });
+    },
+    () => {
+      onChange(null);
+    },
+  );
+}
+
+const PERMISSION_LABELS_RU: Record<keyof GroupPermissions, string> = {
+  canUpload: 'Добавлять видео',
+  canDownload: 'Скачивать',
+  canMarkStatus: 'Ставить пометки',
+  canEdit: 'Редактировать',
+  canDelete: 'Удалять',
+  canInvite: 'Приглашать',
+};
+
+export function describePermissionChanges(
+  prev: GroupPermissions,
+  next: GroupPermissions,
+): { granted: string[]; revoked: string[]; summary: string } {
+  const granted: string[] = [];
+  const revoked: string[] = [];
+  (Object.keys(PERMISSION_LABELS_RU) as Array<keyof GroupPermissions>).forEach((key) => {
+    if (!prev[key] && next[key]) granted.push(PERMISSION_LABELS_RU[key]);
+    if (prev[key] && !next[key]) revoked.push(PERMISSION_LABELS_RU[key]);
+  });
+  const parts: string[] = [];
+  if (granted.length > 0) parts.push(`Выдано: ${granted.join(', ')}`);
+  if (revoked.length > 0) parts.push(`Забрано: ${revoked.join(', ')}`);
+  return { granted, revoked, summary: parts.join('. ') };
+}
+
 export async function updateMemberPermissions(
   groupId: string,
   memberUid: string,
   permissions: GroupPermissions,
+  notify?: {
+    groupName: string;
+    actorUid: string;
+    actorName: string;
+    previousPermissions: GroupPermissions;
+    reason?: string;
+  },
 ): Promise<void> {
   if (!isValidDocId(groupId) || !isValidDocId(memberUid)) return;
   const path = `groups/${groupId}/members/${memberUid}`;
   try {
-    await updateDoc(doc(db, 'groups', groupId, 'members', memberUid), {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'groups', groupId, 'members', memberUid), {
       permissions,
       updatedAt: serverTimestamp(),
     });
+
+    let pushPayload: {
+      groupName: string;
+      actorName: string;
+      details?: string;
+      reason?: string;
+    } | null = null;
+    if (notify && isValidDocId(notify.actorUid) && notify.actorUid !== memberUid) {
+      const diff = describePermissionChanges(notify.previousPermissions, permissions);
+      if (diff.granted.length > 0 || diff.revoked.length > 0 || notify.reason?.trim()) {
+        const safeGroupName = clampString(notify.groupName, 80) || 'Группа';
+        const safeActorName = clampString(notify.actorName, 100) || 'Администратор';
+        const title = `Изменены привилегии в «${safeGroupName}»`;
+        const body =
+          diff.granted.length > 0 && diff.revoked.length === 0
+            ? `${safeActorName} выдал(а) вам новые привилегии в группе «${safeGroupName}».`
+            : diff.revoked.length > 0 && diff.granted.length === 0
+              ? `${safeActorName} забрал(а) у вас часть привилегий в группе «${safeGroupName}».`
+              : `${safeActorName} изменил(а) ваши привилегии в группе «${safeGroupName}».`;
+        const notifId = generateId();
+        batch.set(
+          doc(db, 'users', memberUid, 'notifications', notifId),
+          buildNotificationDocData({
+            recipientUid: memberUid,
+            type: 'group_permissions',
+            groupId,
+            groupName: safeGroupName,
+            fromUid: notify.actorUid,
+            fromName: safeActorName,
+            title,
+            body,
+            details: diff.summary || undefined,
+            reason: notify.reason,
+          }),
+        );
+        pushPayload = {
+          groupName: safeGroupName,
+          actorName: safeActorName,
+          details: diff.summary || undefined,
+          reason: notify.reason,
+        };
+      }
+    }
+
+    await batch.commit();
+
+    if (pushPayload && notify) {
+      void sendWebPushToGroupRecipients({
+        groupId,
+        eventType: 'group_permissions',
+        groupName: pushPayload.groupName,
+        actorName: pushPayload.actorName,
+        targetUids: [memberUid],
+        excludeUid: notify.actorUid,
+        details: pushPayload.details,
+        reason: pushPayload.reason,
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function setGroupMemberBlocked(params: {
+  groupId: string;
+  groupName: string;
+  memberUid: string;
+  blocked: boolean;
+  reason?: string;
+  actorUid: string;
+  actorName: string;
+}): Promise<void> {
+  const { groupId, groupName, memberUid, blocked, reason, actorUid, actorName } = params;
+  if (!isValidDocId(groupId) || !isValidDocId(memberUid) || !isValidDocId(actorUid)) return;
+  const path = `groups/${groupId}/members/${memberUid}`;
+  const cleanReason = clampString(reason, 500);
+  const safeGroupName = clampString(groupName, 80) || 'Группа';
+  const safeActorName = clampString(actorName, 100) || 'Администратор';
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'groups', groupId, 'members', memberUid), {
+      isBlocked: blocked,
+      blockReason: blocked && cleanReason ? cleanReason : null,
+      blockedAt: blocked ? new Date().toISOString() : null,
+      updatedAt: serverTimestamp(),
+    });
+
+    const title = blocked
+      ? `Доступ к «${safeGroupName}» заблокирован`
+      : `Доступ к «${safeGroupName}» восстановлен`;
+    const body = blocked
+      ? `${safeActorName} заблокировал(а) вас в группе «${safeGroupName}».`
+      : `${safeActorName} снял(а) блокировку в группе «${safeGroupName}».`;
+
+    if (actorUid !== memberUid) {
+      const notifId = generateId();
+      batch.set(
+        doc(db, 'users', memberUid, 'notifications', notifId),
+        buildNotificationDocData({
+          recipientUid: memberUid,
+          type: blocked ? 'group_blocked' : 'group_unblocked',
+          groupId,
+          groupName: safeGroupName,
+          fromUid: actorUid,
+          fromName: safeActorName,
+          title,
+          body,
+          reason: cleanReason || undefined,
+        }),
+      );
+    }
+
+    await batch.commit();
+
+    if (actorUid !== memberUid) {
+      void sendWebPushToGroupRecipients({
+        groupId,
+        eventType: blocked ? 'group_blocked' : 'group_unblocked',
+        groupName: safeGroupName,
+        actorName: safeActorName,
+        targetUids: [memberUid],
+        excludeUid: actorUid,
+        reason: cleanReason || undefined,
+      });
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -497,14 +739,57 @@ export async function kickGroupMember(
   groupId: string,
   memberUid: string,
   ownerUid?: string,
+  notify?: {
+    groupName: string;
+    actorUid: string;
+    actorName: string;
+    reason?: string;
+  },
 ): Promise<void> {
   if (!isValidDocId(groupId) || !isValidDocId(memberUid)) return;
   const path = `groups/${groupId}/members/${memberUid}`;
   try {
     const batch = writeBatch(db);
+    if (notify && isValidDocId(notify.actorUid) && notify.actorUid !== memberUid) {
+      const safeGroupName = clampString(notify.groupName, 80) || 'Группа';
+      const safeActorName = clampString(notify.actorName, 100) || 'Администратор';
+      const title = `Исключение из «${safeGroupName}»`;
+      const body = `${safeActorName} исключил(а) вас из группы «${safeGroupName}».`;
+      const notifId = generateId();
+      batch.set(
+        doc(db, 'users', memberUid, 'notifications', notifId),
+        buildNotificationDocData({
+          recipientUid: memberUid,
+          type: 'group_kicked',
+          groupId,
+          groupName: safeGroupName,
+          fromUid: notify.actorUid,
+          fromName: safeActorName,
+          title,
+          body,
+          reason: notify.reason,
+        }),
+      );
+      // Dispatch push BEFORE deleting membership & push subscription doc
+      void sendWebPushToGroupRecipients({
+        groupId,
+        eventType: 'group_kicked',
+        groupName: safeGroupName,
+        actorName: safeActorName,
+        targetUids: [memberUid],
+        excludeUid: notify.actorUid,
+        reason: notify.reason,
+      }).finally(() => {
+        void removeMemberPushSubscriptions(groupId, memberUid);
+      });
+    }
     batch.delete(doc(db, 'groups', groupId, 'members', memberUid));
     batch.delete(doc(db, 'users', memberUid, 'groupRefs', groupId));
     await batch.commit();
+
+    if (!notify || notify.actorUid === memberUid) {
+      void removeMemberPushSubscriptions(groupId, memberUid);
+    }
 
     if (ownerUid && isValidDocId(ownerUid)) {
       const inviteSnap = await getDocs(
@@ -532,6 +817,7 @@ export async function kickGroupMember(
 export async function leaveEncryptedGroup(groupId: string, uid: string): Promise<void> {
   if (!isValidDocId(groupId) || !isValidDocId(uid)) return;
   const path = `groups/${groupId}/members/${uid}`;
+  await removePushSubscriptionFromGroup(groupId, uid);
   try {
     const batch = writeBatch(db);
     batch.delete(doc(db, 'groups', groupId, 'members', uid));

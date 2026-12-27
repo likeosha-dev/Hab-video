@@ -152,7 +152,8 @@ service cloud.firestore {
 
     function isGroupMember(groupId) {
       return isVerifiedUser() &&
-        exists(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid));
+        exists(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid)).data.get('isBlocked', false) != true;
     }
 
     function memberPermissions(groupId) {
@@ -225,6 +226,7 @@ service cloud.firestore {
           'publishedAt',
           'publishedPlatforms',
           'publicUrl',
+          'chunkCount',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -246,8 +248,34 @@ service cloud.firestore {
         (data.publishedAt == null || (data.publishedAt is string && data.publishedAt.size() >= 10 && data.publishedAt.size() <= 40)) &&
         isValidPublishedPlatforms(data) &&
         isValidOptionalUrl(data, 'publicUrl', 1000) &&
+        (!('chunkCount' in data) || data.chunkCount == null || (data.chunkCount is int && data.chunkCount >= 0 && data.chunkCount <= 60)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidUserVideoChunk(data, userId, videoId, chunkId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'videoId',
+          'chunkIndex',
+          'data',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'videoId',
+          'chunkIndex',
+          'data',
+          'createdAt'
+        ]) &&
+        isValidId(data.ownerId) && data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        isValidId(data.videoId) && data.videoId == videoId &&
+        data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex < 60 &&
+        chunkId.matches('^(0|[1-9][0-9]?)$') &&
+        chunkId == string(data.chunkIndex) &&
+        data.data is string && data.data.size() >= 1 && data.data.size() <= 750000 &&
+        data.createdAt is timestamp;
     }
 
     function isValidPublishedHistoryRecord(data, userId) {
@@ -363,6 +391,9 @@ service cloud.firestore {
           'role',
           'permissions',
           'inviteId',
+          'isBlocked',
+          'blockReason',
+          'blockedAt',
           'joinedAt',
           'updatedAt'
         ]) &&
@@ -373,8 +404,62 @@ service cloud.firestore {
         data.role is string && data.role in ['owner', 'member'] &&
         isValidPermissionsMap(data.permissions) &&
         isValidOptionalString(data, 'inviteId', 128) &&
+        (!('isBlocked' in data) || data.isBlocked is bool) &&
+        isValidOptionalString(data, 'blockReason', 500) &&
+        (!('blockedAt' in data) || data.blockedAt == null || (data.blockedAt is string && data.blockedAt.size() >= 10 && data.blockedAt.size() <= 40)) &&
         data.joinedAt is timestamp &&
         data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidUserNotification(data, userId) {
+      return data.keys().hasAll([
+          'recipientUid',
+          'type',
+          'groupId',
+          'groupName',
+          'fromUid',
+          'fromName',
+          'title',
+          'body',
+          'read',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'recipientUid',
+          'type',
+          'groupId',
+          'groupName',
+          'fromUid',
+          'fromName',
+          'title',
+          'body',
+          'details',
+          'reason',
+          'videoTitle',
+          'read',
+          'createdAt',
+          'acknowledgedAt'
+        ]) &&
+        isValidId(data.recipientUid) && data.recipientUid == userId &&
+        data.type is string && data.type in [
+          'group_upload_started',
+          'group_blocked',
+          'group_unblocked',
+          'group_permissions',
+          'group_kicked'
+        ] &&
+        isValidId(data.groupId) &&
+        data.groupName is string && data.groupName.size() >= 1 && data.groupName.size() <= 80 &&
+        isValidId(data.fromUid) &&
+        data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 100 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 300 &&
+        isValidOptionalString(data, 'details', 400) &&
+        isValidOptionalString(data, 'reason', 500) &&
+        isValidOptionalString(data, 'videoTitle', 140) &&
+        data.read is bool &&
+        data.createdAt is timestamp &&
+        (!('acknowledgedAt' in data) || data.acknowledgedAt == null || data.acknowledgedAt is timestamp);
     }
 
     function isValidGroupInvite(data) {
@@ -484,6 +569,41 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidGroupPushSubscription(data, groupId, subId) {
+      return data.keys().hasAll([
+          'uid',
+          'groupId',
+          'deviceId',
+          'endpoint',
+          'p256dh',
+          'auth',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'groupId',
+          'deviceId',
+          'endpoint',
+          'p256dh',
+          'auth',
+          'userAgent',
+          'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        isValidId(data.groupId) && data.groupId == groupId &&
+        data.deviceId is string && data.deviceId.size() >= 1 && data.deviceId.size() <= 64 &&
+        data.deviceId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        subId == (data.uid + '_' + data.deviceId) &&
+        data.endpoint is string && data.endpoint.size() >= 16 && data.endpoint.size() <= 2000 &&
+        data.endpoint.matches('^https://(fcm\\.googleapis\\.com|android\\.googleapis\\.com|([a-z0-9\\-]+\\.)*push\\.services\\.mozilla\\.com|([a-z0-9\\-]+\\.)+notify\\.windows\\.com|([a-z0-9\\-]+\\.)*push\\.apple\\.com)(/.*)?$') &&
+        data.p256dh is string && data.p256dh.size() >= 16 && data.p256dh.size() <= 300 &&
+        data.p256dh.matches('^[A-Za-z0-9_\\-]+=*$') &&
+        data.auth is string && data.auth.size() >= 8 && data.auth.size() <= 150 &&
+        data.auth.matches('^[A-Za-z0-9_\\-]+=*$') &&
+        isValidOptionalString(data, 'userAgent', 120) &&
+        data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
     // ===== Public Non-PII Кадр ID Directory =====
     match /handles/{handleId} {
       allow get: if isVerifiedUser() && isValidHandleId(handleId);
@@ -563,6 +683,11 @@ service cloud.firestore {
               'platform',
               'updatedAt'
             ]) ||
+            // Action: sync cloud chunk count only
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'chunkCount',
+              'updatedAt'
+            ]) ||
             // Action: edit video metadata
             incoming().diff(existing()).affectedKeys().hasOnly([
               'title',
@@ -581,10 +706,41 @@ service cloud.firestore {
               'publishedAt',
               'publishedPlatforms',
               'publicUrl',
+              'chunkCount',
               'updatedAt'
             ])
           );
         allow delete: if isOwner(userId) && isValidId(videoId);
+
+        // ===== Personal Video Binary Chunks (cross-device sync) =====
+        match /chunks/{chunkId} {
+          allow get: if isOwner(userId) && isValidId(videoId);
+          allow list: if isOwner(userId) &&
+            isValidId(videoId) &&
+            existing().ownerId == request.auth.uid &&
+            existing().videoId == videoId;
+          allow create: if isOwner(userId) &&
+            isValidId(videoId) &&
+            isValidUserVideoChunk(incoming(), userId, videoId, chunkId) &&
+            incoming().createdAt == request.time &&
+            (
+              (
+                exists(/databases/$(database)/documents/users/$(userId)/videos/$(videoId)) &&
+                'chunkCount' in get(/databases/$(database)/documents/users/$(userId)/videos/$(videoId)).data &&
+                get(/databases/$(database)/documents/users/$(userId)/videos/$(videoId)).data.chunkCount > 0 &&
+                incoming().chunkIndex < get(/databases/$(database)/documents/users/$(userId)/videos/$(videoId)).data.chunkCount
+              ) ||
+              (
+                !exists(/databases/$(database)/documents/users/$(userId)/videos/$(videoId)) &&
+                existsAfter(/databases/$(database)/documents/users/$(userId)/videos/$(videoId)) &&
+                'chunkCount' in getAfter(/databases/$(database)/documents/users/$(userId)/videos/$(videoId)).data &&
+                getAfter(/databases/$(database)/documents/users/$(userId)/videos/$(videoId)).data.chunkCount > 0 &&
+                incoming().chunkIndex < getAfter(/databases/$(database)/documents/users/$(userId)/videos/$(videoId)).data.chunkCount
+              )
+            );
+          allow update: if false;
+          allow delete: if isOwner(userId) && isValidId(videoId);
+        }
       }
 
       // ===== Deleted Published Videos Archive =====
@@ -623,6 +779,55 @@ service cloud.firestore {
           incoming().joinedAt == existing().joinedAt &&
           incoming().diff(existing()).affectedKeys().hasOnly(['name']);
         allow delete: if (isOwner(userId) || isGroupOwner(groupId)) && isValidId(groupId);
+      }
+
+      // ===== User Inbox Notifications (Uploads & Admin Actions) =====
+      match /notifications/{notificationId} {
+        allow get: if isOwner(userId) && isValidId(notificationId);
+        allow list: if isOwner(userId) && existing().recipientUid == request.auth.uid;
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(notificationId) &&
+          isValidUserNotification(incoming(), userId) &&
+          incoming().fromUid == request.auth.uid &&
+          userId != request.auth.uid &&
+          incoming().read == false &&
+          incoming().createdAt == request.time &&
+          (
+            // Admin moderation alerts: only the group owner can send them to actual group members, without videoTitle
+            (
+              incoming().type in ['group_blocked', 'group_unblocked', 'group_permissions', 'group_kicked'] &&
+              isGroupOwner(incoming().groupId) &&
+              exists(/databases/$(database)/documents/groups/$(incoming().groupId)/members/$(userId)) &&
+              !('videoTitle' in incoming())
+            ) ||
+            // Upload-started alerts: only owner or non-blocked member with upload permission to non-blocked members, without reason/details
+            (
+              incoming().type == 'group_upload_started' &&
+              exists(/databases/$(database)/documents/groups/$(incoming().groupId)/members/$(userId)) &&
+              get(/databases/$(database)/documents/groups/$(incoming().groupId)/members/$(userId)).data.get('isBlocked', false) != true &&
+              !('reason' in incoming()) &&
+              !('details' in incoming()) &&
+              (
+                isGroupOwner(incoming().groupId) ||
+                (isGroupMember(incoming().groupId) && memberPermissions(incoming().groupId).canUpload == true)
+              )
+            )
+          );
+        allow update: if isOwner(userId) &&
+          isValidId(notificationId) &&
+          isValidUserNotification(incoming(), userId) &&
+          incoming().recipientUid == existing().recipientUid &&
+          incoming().type == existing().type &&
+          incoming().groupId == existing().groupId &&
+          incoming().groupName == existing().groupName &&
+          incoming().fromUid == existing().fromUid &&
+          incoming().fromName == existing().fromName &&
+          incoming().title == existing().title &&
+          incoming().body == existing().body &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['read', 'acknowledgedAt']);
+        allow delete: if isOwner(userId) && isValidId(notificationId);
       }
     }
 
@@ -729,6 +934,7 @@ service cloud.firestore {
           memberId == request.auth.uid &&
           isValidGroupMember(incoming(), groupId, memberId) &&
           incoming().joinedAt == request.time &&
+          (!('isBlocked' in incoming()) || incoming().isBlocked == false) &&
           (
             // Case A: group creator creating initial owner record atomically with the group
             (
@@ -767,13 +973,58 @@ service cloud.firestore {
           incoming().displayName == existing().displayName &&
           incoming().handle == existing().handle &&
           incoming().joinedAt == existing().joinedAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['permissions', 'updatedAt']);
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['permissions', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['isBlocked', 'blockReason', 'blockedAt', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['permissions', 'isBlocked', 'blockReason', 'blockedAt', 'updatedAt'])
+          );
         allow delete: if isVerifiedUser() &&
           isValidId(groupId) &&
           isValidId(memberId) &&
           (
             (isGroupOwner(groupId) && memberId != request.auth.uid) ||
             (memberId == request.auth.uid && existing().role == 'member')
+          );
+      }
+
+      // ===== Group Web Push Device Subscriptions (Closed-App Notifications) =====
+      match /pushSubscriptions/{subId} {
+        allow get: if isVerifiedUser() &&
+          isValidId(groupId) &&
+          isValidId(subId) &&
+          (
+            existing().uid == request.auth.uid ||
+            isGroupOwner(groupId) ||
+            (isGroupMember(groupId) && memberPermissions(groupId).canUpload == true)
+          );
+        allow list: if isVerifiedUser() &&
+          isValidId(groupId) &&
+          existing().groupId == groupId &&
+          (
+            isGroupOwner(groupId) ||
+            (isGroupMember(groupId) && memberPermissions(groupId).canUpload == true)
+          );
+        allow create: if isVerifiedUser() &&
+          isValidId(groupId) &&
+          isValidId(subId) &&
+          isValidGroupPushSubscription(incoming(), groupId, subId) &&
+          incoming().uid == request.auth.uid &&
+          (isGroupOwner(groupId) || isGroupMember(groupId));
+        allow update: if isVerifiedUser() &&
+          isValidId(groupId) &&
+          isValidId(subId) &&
+          isValidGroupPushSubscription(incoming(), groupId, subId) &&
+          existing().uid == request.auth.uid &&
+          incoming().uid == existing().uid &&
+          incoming().groupId == existing().groupId &&
+          incoming().deviceId == existing().deviceId &&
+          (isGroupOwner(groupId) || isGroupMember(groupId));
+        allow delete: if isVerifiedUser() &&
+          isValidId(groupId) &&
+          isValidId(subId) &&
+          (
+            existing().uid == request.auth.uid ||
+            isGroupOwner(groupId)
           );
       }
 

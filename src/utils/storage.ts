@@ -2,6 +2,7 @@ import type {
   HubSettings,
   PlatformPublishMap,
   PublishedHistoryItem,
+  RecentOpenedVideo,
   SocialNetwork,
   ThemeMode,
   VideoItem,
@@ -14,6 +15,8 @@ const SETTINGS_KEY = 'kadr_settings_v1';
 const HISTORY_KEY = 'kadr_published_history_v1';
 const CLOUD_VIDEOS_CACHE_KEY = 'kadr_cloud_videos_cache_v1';
 const CLOUD_HISTORY_CACHE_KEY = 'kadr_cloud_history_cache_v1';
+const RECENT_OPENED_KEY = 'kadr_recent_opened_v1';
+export const MAX_RECENT_OPENED = 24;
 
 const NETWORK_ID_PATTERN = /^[a-zA-Z0-9_-]{1,32}$/;
 
@@ -205,6 +208,73 @@ export function loadCloudHistoryCache(uid: string): PublishedHistoryItem[] {
 export function saveCloudHistoryCache(uid: string, items: PublishedHistoryItem[]): void {
   try {
     localStorage.setItem(`${CLOUD_HISTORY_CACHE_KEY}_${uid}`, JSON.stringify(items));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function getRecentOpenedStorageKey(uid?: string | null): string {
+  return `${RECENT_OPENED_KEY}_${uid || 'local'}`;
+}
+
+export function loadRecentOpenedVideos(uid?: string | null): RecentOpenedVideo[] {
+  try {
+    const raw = localStorage.getItem(getRecentOpenedStorageKey(uid));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return (parsed as RecentOpenedVideo[])
+      .filter(
+        (entry) =>
+          entry &&
+          typeof entry.id === 'string' &&
+          typeof entry.videoId === 'string' &&
+          typeof entry.title === 'string' &&
+          typeof entry.openedAt === 'string',
+      )
+      .slice(0, MAX_RECENT_OPENED)
+      .map((entry) => ({
+        id: entry.id,
+        videoId: entry.videoId,
+        groupId: typeof entry.groupId === 'string' && entry.groupId ? entry.groupId : null,
+        groupName: typeof entry.groupName === 'string' ? entry.groupName.slice(0, 80) : undefined,
+        title: entry.title.slice(0, 140),
+        sourceType: entry.sourceType === 'url' ? 'url' : 'file',
+        // Only keep tiny safe external YouTube thumbnails in localStorage; local/group thumbs load from IndexedDB
+        thumbnailDataUrl:
+          typeof entry.thumbnailDataUrl === 'string' &&
+          /^https:\/\/i\.ytimg\.com\/vi\/[a-zA-Z0-9_-]{6,20}\/[a-zA-Z0-9_]+\.jpg$/.test(
+            entry.thumbnailDataUrl.trim(),
+          )
+            ? entry.thumbnailDataUrl.trim()
+            : undefined,
+        durationSec:
+          typeof entry.durationSec === 'number' && Number.isFinite(entry.durationSec)
+            ? entry.durationSec
+            : undefined,
+        openedAt: entry.openedAt,
+      }));
+  } catch {
+    return [];
+  }
+}
+
+export function saveRecentOpenedVideos(
+  uid: string | null | undefined,
+  items: RecentOpenedVideo[],
+): void {
+  try {
+    const sanitized = items.slice(0, MAX_RECENT_OPENED).map((entry) => ({
+      ...entry,
+      thumbnailDataUrl:
+        typeof entry.thumbnailDataUrl === 'string' &&
+        /^https:\/\/i\.ytimg\.com\/vi\/[a-zA-Z0-9_-]{6,20}\/[a-zA-Z0-9_]+\.jpg$/.test(
+          entry.thumbnailDataUrl.trim(),
+        )
+          ? entry.thumbnailDataUrl.trim()
+          : undefined,
+    }));
+    localStorage.setItem(getRecentOpenedStorageKey(uid), JSON.stringify(sanitized));
   } catch {
     // Ignore storage quota errors
   }

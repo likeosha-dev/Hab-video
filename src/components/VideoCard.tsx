@@ -3,6 +3,7 @@ import {
   Check,
   CheckCircle2,
   Circle,
+  FolderInput,
   Pencil,
   Send,
   Trash2,
@@ -38,6 +39,7 @@ interface VideoCardProps {
   onTogglePlatform: (video: VideoItem, platform: VideoPlatform) => void;
   onEdit: (video: VideoItem) => void;
   onDelete: (video: VideoItem) => void;
+  onTransferToGroup?: (video: VideoItem) => void;
 }
 
 function PlatformBadges({
@@ -124,11 +126,12 @@ export const VideoCard = memo(function VideoCard({
   onTogglePlatform,
   onEdit,
   onDelete,
+  onTransferToGroup,
 }: VideoCardProps) {
   const canMark = canMarkStatus ?? canEdit;
   const canModify = canEditMeta ?? canEdit;
   const canRemove = canDeleteVideo ?? canEdit;
-  const hasAnyAction = canMark || canModify || canRemove;
+  const hasAnyAction = canMark || canModify || canRemove || Boolean(onTransferToGroup);
   const map = getPublishedPlatforms(video);
   const allDone = networks.length > 0 && networks.every((n) => Boolean(map[n.id]));
   const anyDone = isPublishedAnywhere(map);
@@ -237,6 +240,17 @@ export const VideoCard = memo(function VideoCard({
               </button>
             )}
 
+            {onTransferToGroup && (
+              <button
+                type="button"
+                onClick={() => onTransferToGroup(video)}
+                aria-label={`Перенести «${video.title}» в группу`}
+                className="kadr-control inline-flex h-9 w-9 items-center justify-center rounded-md border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
+                title="Перенести в группу"
+              >
+                <FolderInput className="h-3.5 w-3.5" />
+              </button>
+            )}
             {canModify && (
               <button
                 type="button"
@@ -469,6 +483,18 @@ export const VideoCard = memo(function VideoCard({
               </button>
             )}
 
+            {onTransferToGroup && (
+              <button
+                type="button"
+                onClick={() => onTransferToGroup(video)}
+                aria-label={`Перенести «${video.title}» в группу`}
+                title="Перенести в группу"
+                className="kadr-control inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
+              >
+                <FolderInput className="h-3.5 w-3.5" />
+              </button>
+            )}
+
             {canModify && (
               <button
                 type="button"
@@ -515,6 +541,7 @@ interface VideoTableRowProps {
   onTogglePlatform: (video: VideoItem, platform: VideoPlatform) => void;
   onEdit: (video: VideoItem) => void;
   onDelete: (video: VideoItem) => void;
+  onTransferToGroup?: (video: VideoItem) => void;
 }
 
 export const VideoTableRow = memo(function VideoTableRow({
@@ -533,11 +560,12 @@ export const VideoTableRow = memo(function VideoTableRow({
   onTogglePlatform,
   onEdit,
   onDelete,
+  onTransferToGroup,
 }: VideoTableRowProps) {
   const canMark = canMarkStatus ?? canEdit;
   const canModify = canEditMeta ?? canEdit;
   const canRemove = canDeleteVideo ?? canEdit;
-  const hasAnyAction = canMark || canModify || canRemove;
+  const hasAnyAction = canMark || canModify || canRemove || Boolean(onTransferToGroup);
   const map = getPublishedPlatforms(video);
   const allDone = networks.length > 0 && networks.every((n) => Boolean(map[n.id]));
   const durationLabel = formatDuration(video.durationSec);
@@ -684,6 +712,20 @@ export const VideoTableRow = memo(function VideoTableRow({
               >
                 <Send className="h-3 w-3" />
                 {allDone ? 'Статус' : 'Выложить'}
+              </button>
+            )}
+            {onTransferToGroup && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onTransferToGroup(video);
+                }}
+                title="Перенести в группу"
+                aria-label={`Перенести «${video.title}» в группу`}
+                className="kadr-control inline-flex h-8 w-8 items-center justify-center rounded-md border"
+              >
+                <FolderInput className="h-3.5 w-3.5" />
               </button>
             )}
             {canModify && (

@@ -15,6 +15,7 @@ import {
   Pencil,
   Plus,
   Search,
+  ShieldBan,
   ShieldCheck,
   Trash2,
   Unlock,
@@ -29,10 +30,12 @@ import {
   createEncryptedGroup,
   declineGroupInvite,
   deleteEncryptedGroup,
+  describePermissionChanges,
   findUserByHandle,
   kickGroupMember,
   leaveEncryptedGroup,
   sendGroupInvite,
+  setGroupMemberBlocked,
   updateMemberPermissions,
   updateUserHandle,
 } from '../lib/groupSync';
@@ -142,9 +145,14 @@ export function GroupsModal({
   const [inviteFailedAttempts, setInviteFailedAttempts] = useState(0);
   const [inviteLockedUntil, setInviteLockedUntil] = useState(0);
 
-  // Confirm actions
+  // Confirm & admin reason actions
   const [confirmDeleteGroup, setConfirmDeleteGroup] = useState(false);
-  const [confirmKickUid, setConfirmKickUid] = useState<string | null>(null);
+  const [pendingAdminAction, setPendingAdminAction] = useState<{
+    kind: 'block' | 'unblock' | 'kick' | 'permissions';
+    member: GroupMember;
+    draftPermissions?: GroupPermissions;
+  } | null>(null);
+  const [actionReason, setActionReason] = useState('');
   const [busyAction, setBusyAction] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -160,11 +168,14 @@ export function GroupsModal({
       setAcceptingInviteId(null);
       setShowNewPwd(false);
       setShowInvitePwd(false);
+      setPendingAdminAction(null);
+      setActionReason('');
       return;
     }
     setError(null);
     setConfirmDeleteGroup(false);
-    setConfirmKickUid(null);
+    setPendingAdminAction(null);
+    setActionReason('');
     setFoundUser(null);
     setSearchEmptyMessage(null);
     setEditingHandle(false);
@@ -376,33 +387,88 @@ export function GroupsModal({
     }
   };
 
-  const handleToggleMemberPermission = async (
+  const openAdminAction = (
+    kind: 'block' | 'unblock' | 'kick' | 'permissions',
     member: GroupMember,
-    permKey: keyof GroupPermissions,
+    togglePermKey?: keyof GroupPermissions,
   ) => {
-    if (!activeGroupId || !isCreator || member.role === 'owner') return;
+    if (!isCreator || member.role === 'owner') return;
     setError(null);
-    const nextPerms: GroupPermissions = {
-      ...member.permissions,
-      [permKey]: !member.permissions[permKey],
-    };
-    try {
-      await updateMemberPermissions(activeGroupId, member.uid, nextPerms);
-    } catch {
-      setError('Не удалось обновить привилегии участника.');
+    setActionReason('');
+    if (kind === 'permissions') {
+      const nextDraft: GroupPermissions = {
+        ...member.permissions,
+        ...(togglePermKey ? { [togglePermKey]: !member.permissions[togglePermKey] } : {}),
+      };
+      setPendingAdminAction({ kind, member, draftPermissions: nextDraft });
+      return;
     }
+    setPendingAdminAction({ kind, member });
   };
 
-  const handleKickMember = async (member: GroupMember) => {
-    if (!activeGroupId || !isCreator || member.role === 'owner') return;
+  const handleConfirmAdminAction = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingAdminAction || !activeGroupId || !activeGroupHeader || !user || !isCreator) return;
+    const { kind, member, draftPermissions } = pendingAdminAction;
+    if (member.role === 'owner') return;
+
+    const actorName =
+      myProfile?.handle || user.displayName || user.email?.split('@')[0] || 'Администратор';
+    const cleanReason = actionReason.trim().slice(0, 500);
+
     setBusyAction(true);
     setError(null);
     try {
-      await kickGroupMember(activeGroupId, member.uid, activeGroupHeader?.ownerId);
-      setConfirmKickUid(null);
-      onNotify(`Участник ${member.displayName} исключён из группы.`);
+      if (kind === 'permissions' && draftPermissions) {
+        await updateMemberPermissions(activeGroupId, member.uid, draftPermissions, {
+          groupName: activeGroupHeader.name,
+          actorUid: user.uid,
+          actorName,
+          previousPermissions: member.permissions,
+          reason: cleanReason || undefined,
+        });
+        onNotify(`Привилегии ${member.displayName} обновлены, уведомление отправлено.`);
+      } else if (kind === 'block') {
+        await setGroupMemberBlocked({
+          groupId: activeGroupId,
+          groupName: activeGroupHeader.name,
+          memberUid: member.uid,
+          blocked: true,
+          reason: cleanReason || undefined,
+          actorUid: user.uid,
+          actorName,
+        });
+        onNotify(`Участник ${member.displayName} заблокирован.`);
+      } else if (kind === 'unblock') {
+        await setGroupMemberBlocked({
+          groupId: activeGroupId,
+          groupName: activeGroupHeader.name,
+          memberUid: member.uid,
+          blocked: false,
+          reason: cleanReason || undefined,
+          actorUid: user.uid,
+          actorName,
+        });
+        onNotify(`Участник ${member.displayName} разблокирован.`);
+      } else if (kind === 'kick') {
+        await kickGroupMember(activeGroupId, member.uid, activeGroupHeader.ownerId, {
+          groupName: activeGroupHeader.name,
+          actorUid: user.uid,
+          actorName,
+          reason: cleanReason || undefined,
+        });
+        onNotify(`Участник ${member.displayName} исключён из группы.`);
+      }
+      setPendingAdminAction(null);
+      setActionReason('');
     } catch {
-      setError('Не удалось исключить участника.');
+      const errMap = {
+        permissions: 'Не удалось обновить привилегии участника.',
+        block: 'Не удалось заблокировать участника.',
+        unblock: 'Не удалось разблокировать участника.',
+        kick: 'Не удалось исключить участника.',
+      };
+      setError(errMap[kind]);
     } finally {
       setBusyAction(false);
     }
@@ -953,11 +1019,15 @@ export function GroupsModal({
                         return (
                           <div
                             key={member.uid}
-                            className="kadr-subsurface rounded-lg border p-3"
+                            className={`rounded-lg border p-3 ${
+                              member.isBlocked
+                                ? 'border-[#FECACA] bg-[#FEF2F2]/60 dark:border-red-900/70 dark:bg-red-950/25'
+                                : 'kadr-subsurface'
+                            }`}
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="min-w-0">
-                                <div className="flex items-center gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
                                   <span className="truncate text-sm font-semibold text-[#0F172A] dark:text-slate-100">
                                     {member.displayName}
                                     {isSelf ? ' (вы)' : ''}
@@ -968,6 +1038,12 @@ export function GroupsModal({
                                       Создатель · Главный
                                     </span>
                                   )}
+                                  {member.isBlocked && (
+                                    <span className="inline-flex items-center gap-1 rounded bg-[#FEE2E2] px-2 py-0.5 text-[10px] font-semibold text-[#B91C1C] dark:bg-red-950/80 dark:text-red-300">
+                                      <ShieldBan className="h-3 w-3" />
+                                      Заблокирован
+                                    </span>
+                                  )}
                                 </div>
                                 <p className="kadr-muted-text font-mono text-[11px] text-[#64748B] dark:text-slate-400">
                                   {member.handle}
@@ -975,36 +1051,51 @@ export function GroupsModal({
                               </div>
 
                               {isCreator && !isOwnerRow && (
-                                confirmKickUid === member.uid ? (
-                                  <div className="flex items-center gap-1.5">
-                                    <button
-                                      type="button"
-                                      disabled={busyAction}
-                                      onClick={() => void handleKickMember(member)}
-                                      className="h-7 rounded bg-[#DC2626] px-2.5 text-[11px] font-semibold text-white hover:bg-[#B91C1C]"
-                                    >
-                                      Исключить
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setConfirmKickUid(null)}
-                                      className="kadr-control h-7 rounded border px-2 text-[11px]"
-                                    >
-                                      Отмена
-                                    </button>
-                                  </div>
-                                ) : (
+                                <div className="flex flex-wrap items-center gap-1.5">
                                   <button
                                     type="button"
-                                    onClick={() => setConfirmKickUid(member.uid)}
+                                    onClick={() =>
+                                      openAdminAction(
+                                        member.isBlocked ? 'unblock' : 'block',
+                                        member,
+                                      )
+                                    }
+                                    className={`inline-flex h-7 items-center gap-1 rounded border px-2.5 text-[11px] font-medium transition-colors ${
+                                      member.isBlocked
+                                        ? 'border-[#86EFAC] bg-[#F0FDF4] text-[#15803D] hover:bg-[#DCFCE7] dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
+                                        : 'kadr-control border-[#FDE68A] text-[#B45309] hover:bg-[#FFFBEB] dark:border-amber-800/70 dark:text-amber-300 dark:hover:bg-amber-950/40'
+                                    }`}
+                                  >
+                                    {member.isBlocked ? (
+                                      <>
+                                        <ShieldCheck className="h-3 w-3" />
+                                        Разблокировать
+                                      </>
+                                    ) : (
+                                      <>
+                                        <ShieldBan className="h-3 w-3" />
+                                        Заблокировать
+                                      </>
+                                    )}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openAdminAction('kick', member)}
                                     className="kadr-control inline-flex h-7 items-center gap-1 rounded border border-[#FECACA]/80 px-2.5 text-[11px] font-medium text-[#DC2626] hover:bg-[#FEF2F2] dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950/40"
                                   >
                                     <UserMinus className="h-3 w-3" />
                                     Исключить
                                   </button>
-                                )
+                                </div>
                               )}
                             </div>
+
+                            {member.isBlocked && member.blockReason && (
+                              <p className="mt-2 rounded border border-[#FECACA]/70 bg-white/70 px-2.5 py-1.5 text-[11px] text-[#991B1B] dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-200">
+                                <span className="font-semibold">Причина блокировки: </span>
+                                {member.blockReason}
+                              </p>
+                            )}
 
                             {!isOwnerRow && (
                               <div className="mt-2.5 flex flex-wrap gap-1.5">
@@ -1028,8 +1119,8 @@ export function GroupsModal({
                                     <button
                                       key={p.key}
                                       type="button"
-                                      onClick={() => void handleToggleMemberPermission(member, p.key)}
-                                      title={p.hint}
+                                      onClick={() => openAdminAction('permissions', member, p.key)}
+                                      title={`${p.hint} — нажмите, чтобы изменить и указать причину`}
                                       className={`rounded border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                                         granted
                                           ? 'border-[#86EFAC] bg-[#F0FDF4] text-[#15803D] hover:bg-[#DCFCE7] dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
@@ -1283,6 +1374,166 @@ export function GroupsModal({
           </div>
         )}
       </div>
+
+      {pendingAdminAction && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/55 px-3 pt-3 pb-20 sm:px-4 sm:pt-4 sm:pb-20"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (!busyAction) setPendingAdminAction(null);
+          }}
+        >
+          <form
+            onSubmit={(e) => void handleConfirmAdminAction(e)}
+            onClick={(e) => e.stopPropagation()}
+            className="kadr-modal flex max-h-[calc(100dvh-6rem)] w-full max-w-md flex-col overflow-hidden rounded-xl border shadow-2xl"
+          >
+            <div className="kadr-divider flex items-center justify-between border-b px-5 py-4">
+              <h3 className="text-base font-semibold text-[#0F172A] dark:text-slate-100">
+                {pendingAdminAction.kind === 'block' && `Заблокировать ${pendingAdminAction.member.displayName}`}
+                {pendingAdminAction.kind === 'unblock' && `Разблокировать ${pendingAdminAction.member.displayName}`}
+                {pendingAdminAction.kind === 'kick' && `Исключить ${pendingAdminAction.member.displayName}`}
+                {pendingAdminAction.kind === 'permissions' && `Привилегии: ${pendingAdminAction.member.displayName}`}
+              </h3>
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={() => setPendingAdminAction(null)}
+                aria-label="Закрыть"
+                className="rounded p-1 text-[#64748B] hover:bg-black/5 dark:hover:bg-white/10"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3.5 overflow-y-auto px-5 py-4">
+              {pendingAdminAction.kind === 'block' && (
+                <p className="kadr-muted-text text-xs leading-relaxed text-[#475569] dark:text-slate-300">
+                  Участник потеряет доступ к просмотру, загрузке и изменению видео группы, пока вы его не разблокируете. Указанная причина появится у него при входе в приложение.
+                </p>
+              )}
+              {pendingAdminAction.kind === 'unblock' && (
+                <p className="kadr-muted-text text-xs leading-relaxed text-[#475569] dark:text-slate-300">
+                  Участнику снова откроется доступ к группе со всеми прежними привилегиями.
+                </p>
+              )}
+              {pendingAdminAction.kind === 'kick' && (
+                <p className="kadr-muted-text text-xs leading-relaxed text-[#475569] dark:text-slate-300">
+                  Участник будет удалён из группы и увидит уведомление с причиной, когда откроет приложение.
+                </p>
+              )}
+
+              {pendingAdminAction.kind === 'permissions' && pendingAdminAction.draftPermissions && (() => {
+                const draft = pendingAdminAction.draftPermissions;
+                const diff = describePermissionChanges(pendingAdminAction.member.permissions, draft);
+                return (
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap gap-1.5">
+                      {PERMISSION_META.map((p) => {
+                        const on = draft[p.key];
+                        return (
+                          <button
+                            key={p.key}
+                            type="button"
+                            onClick={() =>
+                              setPendingAdminAction((prev) =>
+                                prev && prev.draftPermissions
+                                  ? {
+                                      ...prev,
+                                      draftPermissions: {
+                                        ...prev.draftPermissions,
+                                        [p.key]: !prev.draftPermissions[p.key],
+                                      },
+                                    }
+                                  : prev,
+                              )
+                            }
+                            className={`rounded border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                              on
+                                ? 'border-[#86EFAC] bg-[#F0FDF4] text-[#15803D] dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
+                                : 'kadr-control'
+                            }`}
+                          >
+                            {p.shortLabel}: {on ? 'да' : 'нет'}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {diff.summary ? (
+                      <p className="rounded-md bg-[#EFF6FF] px-3 py-2 text-xs font-medium text-[#1E3A8A] dark:bg-blue-950/40 dark:text-blue-200">
+                        {diff.summary}
+                      </p>
+                    ) : (
+                      <p className="kadr-muted-text text-xs text-[#64748B] dark:text-slate-400">
+                        Переключите нужные права выше.
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
+
+              <div>
+                <label
+                  htmlFor="admin-action-reason"
+                  className="mb-1.5 block text-xs font-medium text-[#475569] dark:text-slate-300"
+                >
+                  Причина / комментарий (необязательно — увидит участник)
+                </label>
+                <textarea
+                  id="admin-action-reason"
+                  value={actionReason}
+                  onChange={(e) => setActionReason(e.target.value)}
+                  maxLength={500}
+                  rows={3}
+                  placeholder={
+                    pendingAdminAction.kind === 'block'
+                      ? 'Например: временная блокировка до проверки роликов...'
+                      : pendingAdminAction.kind === 'kick'
+                        ? 'Например: работа над проектом завершена...'
+                        : 'Например: выдал доступ на загрузку клипов...'
+                  }
+                  className="kadr-control w-full resize-none rounded-md border px-3 py-2 text-xs leading-relaxed focus:border-[#1D4ED8] focus:outline-none"
+                />
+                <p className="kadr-muted-text mt-1 text-right text-[10px] text-[#94A3B8]">
+                  {actionReason.length}/500
+                </p>
+              </div>
+            </div>
+
+            <div className="kadr-divider flex items-center justify-end gap-2 border-t px-5 py-3.5">
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={() => setPendingAdminAction(null)}
+                className="kadr-control h-9 rounded-md border px-3.5 text-xs font-medium"
+              >
+                Отмена
+              </button>
+              <button
+                type="submit"
+                disabled={busyAction}
+                className={`h-9 rounded-md px-4 text-xs font-semibold text-white transition-colors disabled:opacity-60 ${
+                  pendingAdminAction.kind === 'block' || pendingAdminAction.kind === 'kick'
+                    ? 'bg-[#DC2626] hover:bg-[#B91C1C]'
+                    : 'kadr-btn-primary bg-[#1D4ED8] hover:bg-[#1E40AF]'
+                }`}
+              >
+                {busyAction
+                  ? 'Сохранение...'
+                  : pendingAdminAction.kind === 'block'
+                    ? 'Заблокировать'
+                    : pendingAdminAction.kind === 'unblock'
+                      ? 'Разблокировать'
+                      : pendingAdminAction.kind === 'kick'
+                        ? 'Исключить'
+                        : 'Сохранить и уведомить'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

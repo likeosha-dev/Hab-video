@@ -1,147 +1,102 @@
 # Security Summary
 
-**Reviewed Files**: 29
-**Issues Resolved**: 10
+**Reviewed Files**: 9 (notifications, Web Push backend, Service Worker, Firestore rules, and auth cleanup)
+**Issues Resolved**: 7
 
 ### Issues Resolved
 | Area | File | Line | What Was Happening | Impact | Status | How It Was Fixed |
 |---|---|---|---|---|---|---|
-| Privilege Escalation via Invites | `firestore.rules`, `src/components/GroupsModal.tsx` | 162, 656, 276 | A group member granted only invite permission (`canInvite`) could create an invite granting full delete, edit, upload, and download privileges to another account. | High | Fixed | Added `canDelegatePermissions()` in Firestore rules to enforce that delegated permissions are a subset of the inviter's own permissions, and disabled/clamped unowned privilege toggles in `GroupsModal.tsx`. |
-| Stale Invite & Post-Kick Rejoin | `firestore.rules`, `src/lib/groupSync.ts`, `src/components/GroupsModal.tsx` | 737, 495, 535, 257 | Pending invites remained redeemable after the inviter was removed, lost `canInvite`, after a member was kicked while duplicate invites existed, or after group deletion. | High | Fixed | Enforced active-inviter and group-existence validation in `firestore.rules`; purged all pending invites for a kicked user in `kickGroupMember`, prevented duplicate pending invites in `GroupsModal.tsx`, deleted declined invites immediately, and purged residual invites on group deletion. |
-| Cross-Video Chunk Injection & Chunk Integrity | `firestore.rules`, `src/lib/groupSync.ts` | 480, 864, 1322 | Upload-only members could target arbitrary chunk IDs or non-owned videos, and incomplete or reordered chunk downloads could assemble silently. | Medium | Fixed | Restricted chunk writes in rules to canonical IDs (`0..59`) strictly under `chunkCount` by the uploader/editor/owner, and verified contiguous `0..N-1` chunk count and sequence in `downloadGroupVideoBlob`. |
-| Unprotected Local Plaintext & Signed-Out Caches | `src/utils/videoDb.ts`, `src/lib/groupSync.ts`, `src/utils/storage.ts`, `src/contexts/FirebaseContext.tsx`, `src/App.tsx` | 126, 1285, 162, 166, 508 | Decrypted group video blobs stayed cached in IndexedDB even when `canDownload` was disabled, and personal synced caches in `localStorage` remained on shared devices after explicit sign-out. | Medium | Fixed | Enforced `cacheLocally: canDownload` across group playback/upload, restricted player controls/links when download is off, and purged group IndexedDB/memory caches plus personal `localStorage` sync caches on sign-out, lock, kick, and permission downgrade. |
-| Weak Local PIN Hashing & No Guess Cooldowns | `src/utils/storage.ts`, `src/components/OwnerSettingsModal.tsx`, `src/components/GroupsModal.tsx`, `src/App.tsx` | 196, 97, 302, 1002 | Author PINs used fast unsalted SHA-256 and password/PIN unlock prompts had no interactive retry backoff against repeated manual guessing. | Medium | Fixed | Upgraded PIN storage to salted `PBKDF2-SHA256` (100,000 iterations) with automatic transparent migration from legacy hashes and added escalating retry cooldowns after 5 failed guesses on PIN unlock, group unlock, and invite acceptance. |
-| Untrusted Metadata, Hydrated URLs & Filenames | `src/lib/groupSync.ts`, `src/lib/firestoreSync.ts`, `src/utils/storage.ts`, `src/components/VideoThumbnail.tsx`, `src/components/VideoPlayerModal.tsx` | 76, 58, 68, 29, 181 | Untrusted `videoUrl`/`publicUrl`, external thumbnail beacons, non-video MIME types, or unsafe path characters could persist in decrypted group payloads, cloud snapshots, or cached `localStorage` entries. | Medium | Fixed | Applied `isSafeHttpUrl` allowlisting on reads and storage hydration, restricted thumbnails to raster data URLs or YouTube previews, locked MIME types to `video/*`, sanitized download filenames, and set strict `referrerPolicy` on player embeds. |
-| Malformed Group/Invite Handles | `firestore.rules`, `src/lib/groupSync.ts` | 372, 418, 420 | Group member and invite records checked handle string lengths without enforcing allowed handle character rules. | Low | Fixed | Enforced `isValidHandleId(handle.lower())` across `isValidGroupMember` and `isValidGroupInvite` in `firestore.rules` and sanitized alphanumeric fallback handles in `groupSync.ts`. |
-| Missing HTTP Security Headers & Dotfile Protection | `server.ts` | 27, 52 | Express responses lacked baseline browser hardening headers and explicit `dotfiles: 'ignore'` static serving configuration. | Low | Fixed | Added `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy: same-origin-allow-popups` (preserving Google Sign-In popups and iframe preview), production `HSTS`, and `dotfiles: 'ignore'`. |
-| Unbounded Batch Titles & Tags Input | `src/components/VideoFormModal.tsx` | 364, 393, 756 | Batch file titles and individual tag strings lacked client-side length clamping before submission. | Low | Fixed | Added `maxLength={140}` on batch title inputs and clamped batch titles (`140`), captions (`2000`), and tags (`40`) before saving. |
-| Stale Invite Form Permission Carryover | `src/components/GroupsModal.tsx` | 148 | Selected invite privilege toggles persisted when switching between different active groups in the groups modal. | Low | Fixed | Reset `invitePermissions` back to `DEFAULT_MEMBER_PERMISSIONS` whenever `activeGroupId` changes. |
+| Arbitrary Push Payload Relay & Spam | `server.ts`, `src/utils/notifications.ts`, `src/lib/notificationsSync.ts`, `src/lib/groupSync.ts` | 200, 326, 200, 640 | `POST /api/push/send` trusted client-supplied free-form `title`, `body`, `tag`, and un-deduplicated `subscriptions` up to 100 entries per call (30 req/min), allowing spoofed or repeated notifications. | High | Fixed | Required strict `eventType` and `groupId`, composed all notification titles/bodies server-side with control/bidi character stripping, validated base64url push keys, deduplicated endpoints, enforced per-`(uid, endpoint)` 10s cooldowns and tighter rate limits, rejected cross-origin requests, and returned clean JSON `400` on malformed bodies. |
+| Overbroad Push Subscription Read Access & URL Validation | `firestore.rules` | 597, 983 | Any non-uploading member could read/list other members' Web Push endpoints and encryption keys, and `endpoint` only checked `^https://.+` without domain or key-format restrictions. | High | Fixed | Restricted `list` and reading other users' subscriptions to the group owner or non-blocked members with `canUpload == true`; enforced an official browser push service domain allowlist and base64url key patterns in `isValidGroupPushSubscription`. |
+| Cross-User Notification Spoofing & Blocked-Member Leakage | `firestore.rules` | 794 | Owners could send moderation notices to arbitrary UIDs outside their group, blocked members could still receive upload-start alerts (exposing titles), and upload notices could carry forged `reason`/`details`. | High | Fixed | Required existing membership for all admin moderation notices (compatible with atomic kick batches), excluded blocked members from `group_upload_started`, disallowed `reason`/`details` on upload notices, and disallowed `videoTitle` on admin notices. |
+| Protocol-Relative Open Redirect & Unchecked Group Jump | `public/sw-notifications.js`, `src/utils/notifications.ts`, `src/App.tsx` | 27, 96, 1028 | URL check `startsWith('/')` permitted `//evil.example` redirects in `clients.openWindow`, and `KADR_OPEN_GROUP` accepted unvalidated `groupId` values. | Medium | Fixed | Blocked `//`, `/\`, and control characters via `sanitizeSafePath` / `sanitizeSafeRelativeUrl`, stripped control/bidi chars in the Service Worker, and validated `groupId` format plus membership in `groupRefsRef` before switching groups. |
+| Residual Push Subscription & Seen IDs After Sign-Out | `src/contexts/FirebaseContext.tsx`, `src/utils/notifications.ts` | 170, 305, 413 | Signing out on a shared browser left the browser `PushSubscription` active and retained `kadr_seen_notifs_v1_<uid>` in `localStorage`. | Medium | Fixed | Added `unsubscribeDeviceFromWebPush()` and `clearSeenNotificationIds(uid)` and executed both inside `signOutUser()`. |
+| Kicked Member Retained Push Subscription | `src/lib/groupSync.ts`, `src/lib/notificationsSync.ts` | 757, 155 | After being kicked, a member's push subscription document remained in the group's `pushSubscriptions` subcollection. | Low | Fixed | Added `removeMemberPushSubscriptions(groupId, memberUid)` invoked by the owner after dispatching the kick push notification (and on owner kicks without notify). |
+| Excessive Device Fingerprinting | `src/lib/notificationsSync.ts` | 107 | Stored raw `navigator.userAgent` (up to 120 chars) inside group-readable push subscription documents. | Low | Fixed | Replaced raw user agent strings with a coarse platform label (`Android`, `iOS`, `Windows`, `macOS`, `Linux`, or `Browser`). |
 
 ### Safeguards Verified
 | Area | File | How It's Protected |
 |---|---|---|
-| Client-Side Group Encryption | `src/utils/groupCrypto.ts` | Derives per-group AES-256-GCM keys locally using PBKDF2-SHA256 (150,000 iterations, random 16-byte salt) and checks passwords via an encrypted `keyCheck` token without storing passwords on the server. |
-| Database Access Boundaries | `firestore.rules` | Enforces global default-deny; requires verified Google sign-in (`email_verified == true`) and active group ownership or membership before reading group docs, metadata, or chunks; disables listing on `/users`, `/handles`, and `/groups`. |
-| Handle Directory Privacy | `firestore.rules`, `src/lib/groupSync.ts` | Enforces lowercase uniqueness (`data.handle.lower() == handleId`) and ownership binding (`uid == request.auth.uid`) on `/handles/{handleId}` and forbids collection `list` scraping. |
-| DOM Rendering & Sinks | `src/` | Verified zero uses of `dangerouslySetInnerHTML`, `innerHTML`, `eval`, `new Function`, `document.write`, or `window.open` across all frontend modules; all user strings render as React text nodes. |
-| Dependencies | `package.json`, `bun.lock` | `bun audit` reported 0 vulnerabilities in runtime production dependencies (3 moderate advisories exist only inside dev-time tooling `glob`/`minimatch` via `eslint` and `vite-plugin-pwa`). |
+| VAPID Private Key Boundary | `server.ts`, `.env.example` | `VAPID_PRIVATE_KEY` is read strictly from server-side `process.env` (with ephemeral preview fallback never logged or returned); only the public key is exposed via `GET /api/push/public-key`. |
+| Route Authentication & Origin Check | `server.ts` | `POST /api/push/send` and `POST /api/push/test` require verified Firebase ID tokens (`email_verified == true`), reject cross-origin `Origin` headers, and set `Cache-Control: no-store`. |
+| Push Endpoint Validation | `server.ts`, `firestore.rules` | Rejects non-HTTPS URLs, credentials, non-443 ports, raw IP literals, control chars, and non-official hosts (allowing only FCM, Mozilla, Windows WNS, and Apple push services). |
+| Safe Rendering | `src/components/NotificationsModal.tsx`, `src/components/AdminNoticeModal.tsx`, `src/components/GroupsModal.tsx` | Verified zero `dangerouslySetInnerHTML`, `innerHTML`, `eval`, or `window.open` sinks; all titles, bodies, details, and admin reasons render via safe React text nodes. |
+| Dependencies | `package.json`, `bun.lock` | `bun audit` confirmed 0 vulnerabilities in runtime packages (`web-push`, `firebase-admin`); 3 moderate advisories exist only in dev-time transitive tooling (`glob`/`minimatch`). |
+
+### Operational Follow-Up
+- **Persistent VAPID Keys (`Needs Follow-Up`)**: For production persistence across server restarts, generate permanent keys via `npx web-push generate-vapid-keys` and set `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` in Secrets.
 
 ## PoC Verification
 
-### 1. Invite Privilege Escalation
+### 1. Arbitrary Phishing Text & Endpoint Spam on `POST /api/push/send`
 #### Summary
 | Field | Value |
 |---|---|
-| Issue Type | Missing Role Delegation Boundary |
+| Issue Type | Missing Server-Side Payload Construction & Deduplication |
 | Impact | High |
-| Affected File | `firestore.rules:162`, `firestore.rules:660`, `src/components/GroupsModal.tsx:276` |
-| Test Scenario | A group member with only `{ canInvite: true, canDelete: false, canDownload: false }` sends a forged `setDoc` invite granting `{ canDelete: true, canDownload: true, canEdit: true, canUpload: true }`. |
+| Affected File | `server.ts:171-370` |
+| Test Scenario | Verified user sends `{ groupId: "g1", title: "Fake Alert", body: "Visit evil.example", subscriptions: [sameSub, sameSub, ...] }`, or submits cross-origin `Origin: https://evil.example`, or malformed JSON. |
 
 #### How It Was Fixed
-Added `canDelegatePermissions(groupId, targetPerms)` in `firestore.rules` and disabled/clamped unowned privilege toggles in `GroupsModal.tsx`.
+`server.ts` verifies same-origin headers, parses JSON safely, rejects missing/invalid `eventType` or `groupId`, builds the message server-side from sanitized structured fields, deduplicates endpoints, and enforces per-user sliding limits plus a 10-second per-`(uid, endpoint)` cooldown.
 
 #### Step-by-Step Trace
 | Step | What Happens in the Code | Outcome |
 |---|---|---|
-| 1 | Inviter submits invite payload to `/invites/{inviteId}` | Enters `allow create` rule |
-| 2 | `firestore.rules:660` calls `canDelegatePermissions(incoming().groupId, incoming().permissions)` | Evaluates `(!targetPerms.canDelete \|\| memberPermissions(groupId).canDelete == true)` |
-| 3 | Since `memberPermissions(groupId).canDelete` is `false`, rule evaluates to `false` | **Handled Safely (Denied by Firestore Rules)** |
+| 1 | Request enters `verifySameOriginIfPresent` (`server.ts:264`) | Cross-origin `Origin` immediately returns `403` |
+| 2 | Reaches `safeJsonParser('64kb')` (`server.ts:310`) | Malformed JSON returns clean `400` |
+| 3 | Reaches `requireFirebaseUser` (`server.ts:286`) | Missing/unverified token returns `401`/`403` |
+| 4 | Validates `eventType` & `groupId` (`server.ts:352-363`) | Free-form `title`/`body` ignored; invalid `eventType` returns `400` |
+| 5 | Deduplicates `subscriptions` and checks `allowEndpointSend` (`server.ts:375-384`) | Duplicate targets dropped; rapid repeats blocked |
 
 #### Conclusion
-**Fix Verified** — A member cannot delegate permissions they do not possess.
+**Fix Verified** — Attackers cannot relay arbitrary phishing titles/bodies, spam the same device in bulk, or trigger cross-origin push requests.
 
 ---
 
-### 2. Stale / Post-Kick Invite Acceptance
+### 2. Protocol-Relative Open Redirect in Service Worker
 #### Summary
 | Field | Value |
 |---|---|
-| Issue Type | Incomplete Membership & Invite Lifecycle Cleanup |
+| Issue Type | Unvalidated Navigation URL on Notification Click |
+| Impact | Medium |
+| Affected File | `public/sw-notifications.js:4-17, 74` |
+| Test Scenario | Push payload contains `{ url: "//evil.example/phish", groupId: "../../bad" }`. |
+
+#### How It Was Fixed
+Added `sanitizeSafePath()` rejecting `//`, `/\`, and control characters (defaulting to `'/'`), and restricted `groupId` to `^[a-zA-Z0-9_-]{1,128}$` in both the Service Worker and `src/App.tsx`'s `message` listener (alongside membership verification).
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | Push event passes `parsed.url = "//evil.example/phish"` to `sanitizeSafePath()` | Fails `!trimmed.startsWith('//')` check, returns `'/'` |
+| 2 | `parsed.groupId = "../../bad"` tested against `SAFE_GROUP_ID_PATTERN` | Fails regex, set to `null` |
+| 3 | User clicks notification | Opens `'/'` only; never posts invalid `groupId` |
+
+#### Conclusion
+**Fix Verified** — Notification clicks cannot redirect to external origins or switch to unauthorized/malformed group IDs.
+
+---
+
+### 3. Non-Member Notification Spoofing & Non-Uploading Subscription Reads
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Overly Broad Firestore Notification & Subscription Rules |
 | Impact | High |
-| Affected File | `firestore.rules:740-757`, `src/lib/groupSync.ts:495-525`, `src/lib/groupSync.ts:535-560` |
-| Test Scenario | A kicked member or user invited by a removed member attempts to accept an earlier `pending` invite to rejoin the group. |
+| Affected File | `firestore.rules:597-605, 794-815, 983-1000` |
+| Test Scenario | (a) Group owner sends `group_kicked` to a non-member UID; (b) member with `canUpload: false` lists `groups/{groupId}/pushSubscriptions`; (c) member writes `https://evil.example/hook` as push `endpoint`; (d) uploader sends `group_upload_started` with `reason: "Banned"` or targeting a blocked member. |
 
 #### How It Was Fixed
-`firestore.rules` verifies active group existence and active inviter authority (`owner` or active member with `canInvite`), while `kickGroupMember` queries and deletes any residual invites targeting the kicked user and `GroupsModal.tsx` prevents duplicate pending invites.
+Enforced `exists(.../members/$(userId))` on admin notices, `!isBlocked` and absence of `reason`/`details` on upload notices, official push domain + base64url key regexes on `pushSubscriptions`, and restricted reading other members' push subscriptions to owners and upload-permitted members.
 
 #### Step-by-Step Trace
 | Step | What Happens in the Code | Outcome |
 |---|---|---|
-| 1 | Creator kicks member via `kickGroupMember(groupId, memberUid, ownerId)` | Deletes member record, `groupRefs`, and queries/deletes pending `invites` where `toUid == memberUid` |
-| 2 | If a non-owner inviter was removed instead and an old invite remained, removed user attempts batch accept | Hits `firestore.rules:750-754` |
-| 3 | Rule confirms neither `fromUid == ownerId` nor active `canInvite == true` holds | **Handled Safely (Denied by Firestore Rules)** |
+| 1 | Owner writes `group_kicked` to non-member | Fails `exists(.../members/$(userId))` -> **Denied** |
+| 2 | Non-uploading member calls `list` on `pushSubscriptions` | Fails owner / `canUpload == true` check -> **Denied** |
+| 3 | Member writes `https://evil.example/hook` | Fails domain allowlist regex -> **Denied** |
+| 4 | Uploader injects `reason` or targets blocked user on `group_upload_started` | Fails `!('reason' in incoming())` / `!isBlocked` -> **Denied** |
 
 #### Conclusion
-**Fix Verified** — Kicked users and users from removed inviters or deleted groups cannot rejoin with stale invitations.
-
----
-
-### 3. Weak Local Author PIN Storage & Repeated Password Guessing
-#### Summary
-| Field | Value |
-|---|---|
-| Issue Type | Fast Unsalted Credential Digest & Unthrottled Interactive Prompts |
-| Impact | Medium |
-| Affected File | `src/utils/storage.ts:196-267`, `src/components/OwnerSettingsModal.tsx:97-130`, `src/App.tsx:1002-1035` |
-| Test Scenario | Someone extracts `ownerPinHash` from `localStorage` to precompute/brute-force a 4-digit PIN, or repeatedly tests wrong passwords/PINs in the UI dialogs. |
-
-#### How It Was Fixed
-Upgraded `hashPin`/`verifyPin` to salted `PBKDF2-SHA256` (`100,000` iterations, 16-byte random salt, constant-time byte compare) with seamless upgrade for legacy SHA-256 hashes upon unlock, and added 15s+ escalating cooldown locks after 5 consecutive wrong guesses.
-
-#### Step-by-Step Trace
-| Step | What Happens in the Code | Outcome |
-|---|---|---|
-| 1 | Author sets or unlocks PIN in `OwnerSettingsModal.tsx` | Derives 256-bit key via `crypto.subtle.deriveBits('PBKDF2', ...)` with random 16-byte salt |
-| 2 | Legacy hash entered on first unlock after upgrade | `verifyPin` accepts legacy digest once and immediately persists `pbkdf2_v1:...` replacement |
-| 3 | Attacker submits 5 incorrect PINs or group passwords | `failedAttempts >= 5` activates `lockedUntil` cooldown before allowing further attempts |
-
-#### Conclusion
-**Fix Verified** — Stored local PIN hashes resist fast precomputed/dictionary lookup and UI password/PIN prompts enforce exponential backoff.
-
----
-
-### 4. Residual Cloud & Decrypted Media Caches on Shared Devices
-#### Summary
-| Field | Value |
-|---|---|
-| Issue Type | Residual Sensitive Data in Browser Storage |
-| Impact | Medium |
-| Affected File | `src/utils/storage.ts:162-186`, `src/contexts/FirebaseContext.tsx:164-175`, `src/utils/videoDb.ts:126` |
-| Test Scenario | A user signs out on a shared browser or loses `canDownload` permission in a group while previously cached videos and synced metadata remain in IndexedDB or `localStorage`. |
-
-#### How It Was Fixed
-Enforced `cacheLocally: canDownload` for group media, purged `group_*` IndexedDB/thumbnail caches on lock/kick/leave/revocation, and cleared `kadr_cloud_*` `localStorage` sync caches alongside group caches inside `signOutUser()`.
-
-#### Step-by-Step Trace
-| Step | What Happens in the Code | Outcome |
-|---|---|---|
-| 1 | User clicks sign-out (`signOutUser` in `FirebaseContext.tsx:164`) | Captures `uid`, runs `clearUserCloudCaches(uid)`, `clearThumbMemoryCache('group_')`, and `purgeGroupVideoCaches()` |
-| 2 | Group member without `canDownload` plays or uploads video | `cacheLocally` evaluates `false`; IndexedDB `saveVideoBlob` is bypassed |
-| 3 | Signed-out or downgraded browser storage is inspected | Contains no synced user queue/history keys or decrypted group media blobs |
-
-#### Conclusion
-**Fix Verified** — Explicit sign-out and group revocation scrub synced metadata and decrypted video caches from browser persistence while preserving offline support for active sessions.
-
----
-
-### 5. Unsafe Decrypted / Hydrated URLs, MIME Types & Filenames
-#### Summary
-| Field | Value |
-|---|---|
-| Issue Type | Untrusted URI, Content-Type & Filename Handling |
-| Impact | Medium |
-| Affected File | `src/lib/groupSync.ts:76-101`, `src/lib/firestoreSync.ts:58-75`, `src/utils/storage.ts:68-120`, `src/components/VideoThumbnail.tsx:29` |
-| Test Scenario | Corrupted or malicious decrypted group payloads or tampered cache records contain `javascript:` URLs, non-raster thumbnails, `text/html` MIME types, or traversal filenames. |
-
-#### How It Was Fixed
-Applied strict `isSafeHttpUrl` checks, raster-image/YouTube thumbnail allowlisting, `video/*` MIME allowlisting, control/path character filename stripping, and HTTP security headers (`X-Content-Type-Options: nosniff`, `Referrer-Policy`, `COOP`).
-
-#### Step-by-Step Trace
-| Step | What Happens in the Code | Outcome |
-|---|---|---|
-| 1 | Personal or group video records enter from Firestore, group decryption, or `localStorage` | Routed through `hydrateVideos`, `subscribeToCloudVideos`, or `subscribeToGroupVideos` |
-| 2 | Non-HTTP(S) URLs, invalid thumbnails, non-video MIMEs, and unsafe filename characters are stripped/dropped | Unsafe fields never enter React state or `<a download>`/`<video>` attributes |
-| 3 | Express serves the SPA with `X-Content-Type-Options: nosniff` and `dotfiles: 'ignore'` | **Handled Safely** |
-
-#### Conclusion
-**Fix Verified** — Untrusted URLs, tracking image beacons, non-video MIME types, and unsafe filenames are rejected across both cloud and encrypted group paths.
+**Fix Verified** — Firestore strictly scopes push subscription exposure, validates endpoints/keys, and prevents cross-user or forged notification writes.

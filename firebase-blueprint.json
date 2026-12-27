@@ -172,6 +172,10 @@
           "pattern": "^https?://.+",
           "description": "Optional public post URL."
         },
+        "chunkCount": {
+          "type": "number",
+          "description": "Optional count of binary chunks stored in users/{uid}/videos/{videoId}/chunks (0..60) for cross-device playback."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -450,6 +454,20 @@
           "maxLength": 128,
           "description": "Invite document ID used by non-owner members to join."
         },
+        "isBlocked": {
+          "type": "boolean",
+          "description": "Whether the group owner has blocked this member from accessing group content."
+        },
+        "blockReason": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional reason written by the group owner when blocking the member."
+        },
+        "blockedAt": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "ISO timestamp when the member was blocked, or null when active."
+        },
         "joinedAt": {
           "type": "string",
           "format": "date-time",
@@ -666,6 +684,190 @@
         }
       },
       "required": ["groupId", "videoId", "chunkIndex", "uploaderId", "cipher", "createdAt"]
+    },
+    "UserVideoChunk": {
+      "title": "UserVideoChunk",
+      "description": "Base64 binary chunk of a personal hub video file synced across the owner's devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the video owner."
+        },
+        "videoId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Parent VideoRecord ID."
+        },
+        "chunkIndex": {
+          "type": "number",
+          "description": "Zero-based chunk order index (0..59)."
+        },
+        "data": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 750000,
+          "description": "Base64-encoded slice of the video file (up to 500 KB raw)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the chunk was written."
+        }
+      },
+      "required": ["ownerId", "videoId", "chunkIndex", "data", "createdAt"]
+    },
+    "UserNotification": {
+      "title": "UserNotification",
+      "description": "Inbox notification for a user covering group upload-start alerts and admin actions (block, unblock, permissions change, kick) with optional reason.",
+      "type": "object",
+      "properties": {
+        "recipientUid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "UID of the notification recipient."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["group_upload_started", "group_blocked", "group_unblocked", "group_permissions", "group_kicked"],
+          "description": "Event category."
+        },
+        "groupId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Related group ID."
+        },
+        "groupName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Display name of the group."
+        },
+        "fromUid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "UID of the sender (uploader or group owner)."
+        },
+        "fromName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Display name of the sender."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140,
+          "description": "Short notification headline."
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "Notification message body."
+        },
+        "details": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "Optional structured summary (e.g. granted/revoked permissions)."
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional reason written by the group owner."
+        },
+        "videoTitle": {
+          "type": "string",
+          "maxLength": 140,
+          "description": "Optional video title for upload-start notifications."
+        },
+        "read": {
+          "type": "boolean",
+          "description": "Whether the recipient has read or acknowledged this notification."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "acknowledgedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional server timestamp when acknowledged."
+        }
+      },
+      "required": [
+        "recipientUid",
+        "type",
+        "groupId",
+        "groupName",
+        "fromUid",
+        "fromName",
+        "title",
+        "body",
+        "read",
+        "createdAt"
+      ]
+    },
+    "GroupPushSubscription": {
+      "title": "GroupPushSubscription",
+      "description": "Web Push (VAPID) subscription for a member's device scoped to a specific group so closed-app push notifications can be delivered to group participants.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the subscribed user."
+        },
+        "groupId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Parent group ID."
+        },
+        "deviceId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 64,
+          "description": "Stable client-generated device identifier."
+        },
+        "endpoint": {
+          "type": "string",
+          "pattern": "^https://.+",
+          "maxLength": 2000,
+          "description": "HTTPS browser push service endpoint URL."
+        },
+        "p256dh": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 300,
+          "description": "Base64url client ECDH P-256 public key."
+        },
+        "auth": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 150,
+          "description": "Base64url client push auth secret."
+        },
+        "userAgent": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional short device label."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last subscription sync."
+        }
+      },
+      "required": ["uid", "groupId", "deviceId", "endpoint", "p256dh", "auth", "updatedAt"]
     }
   },
   "firestore": {
@@ -681,6 +883,10 @@
       "schema": { "$ref": "#/entities/VideoRecord" },
       "description": "Per-user queue of video metadata items."
     },
+    "/users/{userId}/videos/{videoId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/UserVideoChunk" },
+      "description": "Binary chunks for personal hub video files synced across devices."
+    },
     "/users/{userId}/publishedHistory/{historyId}": {
       "schema": { "$ref": "#/entities/PublishedHistoryRecord" },
       "description": "Persistent archive of published videos deleted from the hub."
@@ -688,6 +894,10 @@
     "/users/{userId}/groupRefs/{groupId}": {
       "schema": { "$ref": "#/entities/GroupRef" },
       "description": "References to shared encrypted video groups the user belongs to."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/UserNotification" },
+      "description": "User inbox notifications for group video uploads and admin moderation actions."
     },
     "/handles/{handleId}": {
       "schema": { "$ref": "#/entities/UserHandle" },
@@ -712,6 +922,10 @@
     "/groups/{groupId}/videos/{videoId}/chunks/{chunkId}": {
       "schema": { "$ref": "#/entities/GroupVideoChunk" },
       "description": "Encrypted binary chunks for shared group video files."
+    },
+    "/groups/{groupId}/pushSubscriptions/{subId}": {
+      "schema": { "$ref": "#/entities/GroupPushSubscription" },
+      "description": "Per-group Web Push device subscriptions enabling closed-app notifications."
     }
   }
 }

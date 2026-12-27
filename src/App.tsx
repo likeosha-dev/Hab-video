@@ -5,10 +5,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bell,
   CheckSquare,
   Cloud,
   Crown,
   Film,
+  FolderInput,
   Grid2x2,
   KeyRound,
   LayoutGrid,
@@ -27,15 +29,20 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { AdminNoticeModal } from './components/AdminNoticeModal';
 import { ConfirmDeleteModal } from './components/ConfirmDeleteModal';
 import { CustomizationModal } from './components/CustomizationModal';
 import { GroupsModal } from './components/GroupsModal';
+import { NotificationPermissionModal } from './components/NotificationPermissionModal';
+import { NotificationsModal } from './components/NotificationsModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { OwnerSettingsModal } from './components/OwnerSettingsModal';
 import { PublishedHistoryList } from './components/PublishedHistoryList';
 import { PublishModal } from './components/PublishModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { RecentOpenedList } from './components/RecentOpenedList';
 import { SyncStatusBanner, type SyncBannerState } from './components/SyncStatusBanner';
+import { TransferToGroupModal } from './components/TransferToGroupModal';
 import { VideoCard, VideoTableRow, type VideoViewMode } from './components/VideoCard';
 import { VideoFormModal } from './components/VideoFormModal';
 import { VideoPlayerModal } from './components/VideoPlayerModal';
@@ -47,23 +54,27 @@ import {
   deleteCloudVideo,
   deletePublishedHistoryEntry,
   loadCloudSettings,
+  PERSONAL_MAX_FILE_BYTES,
   saveCloudSettings,
   subscribeToCloudVideos,
   subscribeToPublishedHistory,
   updateCloudVideo,
   updateCloudVideoStatus,
   updateCloudVideosStatusBatch,
+  uploadPersonalVideoChunks,
 } from './lib/firestoreSync';
 import {
   deleteGroupVideo,
   deriveUpdatedGroupPublishState,
   downloadGroupVideoBlob,
   ensureUserHandle,
+  GROUP_MAX_FILE_BYTES,
   loadGroupHeader,
   subscribeToGroupInvites,
   subscribeToGroupMembers,
   subscribeToGroupVideos,
   subscribeToIncomingInvites,
+  subscribeToMyGroupMember,
   subscribeToUserGroupRefs,
   unlockEncryptedGroup,
   updateEncryptedGroupVideoMeta,
@@ -71,6 +82,15 @@ import {
   updateEncryptedGroupVideosStatusBatch,
   uploadEncryptedGroupVideo,
 } from './lib/groupSync';
+import {
+  clearAllUserNotifications,
+  deleteUserNotification,
+  markAllNotificationsRead,
+  markNotificationRead,
+  notifyGroupUploadStarted,
+  subscribeToMyNotifications,
+  syncPushSubscriptionToGroups,
+} from './lib/notificationsSync';
 import type { CustomizationSettings, LayoutBlockId } from './types/customization';
 import {
   ACCENT_COLORS,
@@ -78,6 +98,7 @@ import {
   resolveActiveStylePreset,
 } from './types/customization';
 import type {
+  AppNotification,
   GroupInvite,
   GroupMember,
   GroupPermissions,
@@ -86,6 +107,7 @@ import type {
   HubTab,
   PlatformPublishMap,
   PublishedHistoryItem,
+  RecentOpenedVideo,
   SocialNetwork,
   ThemeMode,
   UserHandleProfile,
@@ -100,19 +122,41 @@ import {
 } from './types/video';
 import { loadCustomization, saveCustomization } from './utils/customizationStorage';
 import {
+  getNotificationPermissionState,
+  isBrowserNotificationSupported,
+  loadSeenNotificationIds,
+  requestBrowserNotificationPermission,
+  saveSeenNotificationIds,
+  sendTestWebPush,
+  showSystemNotification,
+  subscribeDeviceToWebPush,
+  type BrowserNotificationPermission,
+  type SerializedPushSubscription,
+} from './utils/notifications';
+import {
   loadCloudHistoryCache,
   loadCloudVideosCache,
   loadPublishedHistory,
+  loadRecentOpenedVideos,
   loadSettings,
   loadVideos,
+  MAX_RECENT_OPENED,
   saveCloudHistoryCache,
   saveCloudVideosCache,
   savePublishedHistory,
+  saveRecentOpenedVideos,
   saveSettings,
   saveVideos,
 } from './utils/storage';
 import { clearThumbMemoryCache } from './components/VideoThumbnail';
-import { deleteVideoBlob, purgeGroupVideoCaches, saveVideoThumbnail } from './utils/videoDb';
+import {
+  deleteVideoBlob,
+  getStoredVideoBlobKeys,
+  getVideoBlob,
+  getVideoThumbnail,
+  purgeGroupVideoCaches,
+  saveVideoThumbnail,
+} from './utils/videoDb';
 import {
   deriveStatusFromPlatforms,
   formatDateRu,
@@ -129,6 +173,7 @@ const NAV_TABS: { id: HubTab; label: string; fullTitle: string }[] = [
   { id: 'recent', label: 'Недавние', fullTitle: 'Недавно добавленные' },
   { id: 'oldest', label: 'Давние', fullTitle: 'Давно добавленные' },
   { id: 'all', label: 'Все видео', fullTitle: 'Все видео' },
+  { id: 'views', label: 'Просмотры', fullTitle: 'История открытых видео' },
   { id: 'history', label: 'История', fullTitle: 'База выложенных и удалённых' },
 ];
 
@@ -146,6 +191,27 @@ type SortOption =
 
 const VIEW_MODE_KEY = 'kadr_view_mode_v1';
 const SORT_BY_KEY = 'kadr_sort_by_v1';
+const NOTIF_PROMPT_DISMISSED_KEY = 'kadr_notif_prompt_dismissed_v1';
+
+function isNotifPromptDismissed(): boolean {
+  try {
+    return localStorage.getItem(NOTIF_PROMPT_DISMISSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function setNotifPromptDismissed(dismissed: boolean): void {
+  try {
+    if (dismissed) {
+      localStorage.setItem(NOTIF_PROMPT_DISMISSED_KEY, '1');
+    } else {
+      localStorage.removeItem(NOTIF_PROMPT_DISMISSED_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 const VIEW_MODE_OPTIONS: { id: VideoViewMode; label: string; icon: typeof LayoutGrid }[] = [
   { id: 'grid', label: 'Плитка', icon: LayoutGrid },
@@ -333,6 +399,11 @@ export default function App() {
   const [cloudSynced, setCloudSynced] = useState(false);
   const [cloudHistorySynced, setCloudHistorySynced] = useState(false);
   const [isMigrating, setIsMigrating] = useState(false);
+  const [storedPersonalBlobKeys, setStoredPersonalBlobKeys] = useState<Set<string> | null>(null);
+  const [isSyncingFiles, setIsSyncingFiles] = useState(false);
+  const [fileSyncProgress, setFileSyncProgress] = useState<{ current: number; total: number } | null>(
+    null,
+  );
   const [settings, setSettings] = useState<HubSettings>(() => loadSettings());
   const [customization, setCustomization] = useState<CustomizationSettings>(() =>
     loadCustomization(),
@@ -352,6 +423,14 @@ export default function App() {
   const [playingVideoId, setPlayingVideoId] = useState<string | null>(null);
   const [publishingVideoId, setPublishingVideoId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<VideoItem | null>(null);
+  const [transferTargets, setTransferTargets] = useState<VideoItem[] | null>(null);
+  const [recentOpened, setRecentOpened] = useState<RecentOpenedVideo[]>(() =>
+    loadRecentOpenedVideos(null),
+  );
+  const [pendingOpenVideo, setPendingOpenVideo] = useState<{
+    videoId: string;
+    groupId: string | null;
+  } | null>(null);
   const [ownerModal, setOwnerModal] = useState<{ open: boolean; mode: 'settings' | 'unlock' }>({
     open: false,
     mode: 'settings',
@@ -372,6 +451,21 @@ export default function App() {
   const [groupUnlockError, setGroupUnlockError] = useState<string | null>(null);
   const [groupUnlockAttempts, setGroupUnlockAttempts] = useState(0);
   const [groupUnlockLockedUntil, setGroupUnlockLockedUntil] = useState(0);
+
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [isNotifPromptOpen, setIsNotifPromptOpen] = useState(false);
+  const [notificationPermission, setNotificationPermission] =
+    useState<BrowserNotificationPermission>(() => getNotificationPermissionState());
+  const [requestingNotifPerm, setRequestingNotifPerm] = useState(false);
+  const [pushActive, setPushActive] = useState(false);
+  const [pushPersistent, setPushPersistent] = useState(true);
+  const [testingPush, setTestingPush] = useState(false);
+  const currentPushSubRef = useRef<SerializedPushSubscription | null>(null);
+  const lastSyncedPushSigRef = useRef<string>('');
+  const seenNotifIdsRef = useRef<Set<string>>(new Set());
+  const notifInitialSnapshotDoneRef = useRef(false);
+  const notifPromptAutoShownRef = useRef(false);
 
   const [toast, setToast] = useState<string | null>(null);
   const [syncBanner, setSyncBanner] = useState<SyncBannerState>({ phase: 'idle' });
@@ -482,6 +576,7 @@ export default function App() {
     ? Boolean(activeGroupKey && myGroupPermissions?.canDownload)
     : true;
   const canManageBatchSelection = canMarkVideos;
+  const canOfferGroupTransfer = isCloudActive && !isGroupMode && groupRefs.length > 0 && canEdit;
 
   const storageKeyFor = useCallback(
     (videoId: string) => getVideoStorageKey(videoId, isGroupMode ? activeGroupId : null),
@@ -538,6 +633,32 @@ export default function App() {
   }, [isCloudActive, cloudSynced, cloudVideos, localVideos]);
 
   useEffect(() => {
+    if (!isCloudActive || isGroupMode || !cloudSynced) return;
+    let cancelled = false;
+    void getStoredVideoBlobKeys()
+      .then((keys) => {
+        if (!cancelled) setStoredPersonalBlobKeys(keys);
+      })
+      .catch(() => {
+        if (!cancelled) setStoredPersonalBlobKeys(new Set());
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isCloudActive, isGroupMode, cloudSynced]);
+
+  const localUnsyncedFileVideos = useMemo(() => {
+    if (!isCloudActive || isGroupMode || !cloudSynced || !storedPersonalBlobKeys) return [];
+    return cloudVideos.filter(
+      (v) =>
+        v.sourceType === 'file' &&
+        !(v.chunkCount && v.chunkCount > 0) &&
+        (!v.fileSize || v.fileSize <= PERSONAL_MAX_FILE_BYTES) &&
+        storedPersonalBlobKeys.has(v.id),
+    );
+  }, [isCloudActive, isGroupMode, cloudSynced, cloudVideos, storedPersonalBlobKeys]);
+
+  useEffect(() => {
     saveVideos(localVideos);
   }, [localVideos]);
 
@@ -552,6 +673,57 @@ export default function App() {
   useEffect(() => {
     saveCustomization(customization);
   }, [customization]);
+
+  const recentStorageUid = authReady ? (user?.uid ?? null) : null;
+  const lastRecordedOpenRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!authReady) return;
+    setRecentOpened(loadRecentOpenedVideos(user?.uid ?? null));
+  }, [authReady, user?.uid]);
+
+  useEffect(() => {
+    if (!playingVideoId) {
+      lastRecordedOpenRef.current = null;
+      return;
+    }
+    if (!playingVideo || !authReady) return;
+    const gid = isGroupMode ? activeGroupId : null;
+    const entryId = `${gid ?? 'personal'}:${playingVideo.id}`;
+    if (lastRecordedOpenRef.current === entryId) return;
+    lastRecordedOpenRef.current = entryId;
+
+    const entry: RecentOpenedVideo = {
+      id: entryId,
+      videoId: playingVideo.id,
+      groupId: gid,
+      groupName: gid ? activeGroupHeader?.name : undefined,
+      title: playingVideo.title,
+      sourceType: playingVideo.sourceType,
+      thumbnailDataUrl: playingVideo.thumbnailDataUrl,
+      durationSec: playingVideo.durationSec,
+      openedAt: new Date().toISOString(),
+    };
+    setRecentOpened((prev) => {
+      const next = [entry, ...prev.filter((item) => item.id !== entryId)].slice(
+        0,
+        MAX_RECENT_OPENED,
+      );
+      saveRecentOpenedVideos(recentStorageUid, next);
+      return next;
+    });
+  }, [playingVideoId, playingVideo, authReady, isGroupMode, activeGroupId, activeGroupHeader?.name, recentStorageUid]);
+
+  useEffect(() => {
+    if (!pendingOpenVideo) return;
+    const currentGid = isGroupMode ? activeGroupId : null;
+    if (currentGid !== pendingOpenVideo.groupId) return;
+    if (isGroupLocked) return;
+    if (videos.some((v) => v.id === pendingOpenVideo.videoId)) {
+      setPlayingVideoId(pendingOpenVideo.videoId);
+      setPendingOpenVideo(null);
+    }
+  }, [pendingOpenVideo, isGroupMode, activeGroupId, isGroupLocked, videos]);
 
   useEffect(() => {
     try {
@@ -753,12 +925,48 @@ export default function App() {
         setToast('Не удалось загрузить данные группы.');
       });
 
+    const unsubMyMember = subscribeToMyGroupMember(activeGroupId, user.uid, (member) => {
+      if (!active) return;
+      if (member?.isBlocked) {
+        setGroupKeys((prev) => {
+          const copy = { ...prev };
+          delete copy[activeGroupId];
+          return copy;
+        });
+        clearThumbMemoryCache(`group_${activeGroupId}_`);
+        void purgeGroupVideoCaches(activeGroupId).catch(() => {});
+        setActiveGroupId(null);
+        setToast(
+          member.blockReason
+            ? `Вы заблокированы в группе. Причина: ${member.blockReason}`
+            : 'Администратор заблокировал вам доступ к этой группе.',
+        );
+      }
+    });
+
     const unsubMembers = subscribeToGroupMembers(
       activeGroupId,
       (members) => {
         if (!active) return;
         setActiveGroupMembers(members);
-        if (sawMemberSnapshot && !members.some((m) => m.uid === user.uid)) {
+        const me = members.find((m) => m.uid === user.uid);
+        if (me?.isBlocked) {
+          setGroupKeys((prev) => {
+            const copy = { ...prev };
+            delete copy[activeGroupId];
+            return copy;
+          });
+          clearThumbMemoryCache(`group_${activeGroupId}_`);
+          void purgeGroupVideoCaches(activeGroupId).catch(() => {});
+          setActiveGroupId(null);
+          setToast(
+            me.blockReason
+              ? `Вы заблокированы в группе. Причина: ${me.blockReason}`
+              : 'Администратор заблокировал вам доступ к этой группе.',
+          );
+          return;
+        }
+        if (sawMemberSnapshot && !me) {
           setGroupKeys((prev) => {
             const copy = { ...prev };
             delete copy[activeGroupId];
@@ -784,9 +992,373 @@ export default function App() {
 
     return () => {
       active = false;
+      unsubMyMember();
       unsubMembers();
     };
   }, [activeGroupId, user, authReady, profileReady]);
+
+  // Subscribe to real-time inbox notifications (group upload alerts & admin actions)
+  useEffect(() => {
+    if (!user || !authReady || !profileReady) {
+      setNotifications([]);
+      notifInitialSnapshotDoneRef.current = false;
+      seenNotifIdsRef.current = new Set();
+      return;
+    }
+
+    const uid = user.uid;
+    seenNotifIdsRef.current = loadSeenNotificationIds(uid);
+    notifInitialSnapshotDoneRef.current = false;
+
+    const unsub = subscribeToMyNotifications(
+      uid,
+      (items) => {
+        setNotifications(items);
+        const seen = seenNotifIdsRef.current;
+
+        if (!notifInitialSnapshotDoneRef.current) {
+          notifInitialSnapshotDoneRef.current = true;
+          // Seed existing IDs so opening the app doesn't flood OS notifications
+          let changed = false;
+          for (const item of items) {
+            if (!seen.has(item.id)) {
+              seen.add(item.id);
+              changed = true;
+            }
+          }
+          if (changed) saveSeenNotificationIds(uid, seen);
+          return;
+        }
+
+        const fresh = items.filter((item) => !item.read && !seen.has(item.id));
+        if (fresh.length > 0) {
+          for (const item of fresh) {
+            seen.add(item.id);
+            const bodyText = item.reason ? `${item.body}\nПричина: ${item.reason}` : item.body;
+            void showSystemNotification({
+              title: item.title,
+              body: bodyText,
+              tag: item.id,
+              groupId: item.type === 'group_upload_started' ? item.groupId : null,
+            });
+          }
+          saveSeenNotificationIds(uid, seen);
+          setToast(fresh[0].title);
+        }
+      },
+      () => {
+        // Ignore transient offline listener errors
+      },
+    );
+
+    return () => unsub();
+  }, [user, authReady, profileReady]);
+
+  const groupRefsRef = useRef<GroupRef[]>([]);
+  groupRefsRef.current = groupRefs;
+
+  // Jump to group when user clicks a Service Worker notification
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const idPattern = /^[a-zA-Z0-9_-]{1,128}$/;
+    const onMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; groupId?: string } | null;
+      if (
+        data?.type === 'KADR_OPEN_GROUP' &&
+        typeof data.groupId === 'string' &&
+        idPattern.test(data.groupId) &&
+        groupRefsRef.current.some((r) => r.groupId === data.groupId)
+      ) {
+        setActiveGroupId(data.groupId);
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onMessage);
+  }, []);
+
+  // Automatically subscribe device to Web Push and sync to all user groups when permitted
+  const groupIdsSignature = useMemo(
+    () =>
+      groupRefs
+        .map((r) => r.groupId)
+        .sort()
+        .join(','),
+    [groupRefs],
+  );
+
+  useEffect(() => {
+    if (!user || !authReady || !profileReady || notificationPermission !== 'granted') {
+      if (notificationPermission !== 'granted') {
+        setPushActive(false);
+        currentPushSubRef.current = null;
+        lastSyncedPushSigRef.current = '';
+      }
+      return;
+    }
+
+    let cancelled = false;
+    void (async () => {
+      const result = await subscribeDeviceToWebPush();
+      if (cancelled) return;
+      if (!result) {
+        setPushActive(false);
+        return;
+      }
+      currentPushSubRef.current = result.subscription;
+      setPushActive(true);
+      setPushPersistent(result.persistent);
+
+      if (groupIdsSignature) {
+        const sig = `${user.uid}|${result.publicKey}|${result.subscription.endpoint}|${groupIdsSignature}`;
+        if (lastSyncedPushSigRef.current !== sig) {
+          lastSyncedPushSigRef.current = sig;
+          await syncPushSubscriptionToGroups(
+            user.uid,
+            groupIdsSignature.split(',').filter(Boolean),
+            result.subscription,
+          );
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user, authReady, profileReady, notificationPermission, groupIdsSignature]);
+
+  // Keep notification permission state in sync when user changes browser site settings
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncPermission = () => {
+      setNotificationPermission(getNotificationPermissionState());
+    };
+    window.addEventListener('focus', syncPermission);
+    document.addEventListener('visibilitychange', syncPermission);
+
+    let permStatus: PermissionStatus | null = null;
+    if ('permissions' in navigator && typeof navigator.permissions.query === 'function') {
+      void navigator.permissions
+        .query({ name: 'notifications' as PermissionName })
+        .then((status) => {
+          permStatus = status;
+          status.addEventListener('change', syncPermission);
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      window.removeEventListener('focus', syncPermission);
+      document.removeEventListener('visibilitychange', syncPermission);
+      if (permStatus) {
+        permStatus.removeEventListener('change', syncPermission);
+      }
+    };
+  }, []);
+
+  const unreadAdminNotices = useMemo(
+    () =>
+      notifications.filter(
+        (n) =>
+          !n.read &&
+          (n.type === 'group_blocked' ||
+            n.type === 'group_unblocked' ||
+            n.type === 'group_permissions' ||
+            n.type === 'group_kicked'),
+      ),
+    [notifications],
+  );
+
+  // Auto-open the notification permission popup once if permission has not been decided yet
+  useEffect(() => {
+    if (notifPromptAutoShownRef.current) return;
+    if (!authReady) return;
+    if (user && !profileReady) return;
+    if (!isBrowserNotificationSupported()) return;
+    if (notificationPermission !== 'default') return;
+    if (isNotifPromptDismissed()) return;
+    if (
+      isNotifPromptOpen ||
+      isNotificationsOpen ||
+      ownerModal.open ||
+      isGroupsModalOpen ||
+      isFormOpen ||
+      isCustomizationOpen ||
+      playingVideoId ||
+      publishingVideoId ||
+      deleteTarget ||
+      transferTargets ||
+      unreadAdminNotices.length > 0
+    ) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      if (notifPromptAutoShownRef.current) return;
+      if (getNotificationPermissionState() !== 'default') return;
+      notifPromptAutoShownRef.current = true;
+      setIsNotifPromptOpen(true);
+    }, 650);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    authReady,
+    user,
+    profileReady,
+    notificationPermission,
+    isNotifPromptOpen,
+    isNotificationsOpen,
+    ownerModal.open,
+    isGroupsModalOpen,
+    isFormOpen,
+    isCustomizationOpen,
+    playingVideoId,
+    publishingVideoId,
+    deleteTarget,
+    transferTargets,
+    unreadAdminNotices.length,
+  ]);
+
+  const handleRequestNotificationPermission = useCallback(
+    async (closePromptOnSuccess = false) => {
+      setRequestingNotifPerm(true);
+      try {
+        const currentState = getNotificationPermissionState();
+        const perm =
+          currentState === 'granted'
+            ? 'granted'
+            : await requestBrowserNotificationPermission();
+        setNotificationPermission(perm);
+
+        if (perm === 'granted') {
+          setNotifPromptDismissed(false);
+          const result = await subscribeDeviceToWebPush();
+          if (result) {
+            currentPushSubRef.current = result.subscription;
+            setPushActive(true);
+            setPushPersistent(result.persistent);
+            if (user && groupRefs.length > 0) {
+              await syncPushSubscriptionToGroups(
+                user.uid,
+                groupRefs.map((r) => r.groupId),
+                result.subscription,
+              );
+              lastSyncedPushSigRef.current = `${user.uid}|${result.publicKey}|${result.subscription.endpoint}|${groupIdsSignature}`;
+            }
+            setToast('Фоновые push-уведомления включены — придут даже при закрытом приложении.');
+          } else {
+            setPushActive(false);
+            setToast(
+              user
+                ? 'Разрешение выдано, но браузер не смог подключить фоновый Web Push.'
+                : 'Разрешение на уведомления выдано.',
+            );
+          }
+          if (closePromptOnSuccess) {
+            setIsNotifPromptOpen(false);
+          }
+        } else if (perm === 'denied') {
+          setToast('Уведомления заблокированы в настройках браузера.');
+        } else if (perm === 'unsupported') {
+          setToast('Этот браузер не поддерживает системные уведомления.');
+        }
+      } finally {
+        setRequestingNotifPerm(false);
+      }
+    },
+    [user, groupRefs, groupIdsSignature],
+  );
+
+  const handleRefreshNotificationPermission = useCallback(async () => {
+    setRequestingNotifPerm(true);
+    try {
+      let perm = getNotificationPermissionState();
+      if (perm === 'default') {
+        perm = await requestBrowserNotificationPermission();
+      }
+      setNotificationPermission(perm);
+      if (perm === 'granted') {
+        setNotifPromptDismissed(false);
+        const result = await subscribeDeviceToWebPush();
+        if (result) {
+          currentPushSubRef.current = result.subscription;
+          setPushActive(true);
+          setPushPersistent(result.persistent);
+          if (user && groupRefs.length > 0) {
+            await syncPushSubscriptionToGroups(
+              user.uid,
+              groupRefs.map((r) => r.groupId),
+              result.subscription,
+            );
+            lastSyncedPushSigRef.current = `${user.uid}|${result.publicKey}|${result.subscription.endpoint}|${groupIdsSignature}`;
+          }
+          setToast('Уведомления разрешены и подключены!');
+        } else {
+          setPushActive(false);
+          setToast('Разрешение выдано!');
+        }
+        setIsNotifPromptOpen(false);
+      } else if (perm === 'denied') {
+        setToast('Уведомления всё ещё заблокированы в настройках браузера.');
+      }
+    } finally {
+      setRequestingNotifPerm(false);
+    }
+  }, [user, groupRefs, groupIdsSignature]);
+
+  const handleTestWebPush = useCallback(async () => {
+    setTestingPush(true);
+    try {
+      let sub = currentPushSubRef.current;
+      if (!sub) {
+        const subscribed = await subscribeDeviceToWebPush();
+        if (subscribed) {
+          sub = subscribed.subscription;
+          currentPushSubRef.current = sub;
+          setPushActive(true);
+          setPushPersistent(subscribed.persistent);
+        }
+      }
+      if (!sub) {
+        setToast('Подписка не найдена. Нажмите «Включить» заново.');
+        return;
+      }
+      const res = await sendTestWebPush(sub);
+      if (res.ok) {
+        setToast('Тестовый push отправлен сервером — проверьте шторку уведомлений.');
+      } else if (res.expired) {
+        const resub = await subscribeDeviceToWebPush();
+        if (resub) {
+          currentPushSubRef.current = resub.subscription;
+          setPushPersistent(resub.persistent);
+          if (user && groupRefs.length > 0) {
+            await syncPushSubscriptionToGroups(
+              user.uid,
+              groupRefs.map((r) => r.groupId),
+              resub.subscription,
+            );
+          }
+          const retry = await sendTestWebPush(resub.subscription);
+          setToast(
+            retry.ok
+              ? 'Подписка обновлена, тестовый push отправлен.'
+              : retry.error || 'Не удалось отправить тестовый push.',
+          );
+        } else {
+          setToast('Подписка устарела. Попробуйте включить уведомления заново.');
+        }
+      } else {
+        setToast(res.error || 'Не удалось отправить тестовый push.');
+      }
+    } finally {
+      setTestingPush(false);
+    }
+  }, [user, groupRefs]);
+
+  const handleOpenNotificationPromptFromSettings = useCallback(() => {
+    setNotifPromptDismissed(false);
+    setNotificationPermission(getNotificationPermissionState());
+    setIsNotifPromptOpen(true);
+  }, []);
 
   // Subscribe to outgoing invites when creator or permitted inviter
   useEffect(() => {
@@ -935,9 +1507,10 @@ export default function App() {
       recent: stats.total,
       oldest: stats.total,
       all: stats.total,
+      views: recentOpened.length,
       history: publishedHistory.length,
     };
-  }, [stats, publishedHistory.length]);
+  }, [stats, recentOpened.length, publishedHistory.length]);
 
   const visibleNavTabs = useMemo(() => {
     const ordered = customization.tabOrder
@@ -986,6 +1559,17 @@ export default function App() {
       return true;
     });
   }, [publishedHistory, searchQuery, publishFilter, activeNetworks]);
+
+  const filteredRecentOpened = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return recentOpened;
+    return recentOpened.filter((item) => {
+      const haystack = [item.title, item.groupName ?? (item.groupId ? 'группа' : 'личный хаб')]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [recentOpened, searchQuery]);
 
   const filteredVideos = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -1061,7 +1645,7 @@ export default function App() {
     } else if (tabId === 'recent') {
       setSortBy('date_desc');
     }
-    if (tabId === 'history' && selectionMode) {
+    if ((tabId === 'history' || tabId === 'views') && selectionMode) {
       setSelectionMode(false);
       setSelectedIds([]);
     }
@@ -1077,7 +1661,7 @@ export default function App() {
     [videos, activeNetworks],
   );
 
-  const handlePickRandomUnpublished = () => {
+  const handlePickRandomUnpublished = async () => {
     const completelyUnpublished = videos.filter((v) => {
       const m = getPublishedPlatforms(v);
       return !isPublishedAnywhere(m);
@@ -1087,18 +1671,45 @@ export default function App() {
       return activeNetworks.some((n) => !m[n.id]);
     });
 
-    const pool = completelyUnpublished.length > 0 ? completelyUnpublished : partiallyUnpublished;
-    if (pool.length === 0) {
+    const basePool = completelyUnpublished.length > 0 ? completelyUnpublished : partiallyUnpublished;
+    if (basePool.length === 0) {
       showToast('Все видео уже выложены во все выбранные соцсети.');
       return;
+    }
+
+    let pool = basePool;
+    let missingAllLocal = false;
+
+    if (!isGroupMode) {
+      const storedKeys = await getStoredVideoBlobKeys().catch(() => null);
+      if (storedKeys) {
+        const isPlayablePersonal = (v: VideoItem) =>
+          v.sourceType === 'url' || (v.chunkCount ?? 0) > 0 || storedKeys.has(v.id);
+        const playable = basePool.filter(isPlayablePersonal);
+        if (playable.length > 0) {
+          pool = playable;
+        } else {
+          // Try the partially unpublished list too if completely unpublished are all missing locally
+          const playablePartial = partiallyUnpublished.filter(isPlayablePersonal);
+          if (playablePartial.length > 0) {
+            pool = playablePartial;
+          } else {
+            missingAllLocal = true;
+          }
+        }
+      }
     }
 
     const candidates =
       pool.length > 1 && playingVideoId ? pool.filter((v) => v.id !== playingVideoId) : pool;
     const pick = candidates[Math.floor(Math.random() * candidates.length)];
     setPlayingVideoId(pick.id);
+    if (missingAllLocal) {
+      showToast('Файлы не выложенных клипов не найдены на этом устройстве.');
+      return;
+    }
     showToast(
-      completelyUnpublished.length > 0
+      completelyUnpublished.length > 0 && pool.some((v) => !isPublishedAnywhere(getPublishedPlatforms(v)))
         ? `Случайный не выложенный клип: «${pick.title}»`
         : `Случайный недовыложенный клип: «${pick.title}»`,
     );
@@ -1153,6 +1764,18 @@ export default function App() {
       );
       showToast('Изменения в группе сохранены.');
     } else {
+      void notifyGroupUploadStarted({
+        groupId: activeGroupId,
+        groupName: activeGroupHeader?.name || 'Группа',
+        fromUid: user.uid,
+        fromName: uploaderName,
+        videoTitle: saved.title,
+        videoCount: 1,
+        source: 'group',
+        knownMemberUids: activeGroupMembers
+          .filter((m) => !m.isBlocked)
+          .map((m) => m.uid),
+      });
       await trackServerSync(
         uploadEncryptedGroupVideo({
           groupId: activeGroupId,
@@ -1178,6 +1801,20 @@ export default function App() {
     }
     const uploaderName =
       myHandleProfile?.handle || user.displayName || user.email?.split('@')[0] || 'Участник';
+    if (entries.length > 0) {
+      void notifyGroupUploadStarted({
+        groupId: activeGroupId,
+        groupName: activeGroupHeader?.name || 'Группа',
+        fromUid: user.uid,
+        fromName: uploaderName,
+        videoTitle: entries[0].video.title,
+        videoCount: entries.length,
+        source: 'group',
+        knownMemberUids: activeGroupMembers
+          .filter((m) => !m.isBlocked)
+          .map((m) => m.uid),
+      });
+    }
     await trackServerSync(
       (async () => {
         for (let i = 0; i < entries.length; i++) {
@@ -1255,23 +1892,68 @@ export default function App() {
     showToast('Ключ шифрования очищен, группа заблокирована.');
   };
 
-  const handleSavedVideo = (saved: VideoItem, isEdit: boolean) => {
+  const handleSavedVideo = (saved: VideoItem, isEdit: boolean, fileBlob?: Blob | null) => {
     setLocalVideos((prev) =>
       isEdit ? prev.map((v) => (v.id === saved.id ? saved : v)) : [saved, ...prev],
     );
     if (!isEdit && saved.thumbnailDataUrl) {
       void saveVideoThumbnail(saved.id, saved.thumbnailDataUrl).catch(() => {});
     }
+    if (fileBlob) {
+      setStoredPersonalBlobKeys((prev) => {
+        const next = new Set(prev ?? []);
+        next.add(saved.id);
+        return next;
+      });
+    }
 
     if (isCloudActive && user) {
-      const op = isEdit ? updateCloudVideo(user.uid, saved) : createCloudVideo(user.uid, saved);
-      trackServerSync(op).catch(() => showToast('Не удалось сохранить изменения в облако.'));
+      const uid = user.uid;
+      const op = isEdit ? updateCloudVideo(uid, saved) : createCloudVideo(uid, saved);
+      void (async () => {
+        try {
+          await trackServerSync(op);
+        } catch {
+          showToast('Не удалось сохранить изменения в облако.');
+          return;
+        }
+
+        if (saved.sourceType === 'file' && fileBlob) {
+          if (fileBlob.size > PERSONAL_MAX_FILE_BYTES) {
+            showToast('Файл больше 25 МБ — сохранён только на этом устройстве.');
+            return;
+          }
+          try {
+            if (!isEdit) {
+              void showSystemNotification({
+                title: 'Загрузка видео в облако',
+                body: `Начата загрузка «${saved.title}» из личного хаба.`,
+                tag: `personal_upload_${saved.id}`,
+              });
+            }
+            await trackServerSync(
+              uploadPersonalVideoChunks({
+                uid,
+                videoId: saved.id,
+                fileBlob,
+                oldChunkCount: isEdit ? saved.chunkCount ?? 0 : 0,
+              }),
+            );
+            showToast('Файл видео загружен в облако — доступен на всех устройствах.');
+          } catch {
+            showToast('Метаданные сохранены, но файл не удалось загрузить в облако.');
+          }
+        }
+      })();
     }
 
     showToast(isEdit ? 'Изменения сохранены.' : 'Видео добавлено в хаб.');
   };
 
-  const handleSavedVideosBatch = (items: VideoItem[]) => {
+  const handleSavedVideosBatch = (
+    items: VideoItem[],
+    fileBlobs?: Array<{ id: string; file: Blob }>,
+  ) => {
     if (items.length === 0) return;
     setLocalVideos((prev) => [...items.slice().reverse(), ...prev]);
     for (const item of items) {
@@ -1279,14 +1961,118 @@ export default function App() {
         void saveVideoThumbnail(item.id, item.thumbnailDataUrl).catch(() => {});
       }
     }
+    if (fileBlobs && fileBlobs.length > 0) {
+      setStoredPersonalBlobKeys((prev) => {
+        const next = new Set(prev ?? []);
+        for (const entry of fileBlobs) next.add(entry.id);
+        return next;
+      });
+    }
 
     if (isCloudActive && user) {
-      trackServerSync(createCloudVideosBatch(user.uid, items)).catch(() =>
-        showToast('Не удалось сохранить часть видео в облако.'),
-      );
+      const uid = user.uid;
+      void (async () => {
+        try {
+          await trackServerSync(createCloudVideosBatch(uid, items));
+        } catch {
+          showToast('Не удалось сохранить часть видео в облако.');
+          return;
+        }
+
+        if (fileBlobs && fileBlobs.length > 0) {
+          void showSystemNotification({
+            title: `Загрузка ${fileBlobs.length} видео в облако`,
+            body: 'Начата загрузка файлов из личного хаба.',
+            tag: `personal_batch_${items[0]?.id || 'upload'}`,
+          });
+          let uploaded = 0;
+          let oversized = 0;
+          let failed = 0;
+          await trackServerSync(
+            (async () => {
+              for (const entry of fileBlobs) {
+                if (entry.file.size > PERSONAL_MAX_FILE_BYTES) {
+                  oversized += 1;
+                  continue;
+                }
+                try {
+                  await uploadPersonalVideoChunks({
+                    uid,
+                    videoId: entry.id,
+                    fileBlob: entry.file,
+                  });
+                  uploaded += 1;
+                } catch {
+                  failed += 1;
+                }
+              }
+            })(),
+          );
+          if (uploaded > 0 || oversized > 0 || failed > 0) {
+            const parts: string[] = [];
+            if (uploaded > 0) parts.push(`загружено в облако: ${uploaded}`);
+            if (oversized > 0) parts.push(`>25 МБ (локально): ${oversized}`);
+            if (failed > 0) parts.push(`ошибок: ${failed}`);
+            showToast(`Файлы: ${parts.join(', ')}.`);
+          }
+        }
+      })();
     }
 
     showToast(`Добавлено видео: ${items.length}.`);
+  };
+
+  const handleSyncLocalFilesToCloud = async () => {
+    if (!isCloudActive || !user || isSyncingFiles || localUnsyncedFileVideos.length === 0) return;
+    const uid = user.uid;
+    const queue = [...localUnsyncedFileVideos];
+    setIsSyncingFiles(true);
+    setFileSyncProgress({ current: 0, total: queue.length });
+
+    let uploaded = 0;
+    let oversized = 0;
+    let missing = 0;
+    let failed = 0;
+
+    try {
+      await trackServerSync(
+        (async () => {
+          for (let i = 0; i < queue.length; i++) {
+            const video = queue[i];
+            setFileSyncProgress({ current: i + 1, total: queue.length });
+            const blob = await getVideoBlob(video.id).catch(() => null);
+            if (!blob) {
+              missing += 1;
+              continue;
+            }
+            if (blob.size > PERSONAL_MAX_FILE_BYTES) {
+              oversized += 1;
+              continue;
+            }
+            try {
+              await uploadPersonalVideoChunks({
+                uid,
+                videoId: video.id,
+                fileBlob: blob,
+                oldChunkCount: video.chunkCount ?? 0,
+              });
+              uploaded += 1;
+            } catch {
+              failed += 1;
+            }
+          }
+        })(),
+      );
+    } finally {
+      setIsSyncingFiles(false);
+      setFileSyncProgress(null);
+    }
+
+    const parts: string[] = [`загружено: ${uploaded}`];
+    if (oversized > 0) parts.push(`>25 МБ: ${oversized}`);
+    if (missing > 0) parts.push(`не найдено: ${missing}`);
+    if (failed > 0) parts.push(`ошибок: ${failed}`);
+    showToast(`Синхронизация файлов — ${parts.join(', ')}.`);
   };
 
   const handleMigrateLocalVideos = async () => {
@@ -1451,6 +2237,160 @@ export default function App() {
   const handleDeleteVideo = useCallback((v: VideoItem) => {
     setDeleteTarget(v);
   }, []);
+
+  const handleTransferToGroup = useCallback((v: VideoItem) => {
+    setTransferTargets([v]);
+  }, []);
+
+  const handleTransferVideosToGroup = async (params: {
+    groupId: string;
+    groupName: string;
+    key: CryptoKey;
+    canDownload: boolean;
+    videos: VideoItem[];
+    removeFromPersonal: boolean;
+    onProgress: (info: { current: number; total: number; title: string; pct: number }) => void;
+  }): Promise<{ transferredIds: string[]; skippedCount: number }> => {
+    if (!user) {
+      throw new Error('Для переноса в группу войдите в аккаунт.');
+    }
+
+    const {
+      groupId,
+      groupName,
+      key,
+      canDownload,
+      videos: sourceVideos,
+      removeFromPersonal,
+      onProgress,
+    } = params;
+
+    const uploaderName =
+      myHandleProfile?.handle || user.displayName || user.email?.split('@')[0] || 'Участник';
+    const transferredIds: string[] = [];
+    let skippedCount = 0;
+
+    if (sourceVideos.length > 0) {
+      void notifyGroupUploadStarted({
+        groupId,
+        groupName,
+        fromUid: user.uid,
+        fromName: uploaderName,
+        videoTitle: sourceVideos[0].title,
+        videoCount: sourceVideos.length,
+        source: 'personal_hub',
+      });
+    }
+
+    await trackServerSync(
+      (async () => {
+        for (let i = 0; i < sourceVideos.length; i++) {
+          const video = sourceVideos[i];
+          let fileBlob: Blob | null = null;
+
+          if (video.sourceType === 'file') {
+            fileBlob = await getVideoBlob(video.id).catch(() => null);
+            if (!fileBlob || fileBlob.size > GROUP_MAX_FILE_BYTES) {
+              skippedCount += 1;
+              continue;
+            }
+          }
+
+          let thumbnailDataUrl = video.thumbnailDataUrl;
+          if (!thumbnailDataUrl) {
+            const storedThumb = await getVideoThumbnail(video.id).catch(() => null);
+            if (storedThumb?.dataUrl) {
+              thumbnailDataUrl = storedThumb.dataUrl;
+            }
+          }
+
+          const newItem: VideoItem = {
+            id: generateId(),
+            title: video.title,
+            caption: video.caption,
+            sourceType: video.sourceType,
+            videoUrl: video.videoUrl,
+            fileName: video.fileName,
+            fileSize: fileBlob?.size ?? video.fileSize,
+            mimeType: fileBlob?.type || video.mimeType,
+            durationSec: video.durationSec,
+            contentHash: video.contentHash,
+            thumbnailDataUrl,
+            platform: video.platform,
+            tags: video.tags,
+            status: video.status,
+            addedAt: video.addedAt,
+            publishedAt: video.publishedAt,
+            publishedPlatforms: video.publishedPlatforms,
+          };
+
+          onProgress({
+            current: i + 1,
+            total: sourceVideos.length,
+            title: video.title,
+            pct: 0,
+          });
+
+          try {
+            await uploadEncryptedGroupVideo({
+              groupId,
+              key,
+              item: newItem,
+              uid: user.uid,
+              uploaderName,
+              fileBlob,
+              cacheLocally: canDownload,
+              onProgress: (pct) => {
+                onProgress({
+                  current: i + 1,
+                  total: sourceVideos.length,
+                  title: video.title,
+                  pct,
+                });
+              },
+            });
+
+            transferredIds.push(video.id);
+
+            if (removeFromPersonal) {
+              setLocalVideos((prev) => prev.filter((item) => item.id !== video.id));
+              await deleteCloudVideo(user.uid, video.id, video.chunkCount ?? 0).catch(() => {});
+              if (video.sourceType === 'file') {
+                await deleteVideoBlob(video.id).catch(() => {});
+                setStoredPersonalBlobKeys((prev) => {
+                  if (!prev || !prev.has(video.id)) return prev;
+                  const next = new Set(prev);
+                  next.delete(video.id);
+                  return next;
+                });
+              }
+            }
+          } catch {
+            skippedCount += 1;
+          }
+        }
+      })(),
+    );
+
+    if (transferredIds.length > 0) {
+      const movedSet = new Set(transferredIds);
+      if (removeFromPersonal) {
+        if (playingVideoId && movedSet.has(playingVideoId)) setPlayingVideoId(null);
+        if (publishingVideoId && movedSet.has(publishingVideoId)) setPublishingVideoId(null);
+        if (deleteTarget && movedSet.has(deleteTarget.id)) setDeleteTarget(null);
+      }
+      if (selectionMode && selectedIds.some((id) => movedSet.has(id))) {
+        setSelectionMode(false);
+        setSelectedIds([]);
+      }
+
+      const actionLabel = removeFromPersonal ? 'Перенесено' : 'Скопировано';
+      const skipSuffix = skippedCount > 0 ? `, пропущено: ${skippedCount}` : '';
+      showToast(`${actionLabel} в «${groupName}»: ${transferredIds.length}${skipSuffix}.`);
+    }
+
+    return { transferredIds, skippedCount };
+  };
 
   const handleToggleSelectVideo = useCallback((video: VideoItem) => {
     setSelectedIds((prev) =>
@@ -1658,7 +2598,7 @@ export default function App() {
     if (deleteTarget?.id === video.id) setDeleteTarget(null);
 
     if (isCloudActive && user) {
-      trackServerSync(deleteCloudVideo(user.uid, video.id)).catch(() =>
+      trackServerSync(deleteCloudVideo(user.uid, video.id, video.chunkCount ?? 0)).catch(() =>
         showToast('Не удалось удалить видео из облака.'),
       );
     }
@@ -1669,6 +2609,12 @@ export default function App() {
       } catch {
         // Ignore cleanup errors for missing local blobs
       }
+      setStoredPersonalBlobKeys((prev) => {
+        if (!prev || !prev.has(video.id)) return prev;
+        const next = new Set(prev);
+        next.delete(video.id);
+        return next;
+      });
     }
     showToast(
       wasPublished
@@ -1693,6 +2639,47 @@ export default function App() {
   const stableRemoveHistoryEntry = useCallback((entry: PublishedHistoryItem) => {
     removeHistoryRef.current(entry);
   }, []);
+
+  const handleOpenRecentEntry = (entry: RecentOpenedVideo) => {
+    const currentGid = isGroupMode ? activeGroupId : null;
+    if (entry.groupId === currentGid) {
+      if (videos.some((v) => v.id === entry.videoId)) {
+        setPlayingVideoId(entry.videoId);
+      } else {
+        showToast('Это видео больше не найдено в текущем списке.');
+      }
+      return;
+    }
+
+    if (entry.groupId && !groupRefs.some((r) => r.groupId === entry.groupId)) {
+      showToast('У вас больше нет доступа к этой группе.');
+      return;
+    }
+
+    setPendingOpenVideo({ videoId: entry.videoId, groupId: entry.groupId });
+    setActiveGroupId(entry.groupId);
+    if (entry.groupId && !groupKeys[entry.groupId]) {
+      showToast(
+        entry.groupName
+          ? `Введите пароль группы «${entry.groupName}», чтобы открыть видео.`
+          : 'Введите пароль группы, чтобы открыть видео.',
+      );
+    }
+  };
+
+  const handleRemoveRecentEntry = (entryId: string) => {
+    setRecentOpened((prev) => {
+      const next = prev.filter((item) => item.id !== entryId);
+      saveRecentOpenedVideos(recentStorageUid, next);
+      return next;
+    });
+  };
+
+  const handleClearRecentOpened = () => {
+    setRecentOpened([]);
+    saveRecentOpenedVideos(recentStorageUid, []);
+    showToast('История открытых видео очищена.');
+  };
 
   const handleLockToggleClick = () => {
     if (settings.locked) {
@@ -1729,6 +2716,8 @@ export default function App() {
               {activeTab === 'recent' && 'Все ролики от новых к более ранним по дате добавления.'}
               {activeTab === 'oldest' && 'Ролики, которые дольше всего ждут в вашем хабе.'}
               {activeTab === 'all' && 'Полная библиотека добавленных видео с датами и статусами.'}
+              {activeTab === 'views' &&
+                `Последние открытые видео (${recentOpened.length}) — нажмите на карточку, чтобы сразу открыть снова.`}
               {activeTab === 'history' &&
                 `База выложенных и удалённых видео (${publishedHistory.length}) — защищает от повторной загрузки.`}
             </p>
@@ -1831,20 +2820,22 @@ export default function App() {
               />
             </div>
 
-            <select
-              value={publishFilter}
-              onChange={(e) => setPublishFilter(e.target.value)}
-              aria-label="Фильтр по соцсетям"
-              className="kadr-surface-control h-10 rounded-md border border-[#E4E7EC] bg-white px-3 text-sm focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:border-slate-800 dark:bg-slate-900 sm:w-48"
-            >
-              {publishFilterOptions.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+            {activeTab !== 'views' && (
+              <select
+                value={publishFilter}
+                onChange={(e) => setPublishFilter(e.target.value)}
+                aria-label="Фильтр по соцсетям"
+                className="kadr-surface-control h-10 rounded-md border border-[#E4E7EC] bg-white px-3 text-sm focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 dark:border-slate-800 dark:bg-slate-900 sm:w-48"
+              >
+                {publishFilterOptions.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            )}
 
-            {activeTab !== 'history' && (
+            {activeTab !== 'history' && activeTab !== 'views' && (
               <select
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as SortOption)}
@@ -1861,7 +2852,7 @@ export default function App() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {activeTab !== 'history' && (
+            {activeTab !== 'history' && activeTab !== 'views' && (
               <div
                 role="group"
                 aria-label="Способ показа видео"
@@ -1908,7 +2899,7 @@ export default function App() {
               </button>
             )}
 
-            {canManageBatchSelection && activeTab !== 'history' && filteredVideos.length > 0 && (
+            {canManageBatchSelection && activeTab !== 'history' && activeTab !== 'views' && filteredVideos.length > 0 && (
               <button
                 type="button"
                 onClick={() => {
@@ -1985,7 +2976,18 @@ export default function App() {
 
   const renderContentSection = () => (
     <section key="content" className="mt-6" aria-label={currentTabInfo.fullTitle}>
-      {activeTab === 'history' ? (
+      {activeTab === 'views' ? (
+        <RecentOpenedList
+          items={filteredRecentOpened}
+          hasSearchFilter={searchQuery.trim().length > 0}
+          currentGroupId={isGroupMode ? activeGroupId : null}
+          currentVideos={videos}
+          onOpen={handleOpenRecentEntry}
+          onRemove={handleRemoveRecentEntry}
+          onClearAll={handleClearRecentOpened}
+          onResetSearch={() => setSearchQuery('')}
+        />
+      ) : activeTab === 'history' ? (
         <PublishedHistoryList
           items={filteredHistory}
           networks={activeNetworks}
@@ -2064,6 +3066,7 @@ export default function App() {
               onTogglePlatform={stableTogglePlatform}
               onEdit={handleEditVideo}
               onDelete={handleDeleteVideo}
+              onTransferToGroup={canOfferGroupTransfer ? handleTransferToGroup : undefined}
             />
           ))}
         </div>
@@ -2107,7 +3110,7 @@ export default function App() {
                   <th className="px-3 py-2.5">Длина</th>
                   <th className="px-3 py-2.5">Размер</th>
                   <th className="px-3 py-2.5">Добавлено</th>
-                  {(canMarkVideos || canEditVideos || canDeleteVideos) && (
+                  {(canMarkVideos || canEditVideos || canDeleteVideos || canOfferGroupTransfer) && (
                     <th className="py-2.5 pr-4 pl-2 text-right">Действия</th>
                   )}
                 </tr>
@@ -2131,6 +3134,7 @@ export default function App() {
                     onTogglePlatform={stableTogglePlatform}
                     onEdit={handleEditVideo}
                     onDelete={handleDeleteVideo}
+                    onTransferToGroup={canOfferGroupTransfer ? handleTransferToGroup : undefined}
                   />
                 ))}
               </tbody>
@@ -2158,6 +3162,7 @@ export default function App() {
               onTogglePlatform={stableTogglePlatform}
               onEdit={handleEditVideo}
               onDelete={handleDeleteVideo}
+              onTransferToGroup={canOfferGroupTransfer ? handleTransferToGroup : undefined}
             />
           ))}
         </div>
@@ -2183,7 +3188,7 @@ export default function App() {
 
           <nav
             aria-label="Разделы видео"
-            className="hidden items-center gap-6 md:flex"
+            className="hidden items-center gap-4 overflow-x-auto md:flex lg:gap-6"
           >
             {visibleNavTabs.map((tab) => {
               const isActive = activeTab === tab.id;
@@ -2208,6 +3213,24 @@ export default function App() {
           </nav>
 
           <div className="flex shrink-0 items-center gap-2">
+            {user && (
+              <button
+                type="button"
+                onClick={() => setIsNotificationsOpen(true)}
+                aria-label="Уведомления"
+                className="kadr-surface-control relative inline-flex h-10 w-10 items-center justify-center rounded-md border border-[#E4E7EC] bg-white text-[#334155] transition-colors hover:opacity-90 shrink-0 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
+              >
+                <Bell className="h-4 w-4" />
+                {notifications.some((n) => !n.read) && (
+                  <span className="absolute -top-1 -right-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#DC2626] px-1 text-[10px] font-bold text-white shadow-sm">
+                    {notifications.filter((n) => !n.read).length > 99
+                      ? '99+'
+                      : notifications.filter((n) => !n.read).length}
+                  </span>
+                )}
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setIsGroupsModalOpen(true)}
@@ -2337,6 +3360,25 @@ export default function App() {
           </div>
         )}
 
+        {isCloudActive && !isGroupMode && localUnsyncedFileVideos.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-4 py-2.5 text-xs text-[#1E3A8A] dark:border-blue-900/60 dark:bg-blue-950/35 dark:text-blue-200">
+            <span>
+              Локальные видео ({localUnsyncedFileVideos.length}) ещё не загружены в облако и не откроются на других устройствах или сайтах.
+            </span>
+            <button
+              type="button"
+              disabled={isSyncingFiles}
+              onClick={() => void handleSyncLocalFilesToCloud()}
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-[#1D4ED8] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#1E40AF] disabled:opacity-60 dark:bg-blue-600 dark:hover:bg-blue-500"
+            >
+              <Cloud className="h-3.5 w-3.5" />
+              {isSyncingFiles && fileSyncProgress
+                ? `Загружаем ${fileSyncProgress.current}/${fileSyncProgress.total}...`
+                : 'Загрузить в облако'}
+            </button>
+          </div>
+        )}
+
         {incomingInvites.length > 0 && !isGroupMode && (
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-4 py-2.5 text-xs text-[#1E3A8A] dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-200">
             <span className="flex items-center gap-2 font-medium">
@@ -2420,7 +3462,7 @@ export default function App() {
           </div>
         )}
 
-        {canManageBatchSelection && selectionMode && activeTab !== 'history' && !isGroupLocked && (
+        {canManageBatchSelection && selectionMode && activeTab !== 'history' && activeTab !== 'views' && !isGroupLocked && (
           <div className="kadr-card sticky top-[72px] z-20 mt-4 flex flex-col gap-3 rounded-xl border px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex flex-wrap items-center gap-2.5 text-xs">
               <span className="kadr-accent-text font-semibold">
@@ -2457,6 +3499,22 @@ export default function App() {
                   className="kadr-btn-primary inline-flex h-9 items-center gap-1.5 rounded-md bg-[#1D4ED8] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#1E40AF] disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   Во все ({activeNetworks.length})
+                </button>
+              )}
+              {canOfferGroupTransfer && (
+                <button
+                  type="button"
+                  disabled={selectedIds.length === 0}
+                  onClick={() => {
+                    const idSet = new Set(selectedIds);
+                    const picked = videos.filter((v) => idSet.has(v.id));
+                    if (picked.length > 0) setTransferTargets(picked);
+                  }}
+                  title="Перенести выбранные видео в общую группу"
+                  className="kadr-control inline-flex h-9 items-center gap-1.5 rounded-md border px-3 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <FolderInput className="h-3.5 w-3.5" />
+                  В группу
                 </button>
               )}
               <button
@@ -2556,6 +3614,7 @@ export default function App() {
         canDeleteVideo={canDeleteVideos}
         canDownload={canDownloadVideos}
         storageKey={playingVideo ? storageKeyFor(playingVideo.id) : undefined}
+        ownerUid={isCloudActive && !isGroupMode ? user?.uid ?? null : null}
         groupId={isGroupMode ? activeGroupId : null}
         groupKey={isGroupMode ? activeGroupKey : null}
         onClose={() => setPlayingVideoId(null)}
@@ -2567,6 +3626,7 @@ export default function App() {
           setIsFormOpen(true);
         }}
         onDelete={(v) => setDeleteTarget(v)}
+        onTransferToGroup={canOfferGroupTransfer ? (v) => setTransferTargets([v]) : undefined}
       />
 
       <PublishModal
@@ -2622,6 +3682,19 @@ export default function App() {
         onNotify={showToast}
       />
 
+      <TransferToGroupModal
+        isOpen={Boolean(transferTargets && transferTargets.length > 0)}
+        videos={transferTargets ?? []}
+        userUid={user?.uid ?? null}
+        groupRefs={groupRefs}
+        groupKeys={groupKeys}
+        onClose={() => setTransferTargets(null)}
+        onUnlockSuccess={(gid, key) => {
+          setGroupKeys((prev) => ({ ...prev, [gid]: key }));
+        }}
+        onTransfer={handleTransferVideosToGroup}
+      />
+
       <CustomizationModal
         isOpen={isCustomizationOpen}
         customization={customization}
@@ -2641,6 +3714,9 @@ export default function App() {
         isOpen={ownerModal.open}
         mode={ownerModal.mode}
         settings={settings}
+        notificationPermission={notificationPermission}
+        pushActive={pushActive}
+        onOpenNotificationPrompt={handleOpenNotificationPromptFromSettings}
         onClose={() => setOwnerModal((prev) => ({ ...prev, open: false }))}
         onSaveSettings={(next) => {
           setSettings(next);
@@ -2663,6 +3739,65 @@ export default function App() {
               // Keep local theme even if offline
             });
           }
+        }}
+      />
+
+      <NotificationsModal
+        isOpen={isNotificationsOpen}
+        notifications={notifications}
+        permission={notificationPermission}
+        requestingPermission={requestingNotifPerm}
+        pushActive={pushActive}
+        pushPersistent={pushPersistent}
+        testingPush={testingPush}
+        onRequestPermission={() => void handleRequestNotificationPermission(false)}
+        onOpenPermissionPrompt={handleOpenNotificationPromptFromSettings}
+        onTestPush={() => void handleTestWebPush()}
+        onClose={() => setIsNotificationsOpen(false)}
+        onMarkRead={(notif) => {
+          if (!user) return;
+          void markNotificationRead(user.uid, notif.id).catch(() => {});
+        }}
+        onMarkAllRead={() => {
+          if (!user) return;
+          const ids = notifications.filter((n) => !n.read).map((n) => n.id);
+          void markAllNotificationsRead(user.uid, ids).catch(() => {});
+        }}
+        onDelete={(notif) => {
+          if (!user) return;
+          void deleteUserNotification(user.uid, notif.id).catch(() => {});
+        }}
+        onClearAll={() => {
+          if (!user) return;
+          const ids = notifications.map((n) => n.id);
+          void clearAllUserNotifications(user.uid, ids).catch(() => {});
+        }}
+        onOpenGroup={(gid) => {
+          setActiveGroupId(gid);
+        }}
+      />
+
+      <NotificationPermissionModal
+        isOpen={isNotifPromptOpen}
+        permission={notificationPermission}
+        requestingPermission={requestingNotifPerm}
+        pushActive={pushActive}
+        testingPush={testingPush}
+        isSignedIn={Boolean(user)}
+        onAllow={() => void handleRequestNotificationPermission(true)}
+        onRefreshStatus={() => void handleRefreshNotificationPermission()}
+        onTestPush={() => void handleTestWebPush()}
+        onDismiss={() => {
+          setNotifPromptDismissed(true);
+          setIsNotifPromptOpen(false);
+        }}
+      />
+
+      <AdminNoticeModal
+        notices={unreadAdminNotices}
+        onAcknowledge={(notice) => {
+          if (!user) return;
+          void markNotificationRead(user.uid, notice.id, true).catch(() => {});
         }}
       />
 

@@ -36,8 +36,8 @@ interface VideoFormModalProps {
   publishedHistory: PublishedHistoryItem[];
   isGroupMode?: boolean;
   onClose: () => void;
-  onSaved: (video: VideoItem, isEdit: boolean) => void;
-  onSavedBatch: (videos: VideoItem[]) => void;
+  onSaved: (video: VideoItem, isEdit: boolean, fileBlob?: Blob | null) => void;
+  onSavedBatch: (videos: VideoItem[], fileBlobs?: Array<{ id: string; file: Blob }>) => void;
   onSavedGroupVideo?: (
     video: VideoItem,
     isEdit: boolean,
@@ -417,7 +417,10 @@ export function VideoFormModal({
             setUploadPct(pct);
           });
         } else {
-          onSavedBatch(created);
+          onSavedBatch(
+            created,
+            batchEntries.map((entry) => ({ id: entry.video.id, file: entry.file })),
+          );
         }
         onClose();
       } catch (err) {
@@ -430,7 +433,10 @@ export function VideoFormModal({
         } else {
           setError('Не удалось сохранить часть видео. Проверьте свободное место в браузере.');
           if (created.length > 0) {
-            onSavedBatch(created);
+            onSavedBatch(
+              created,
+              batchEntries.map((entry) => ({ id: entry.video.id, file: entry.file })),
+            );
           }
         }
       } finally {
@@ -545,7 +551,7 @@ export function VideoFormModal({
           (pct) => setUploadPct(pct),
         );
       } else {
-        onSaved(item, Boolean(editingVideo));
+        onSaved(item, Boolean(editingVideo), sourceType === 'file' ? singleFile : null);
       }
       onClose();
     } catch (err) {

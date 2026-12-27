@@ -18,6 +18,7 @@ export type HubTab =
   | 'published'
   | 'recent'
   | 'oldest'
+  | 'views'
   | 'history';
 
 export interface VideoItem {
@@ -59,6 +60,18 @@ export interface PublishedHistoryItem {
   publishedPlatforms: PlatformPublishMap;
   publishedAt: string; // ISO string of latest publication
   deletedAt: string; // ISO string when removed from hub
+}
+
+export interface RecentOpenedVideo {
+  id: string; // `${groupId ?? 'personal'}:${videoId}`
+  videoId: string;
+  groupId: string | null;
+  groupName?: string;
+  title: string;
+  sourceType: VideoSourceType;
+  thumbnailDataUrl?: string;
+  durationSec?: number;
+  openedAt: string; // ISO string
 }
 
 export type ThemeMode = 'light' | 'dark' | 'system';
@@ -117,6 +130,7 @@ export const TAB_LABELS: Record<HubTab, string> = {
   recent: 'Недавно добавленные',
   oldest: 'Давно добавленные',
   all: 'Все видео',
+  views: 'Просмотры',
   history: 'История',
 };
 
@@ -178,6 +192,34 @@ export interface GroupMember {
   role: 'owner' | 'member';
   permissions: GroupPermissions;
   inviteId?: string;
+  isBlocked?: boolean;
+  blockReason?: string;
+  blockedAt?: string | null;
+}
+
+export type AppNotificationType =
+  | 'group_upload_started'
+  | 'group_blocked'
+  | 'group_unblocked'
+  | 'group_permissions'
+  | 'group_kicked';
+
+export interface AppNotification {
+  id: string;
+  recipientUid: string;
+  type: AppNotificationType;
+  groupId: string;
+  groupName: string;
+  fromUid: string;
+  fromName: string;
+  title: string;
+  body: string;
+  details?: string;
+  reason?: string;
+  videoTitle?: string;
+  read: boolean;
+  createdAtMs: number;
+  acknowledgedAtMs?: number | null;
 }
 
 export interface GroupInvite {

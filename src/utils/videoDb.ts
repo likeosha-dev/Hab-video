@@ -66,6 +66,23 @@ export async function getVideoBlob(id: string): Promise<Blob | null> {
   });
 }
 
+export async function getStoredVideoBlobKeys(): Promise<Set<string>> {
+  const db = await openVideoDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const store = tx.objectStore(STORE_NAME);
+    const request = store.getAllKeys();
+    request.onsuccess = () => {
+      const keys = new Set<string>();
+      for (const key of request.result) {
+        if (typeof key === 'string') keys.add(key);
+      }
+      resolve(keys);
+    };
+    request.onerror = () => reject(request.error ?? new Error('Не удалось прочитать список локальных видео'));
+  });
+}
+
 export async function saveVideoThumbnail(id: string, dataUrl: string): Promise<void> {
   const db = await openVideoDb();
   return new Promise((resolve, reject) => {

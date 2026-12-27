@@ -17,6 +17,10 @@ import {
 import { clearThumbMemoryCache } from '../components/VideoThumbnail';
 import { auth, googleProvider } from '../lib/firebase';
 import { ensureUserProfile } from '../lib/firestoreSync';
+import {
+  clearSeenNotificationIds,
+  unsubscribeDeviceFromWebPush,
+} from '../utils/notifications';
 import { clearUserCloudCaches } from '../utils/storage';
 import { purgeGroupVideoCaches } from '../utils/videoDb';
 
@@ -169,7 +173,9 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
     setAuthError(null);
     const currentUid = auth.currentUser?.uid;
     clearUserCloudCaches(currentUid);
+    clearSeenNotificationIds(currentUid);
     clearThumbMemoryCache('group_');
+    await unsubscribeDeviceFromWebPush().catch(() => {});
     await purgeGroupVideoCaches().catch(() => {});
     try {
       await signOut(auth);

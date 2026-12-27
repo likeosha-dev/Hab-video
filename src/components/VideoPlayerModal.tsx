@@ -6,6 +6,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  FolderInput,
   Lock,
   Pencil,
   Send,
@@ -13,11 +14,13 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { downloadPersonalVideoBlob } from '../lib/firestoreSync';
 import { downloadGroupVideoBlob } from '../lib/groupSync';
 import type { SocialNetwork, VideoItem, VideoPlatform } from '../types/video';
-import { getVideoBlob } from '../utils/videoDb';
+import { getVideoBlob, saveVideoThumbnail } from '../utils/videoDb';
 import {
   copyToClipboard,
+  extractVideoMetadata,
   formatDateRu,
   formatFileSize,
   getPublishedPlatforms,
@@ -36,6 +39,7 @@ interface VideoPlayerModalProps {
   canDeleteVideo?: boolean;
   canDownload?: boolean;
   storageKey?: string;
+  ownerUid?: string | null;
   groupId?: string | null;
   groupKey?: CryptoKey | null;
   onClose: () => void;
@@ -44,6 +48,7 @@ interface VideoPlayerModalProps {
   onPickRandomUnpublished?: () => void;
   onEdit: (video: VideoItem) => void;
   onDelete: (video: VideoItem) => void;
+  onTransferToGroup?: (video: VideoItem) => void;
 }
 
 export function VideoPlayerModal({
@@ -55,6 +60,7 @@ export function VideoPlayerModal({
   canDeleteVideo,
   canDownload = true,
   storageKey,
+  ownerUid,
   groupId,
   groupKey,
   onClose,
@@ -63,6 +69,7 @@ export function VideoPlayerModal({
   onPickRandomUnpublished,
   onEdit,
   onDelete,
+  onTransferToGroup,
 }: VideoPlayerModalProps) {
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [isLoadingBlob, setIsLoadingBlob] = useState(false);
@@ -85,6 +92,7 @@ export function VideoPlayerModal({
 
     let active = true;
     let objectUrl: string | null = null;
+    setBlobUrl(null);
     setIsLoadingBlob(true);
     setBlobError(null);
     setDownloadProgress(null);
@@ -107,6 +115,29 @@ export function VideoPlayerModal({
         });
       }
 
+      if (!groupId && ownerUid && (video.chunkCount ?? 0) > 0) {
+        const cloudBlob = await downloadPersonalVideoBlob({
+          uid: ownerUid,
+          videoId: video.id,
+          mimeType: video.mimeType,
+          expectedChunkCount: video.chunkCount,
+          onProgress: (pct) => {
+            if (active) setDownloadProgress(pct);
+          },
+        });
+        if (cloudBlob && !video.thumbnailDataUrl) {
+          void extractVideoMetadata(cloudBlob)
+            .then((meta) => {
+              if (meta.thumbnailDataUrl) {
+                return saveVideoThumbnail(effectiveStorageKey, meta.thumbnailDataUrl);
+              }
+              return undefined;
+            })
+            .catch(() => {});
+        }
+        return cloudBlob;
+      }
+
       return null;
     };
 
@@ -114,7 +145,11 @@ export function VideoPlayerModal({
       .then((blob) => {
         if (!active) return;
         if (!blob) {
-          setBlobError('Не удалось загрузить локальный файл из памяти браузера.');
+          setBlobError(
+            groupId
+              ? 'Файл видео не найден в этой группе.'
+              : 'Этот файл ещё не был загружен в облако и хранится только на устройстве или сайте, где его добавили. Откройте тот же сайт и нажмите «Загрузить в облако» — либо выберите файл заново через «Изменить».',
+          );
           return;
         }
         objectUrl = URL.createObjectURL(blob);
@@ -125,7 +160,7 @@ export function VideoPlayerModal({
           setBlobError(
             err instanceof Error
               ? err.message
-              : 'Не удалось расшифровать или загрузить видеофайл.',
+              : 'Не удалось загрузить видеофайл.',
           );
         }
       })
@@ -140,7 +175,7 @@ export function VideoPlayerModal({
       active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [video, effectiveStorageKey, groupId, groupKey, canDownload]);
+  }, [video, effectiveStorageKey, ownerUid, groupId, groupKey, canDownload]);
 
   if (!video) return null;
 
@@ -180,6 +215,23 @@ export function VideoPlayerModal({
         setIsLoadingBlob(false);
         setDownloadProgress(null);
       }
+    } else if (!blob && !groupId && ownerUid && (video.chunkCount ?? 0) > 0) {
+      setIsLoadingBlob(true);
+      try {
+        blob = await downloadPersonalVideoBlob({
+          uid: ownerUid,
+          videoId: video.id,
+          mimeType: video.mimeType,
+          expectedChunkCount: video.chunkCount,
+          onProgress: setDownloadProgress,
+        });
+      } catch (err) {
+        setBlobError(err instanceof Error ? err.message : 'Не удалось скачать видео из облака.');
+        return;
+      } finally {
+        setIsLoadingBlob(false);
+        setDownloadProgress(null);
+      }
     }
     if (!blob) {
       setBlobError('Файл видео не найден.');
@@ -204,13 +256,15 @@ export function VideoPlayerModal({
         className="kadr-modal flex max-h-[calc(100dvh-6rem)] w-full max-w-3xl flex-col overflow-hidden rounded-xl border shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="relative aspect-video w-full shrink-0 bg-[#0B1120]">
+        <div className="relative aspect-video max-h-[48dvh] w-full shrink-0 overflow-hidden bg-[#0B1120] sm:max-h-[56dvh]">
           {video.sourceType === 'file' ? (
             isLoadingBlob ? (
-              <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center text-sm text-slate-300">
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-6 text-center text-sm text-slate-300">
                 <span>
                   {downloadProgress !== null
-                    ? `Расшифровка и загрузка из группы... ${downloadProgress}%`
+                    ? groupId
+                      ? `Расшифровка и загрузка из группы... ${downloadProgress}%`
+                      : `Загрузка видео из облака... ${downloadProgress}%`
                     : 'Загрузка видео...'}
                 </span>
                 {downloadProgress !== null && (
@@ -233,10 +287,10 @@ export function VideoPlayerModal({
                 }}
                 autoPlay
                 playsInline
-                className="h-full w-full bg-black object-contain"
+                className="absolute inset-0 h-full w-full bg-black object-contain"
               />
             ) : (
-              <div className="flex h-full flex-col items-center justify-center px-6 text-center text-sm text-slate-300">
+              <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center text-sm text-slate-300">
                 <p>{blobError || 'Видеофайл недоступен.'}</p>
               </div>
             )
@@ -251,19 +305,19 @@ export function VideoPlayerModal({
               }}
               autoPlay
               playsInline
-              className="h-full w-full bg-black object-contain"
+              className="absolute inset-0 h-full w-full bg-black object-contain"
             />
           ) : parsed?.embedUrl ? (
             <iframe
               src={parsed.embedUrl}
               title={video.title}
-              className="h-full w-full border-0"
+              className="absolute inset-0 h-full w-full border-0"
               referrerPolicy="strict-origin-when-cross-origin"
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
               allowFullScreen
             />
           ) : (
-            <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-slate-200">
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center text-slate-200">
               <p className="text-sm text-slate-300">
                 Эту ссылку нельзя встроить напрямую, но её можно открыть в новой вкладке.
               </p>
@@ -285,13 +339,13 @@ export function VideoPlayerModal({
             type="button"
             onClick={onClose}
             aria-label="Закрыть плеер"
-            className="absolute top-3 right-3 flex h-9 w-9 items-center justify-center rounded-full bg-black/60 text-white transition-colors hover:bg-black/80"
+            className="absolute top-3 right-3 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-black/60 text-white transition-colors hover:bg-black/80"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="overflow-y-auto px-4 py-5 sm:px-6">
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
             <span className="kadr-muted-text text-[#64748B] tabular-nums dark:text-slate-400">
               Добавлено:{' '}
@@ -449,6 +503,19 @@ export function VideoPlayerModal({
                 >
                   <Shuffle className="h-3.5 w-3.5" />
                   Другой
+                </button>
+              )}
+              {onTransferToGroup && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onTransferToGroup(video);
+                  }}
+                  className="kadr-control inline-flex h-9 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors"
+                >
+                  <FolderInput className="h-3.5 w-3.5" />
+                  В группу
                 </button>
               )}
             </div>

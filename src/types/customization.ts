@@ -279,6 +279,7 @@ export const DEFAULT_TAB_ORDER: HubTab[] = [
   'recent',
   'oldest',
   'all',
+  'views',
   'history',
 ];
 

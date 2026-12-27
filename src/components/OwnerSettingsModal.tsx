@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Cloud, Lock, LogIn, LogOut, Monitor, Moon, Plus, Sun, Unlock, X } from 'lucide-react';
+import { Bell, BellOff, Cloud, Lock, LogIn, LogOut, Monitor, Moon, Plus, Sun, Unlock, X } from 'lucide-react';
 import { useFirebase } from '../contexts/FirebaseContext';
 import type { HubSettings, SocialNetwork, ThemeMode } from '../types/video';
 import { MAX_SOCIAL_NETWORKS, PRESET_SOCIAL_NETWORKS } from '../types/video';
+import type { BrowserNotificationPermission } from '../utils/notifications';
 import { hashPin, isLegacyPinHash, verifyPin } from '../utils/storage';
 import { deriveShortLabel, sanitizeNetworkId } from '../utils/videoHelpers';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -11,6 +12,9 @@ interface OwnerSettingsModalProps {
   isOpen: boolean;
   mode: 'settings' | 'unlock';
   settings: HubSettings;
+  notificationPermission?: BrowserNotificationPermission;
+  pushActive?: boolean;
+  onOpenNotificationPrompt?: () => void;
   onClose: () => void;
   onSaveSettings: (next: HubSettings) => void;
   onThemeChange: (theme: ThemeMode) => void;
@@ -26,6 +30,9 @@ export function OwnerSettingsModal({
   isOpen,
   mode,
   settings,
+  notificationPermission = 'default',
+  pushActive = false,
+  onOpenNotificationPrompt,
   onClose,
   onSaveSettings,
   onThemeChange,
@@ -434,6 +441,57 @@ export function OwnerSettingsModal({
                 </span>
                 <PWAInstallButton variant="settings" />
               </div>
+
+              {/* Notifications Permission Prompt */}
+              {onOpenNotificationPrompt && (
+                <div className="kadr-divider border-t pt-4">
+                  <span className="mb-2 block text-xs font-medium text-[#475569] dark:text-slate-300">
+                    Уведомления и фоновые пуши
+                  </span>
+                  <div className="kadr-subsurface space-y-2.5 rounded-lg border p-3.5">
+                    <div className="flex items-start gap-2.5">
+                      {notificationPermission === 'granted' ? (
+                        <Bell className="mt-0.5 h-4 w-4 shrink-0 text-[#15803D] dark:text-emerald-400" />
+                      ) : notificationPermission === 'denied' || notificationPermission === 'unsupported' ? (
+                        <BellOff className="mt-0.5 h-4 w-4 shrink-0 text-[#DC2626] dark:text-red-400" />
+                      ) : (
+                        <Bell className="mt-0.5 h-4 w-4 shrink-0 text-[#1D4ED8] dark:text-blue-400" />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-semibold text-[#0F172A] dark:text-slate-100">
+                          {notificationPermission === 'granted'
+                            ? pushActive
+                              ? 'Уведомления включены (даже при закрытом приложении)'
+                              : 'Разрешение выдано, фоновые пуши не подключены'
+                            : notificationPermission === 'denied'
+                              ? 'Уведомления заблокированы в браузере'
+                              : notificationPermission === 'unsupported'
+                                ? 'Уведомления не поддерживаются в этом браузере'
+                                : 'Разрешение на уведомления ещё не выдано'}
+                        </p>
+                        <p className="kadr-muted-text mt-0.5 text-[11px] leading-snug text-[#64748B] dark:text-slate-400">
+                          Нажмите кнопку ниже, чтобы снова открыть всплывающее окно запроса уведомлений.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenNotificationPrompt();
+                      }}
+                      className={
+                        notificationPermission === 'granted' && pushActive
+                          ? 'kadr-control inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-md border px-3 text-xs font-semibold transition-colors'
+                          : 'kadr-btn-primary inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors'
+                      }
+                    >
+                      <Bell className="h-3.5 w-3.5" />
+                      Открыть окно разрешения уведомлений
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Owner PIN */}
               <div className="kadr-divider border-t pt-4">

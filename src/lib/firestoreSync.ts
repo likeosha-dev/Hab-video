@@ -5,6 +5,7 @@ import {
   deleteField,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   query,
@@ -27,8 +28,13 @@ import type {
 } from '../types/video';
 import { DEFAULT_SOCIAL_NETWORKS, MAX_SOCIAL_NETWORKS } from '../types/video';
 import { normalizeSocialNetworks } from '../utils/storage';
+import { saveVideoBlob } from '../utils/videoDb';
 import { getPublishedPlatforms, isSafeHttpUrl } from '../utils/videoHelpers';
 import { db, handleFirestoreError, OperationType } from './firebase';
+
+export const PERSONAL_MAX_FILE_BYTES = 25 * 1024 * 1024; // 25 MB (~50 chunks)
+export const PERSONAL_CHUNK_SIZE = 500 * 1024; // 500 KB per Firestore chunk
+const MAX_CHUNKS = 60;
 
 // Blueprint-synced constants (verbatim from firebase-blueprint.json)
 const MAX_DISPLAY_NAME = 100;
@@ -157,6 +163,14 @@ function buildVideoCreatePayload(ownerId: string, item: VideoItem): Record<strin
   if (item.publicUrl && isSafeHttpUrl(item.publicUrl)) {
     payload.publicUrl = clampString(item.publicUrl, MAX_VIDEO_URL);
   }
+  if (
+    typeof item.chunkCount === 'number' &&
+    Number.isInteger(item.chunkCount) &&
+    item.chunkCount >= 0 &&
+    item.chunkCount <= MAX_CHUNKS
+  ) {
+    payload.chunkCount = item.chunkCount;
+  }
 
   return payload;
 }
@@ -204,6 +218,13 @@ function buildVideoEditPayload(item: VideoItem): Record<string, unknown | FieldV
     publicUrl:
       item.publicUrl && isSafeHttpUrl(item.publicUrl)
         ? clampString(item.publicUrl, MAX_VIDEO_URL)
+        : deleteField(),
+    chunkCount:
+      typeof item.chunkCount === 'number' &&
+      Number.isInteger(item.chunkCount) &&
+      item.chunkCount >= 0 &&
+      item.chunkCount <= MAX_CHUNKS
+        ? item.chunkCount
         : deleteField(),
   };
 
@@ -357,6 +378,10 @@ export function subscribeToCloudVideos(
             typeof data.publicUrl === 'string' && isSafeHttpUrl(data.publicUrl)
               ? clampString(data.publicUrl, MAX_VIDEO_URL)
               : undefined,
+          chunkCount:
+            typeof data.chunkCount === 'number' && Number.isInteger(data.chunkCount)
+              ? data.chunkCount
+              : undefined,
         };
       });
       onChange(items);
@@ -472,10 +497,204 @@ export async function updateCloudVideosStatusBatch(
   }
 }
 
-export async function deleteCloudVideo(uid: string, videoId: string): Promise<void> {
+function bytesToBase64Chunk(bytes: Uint8Array): string {
+  const step = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += step) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + step));
+  }
+  return btoa(binary);
+}
+
+function base64ChunkToBytes(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+export async function deletePersonalVideoChunks(
+  uid: string,
+  videoId: string,
+  chunkCount = 0,
+): Promise<void> {
+  if (!isValidDocId(uid) || !isValidDocId(videoId)) return;
+  if (chunkCount <= 0) return;
+
+  const chunksPath = `users/${uid}/videos/${videoId}/chunks`;
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'videos', videoId, 'chunks'),
+      where('ownerId', '==', uid),
+      where('videoId', '==', videoId),
+      limit(MAX_CHUNKS),
+    );
+    const snap = await getDocs(q);
+    if (snap.empty) return;
+    const batch = writeBatch(db);
+    for (const d of snap.docs) {
+      batch.delete(d.ref);
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, chunksPath);
+  }
+}
+
+export async function uploadPersonalVideoChunks(params: {
+  uid: string;
+  videoId: string;
+  fileBlob: Blob;
+  oldChunkCount?: number;
+  onProgress?: (pct: number) => void;
+}): Promise<number> {
+  const { uid, videoId, fileBlob, oldChunkCount = 0, onProgress } = params;
+  if (!isValidDocId(uid) || !isValidDocId(videoId)) return 0;
+
+  if (fileBlob.size > PERSONAL_MAX_FILE_BYTES) {
+    throw new Error('Максимальный размер файла для облака — 25 МБ.');
+  }
+
+  const chunkCount = Math.max(1, Math.ceil(fileBlob.size / PERSONAL_CHUNK_SIZE));
+  if (chunkCount > MAX_CHUNKS) {
+    throw new Error('Файл слишком большой для сохранения в облако.');
+  }
+
+  if (oldChunkCount > 0) {
+    await deletePersonalVideoChunks(uid, videoId, oldChunkCount).catch(() => {});
+  }
+
+  const videoPath = `users/${uid}/videos/${videoId}`;
+  const videoRef = doc(db, 'users', uid, 'videos', videoId);
+  try {
+    await updateDoc(videoRef, {
+      chunkCount,
+      updatedAt: serverTimestamp(),
+    });
+    onProgress?.(5);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, videoPath);
+  }
+
+  const uploadedIndices: number[] = [];
+  try {
+    const BATCH_LIMIT = 4;
+    let batch = writeBatch(db);
+    let opsInBatch = 0;
+
+    for (let idx = 0; idx < chunkCount; idx++) {
+      const start = idx * PERSONAL_CHUNK_SIZE;
+      const end = Math.min(fileBlob.size, start + PERSONAL_CHUNK_SIZE);
+      const buffer = await fileBlob.slice(start, end).arrayBuffer();
+      const data = bytesToBase64Chunk(new Uint8Array(buffer));
+
+      batch.set(doc(db, 'users', uid, 'videos', videoId, 'chunks', String(idx)), {
+        ownerId: uid,
+        videoId,
+        chunkIndex: idx,
+        data,
+        createdAt: serverTimestamp(),
+      });
+      uploadedIndices.push(idx);
+      opsInBatch += 1;
+
+      if (opsInBatch >= BATCH_LIMIT || idx === chunkCount - 1) {
+        await batch.commit();
+        batch = writeBatch(db);
+        opsInBatch = 0;
+        onProgress?.(Math.min(100, Math.round(((idx + 1) / chunkCount) * 95) + 5));
+      }
+    }
+
+    return chunkCount;
+  } catch (error) {
+    // Roll back partial chunks and reset chunkCount so video never looks half-uploaded
+    try {
+      if (uploadedIndices.length > 0) {
+        const rollback = writeBatch(db);
+        for (const idx of uploadedIndices) {
+          rollback.delete(doc(db, 'users', uid, 'videos', videoId, 'chunks', String(idx)));
+        }
+        await rollback.commit();
+      }
+      await updateDoc(videoRef, {
+        chunkCount: 0,
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // Ignore rollback errors
+    }
+    handleFirestoreError(error, OperationType.WRITE, `${videoPath}/chunks`);
+  }
+}
+
+export async function downloadPersonalVideoBlob(params: {
+  uid: string;
+  videoId: string;
+  mimeType?: string;
+  expectedChunkCount?: number;
+  onProgress?: (pct: number) => void;
+}): Promise<Blob | null> {
+  const { uid, videoId, mimeType, expectedChunkCount, onProgress } = params;
+  if (!isValidDocId(uid) || !isValidDocId(videoId)) return null;
+
+  const chunksPath = `users/${uid}/videos/${videoId}/chunks`;
+  try {
+    onProgress?.(5);
+    const q = query(
+      collection(db, 'users', uid, 'videos', videoId, 'chunks'),
+      where('ownerId', '==', uid),
+      where('videoId', '==', videoId),
+      limit(MAX_CHUNKS),
+    );
+    const snap = await getDocs(q);
+    if (snap.empty) return null;
+
+    const sorted = snap.docs
+      .map((d) => {
+        const docData = d.data();
+        return {
+          chunkIndex: typeof docData.chunkIndex === 'number' ? docData.chunkIndex : -1,
+          data: typeof docData.data === 'string' ? docData.data : '',
+        };
+      })
+      .filter((c) => c.chunkIndex >= 0 && c.data.length > 0)
+      .sort((a, b) => a.chunkIndex - b.chunkIndex);
+
+    if (sorted.length === 0) return null;
+    if (expectedChunkCount && expectedChunkCount > 0 && sorted.length < expectedChunkCount) {
+      throw new Error('Загружены не все части видеофайла из облака.');
+    }
+
+    const parts: BlobPart[] = [];
+    for (let i = 0; i < sorted.length; i++) {
+      const bytes = base64ChunkToBytes(sorted[i].data);
+      parts.push(bytes as unknown as BlobPart);
+      onProgress?.(Math.min(100, Math.round(((i + 1) / sorted.length) * 90) + 10));
+    }
+
+    const safeMime = sanitizeMimeType(mimeType) || 'video/mp4';
+    const blob = new Blob(parts, { type: safeMime });
+    await saveVideoBlob(videoId, blob).catch(() => {});
+    return blob;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, chunksPath);
+  }
+}
+
+export async function deleteCloudVideo(
+  uid: string,
+  videoId: string,
+  chunkCount = 0,
+): Promise<void> {
   if (!isValidDocId(uid) || !isValidDocId(videoId)) return;
   const path = `users/${uid}/videos/${videoId}`;
   try {
+    if (chunkCount > 0) {
+      await deletePersonalVideoChunks(uid, videoId, chunkCount).catch(() => {});
+    }
     await deleteDoc(doc(db, 'users', uid, 'videos', videoId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
