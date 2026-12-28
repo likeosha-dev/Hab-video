@@ -6,6 +6,13 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { generateVAPIDKeys, sendNotification, setVapidDetails } from 'web-push';
+import {
+  renderWidgetCardPng,
+  type ServerWidgetKind,
+  type ServerWidgetMetrics,
+  type ServerWidgetSize,
+  type ServerWidgetStyle,
+} from './server-widget-image.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -56,6 +63,8 @@ const ALLOWED_WIDGET_TYPES = new Set([
   'weekly_pulse',
   'archive_history',
 ]);
+const ALLOWED_WIDGET_SIZES = new Set<ServerWidgetSize>(['sm', 'md', 'lg']);
+const ALLOWED_WIDGET_STYLES = new Set<ServerWidgetStyle>(['dark', 'light', 'glass']);
 const WIDGET_MAX_PER_MIN = 60;
 const widgetRateMap = new Map<string, number[]>();
 
@@ -564,35 +573,16 @@ async function startServer() {
     },
   );
 
-  // Secret-token JSON feed for Android KWGT home-screen widgets (zero-IAM Firestore REST lookup)
-  app.get('/api/widget/:token', async (req: Request, res: Response) => {
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
+  type WidgetLookupResult =
+    | { ok: true; metrics: ServerWidgetMetrics & { updatedAt: string } }
+    | { ok: false; status: number; error: string };
 
-    const ipKey = (req.ip || 'unknown').slice(0, 128);
-    if (!checkSlidingLimit(widgetRateMap, ipKey, WIDGET_MAX_PER_MIN)) {
-      res.status(429).json({ error: 'Слишком много запросов. Попробуйте позже.' });
-      return;
-    }
-
-    const token = typeof req.params.token === 'string' ? req.params.token : '';
-    if (!WIDGET_TOKEN_PATTERN.test(token)) {
-      res.status(400).json({ error: 'Некорректная ссылка виджета.' });
-      return;
-    }
-
-    const rawType = typeof req.query.type === 'string' ? req.query.type.trim() : '';
-    if (rawType && !ALLOWED_WIDGET_TYPES.has(rawType)) {
-      res.status(400).json({ error: 'Неизвестный тип виджета.' });
-      return;
-    }
-
+  async function fetchWidgetMetricsByToken(token: string): Promise<WidgetLookupResult> {
     if (
       !SAFE_PROJECT_ID_PATTERN.test(firebaseProjectId) ||
       !SAFE_DATABASE_ID_PATTERN.test(firebaseDatabaseId)
     ) {
-      res.status(503).json({ error: 'Хранилище не настроено.' });
-      return;
+      return { ok: false, status: 503, error: 'Хранилище не настроено.' };
     }
 
     const restUrl =
@@ -608,13 +598,11 @@ async function startServer() {
       });
 
       if (upstream.status === 404) {
-        res.status(404).json({ error: 'Виджет не найден или ссылка отключена.' });
-        return;
+        return { ok: false, status: 404, error: 'Виджет не найден или ссылка отключена.' };
       }
 
       if (!upstream.ok) {
-        res.status(502).json({ error: 'Не удалось получить данные виджета.' });
-        return;
+        return { ok: false, status: 502, error: 'Не удалось получить данные виджета.' };
       }
 
       const payload = (await upstream.json()) as {
@@ -631,8 +619,7 @@ async function startServer() {
 
       const fields = payload.fields;
       if (!fields || typeof fields !== 'object') {
-        res.status(404).json({ error: 'Данные виджета пусты.' });
-        return;
+        return { ok: false, status: 404, error: 'Данные виджета пусты.' };
       }
 
       const readNum = (name: string, max: number): number => {
@@ -679,157 +666,272 @@ async function startServer() {
       const updatedAt =
         typeof updatedAtRaw === 'string' && updatedAtRaw.length <= 40 ? updatedAtRaw : '';
 
-      const groupWord =
-        groups % 10 === 1 && groups % 100 !== 11
-          ? 'группа'
-          : groups % 10 >= 2 && groups % 10 <= 4 && (groups % 100 < 10 || groups % 100 >= 20)
-            ? 'группы'
-            : 'групп';
-
-      const baseMetrics = {
-        total,
-        published,
-        unpublished,
-        archived,
-        addedToday,
-        addedWeek,
-        publishedWeek,
-        recentOpened,
-        percent,
-        groups,
-        ownerGroups,
-        memberGroups,
-        invites,
-        size,
-        duration,
-        queueSize,
-        queueDuration,
-        topPlatform,
-        topPlatformCount,
-        platformsSummary,
-        latestTitle,
-        latestStatus,
-        nextUpTitle,
-        updatedAt,
+      return {
+        ok: true,
+        metrics: {
+          total,
+          published,
+          unpublished,
+          archived,
+          addedToday,
+          addedWeek,
+          publishedWeek,
+          recentOpened,
+          percent,
+          groups,
+          ownerGroups,
+          memberGroups,
+          invites,
+          size,
+          duration,
+          queueSize,
+          queueDuration,
+          topPlatform,
+          topPlatformCount,
+          platformsSummary,
+          latestTitle,
+          latestStatus,
+          nextUpTitle,
+          updatedAt,
+        },
       };
-
-      // Explicitly omit ownerUid and return rich flat KWGT-friendly JSON
-      if (rawType === 'hub_dashboard') {
-        res.status(200).json({
-          type: 'hub_dashboard',
-          title: 'Сводка хаба',
-          headline: `${total} видео · ${percent}% готово`,
-          subtitle: `${unpublished} в очереди · ${published} выложено`,
-          metaLine: `${size} · ${duration} · +${addedWeek} за 7д`,
-          extraLine: latestTitle
-            ? `Свежее: ${latestTitle} · ${groups} ${groupWord}`
-            : `${groups} ${groupWord} · инвайтов: ${invites}`,
-          ...baseMetrics,
-        });
-        return;
-      }
-
-      if (rawType === 'video_overview') {
-        res.status(200).json({
-          type: 'video_overview',
-          title: 'Обзор видео',
-          headline: `${total} видео`,
-          subtitle: `${unpublished} в очереди · ${published} выложено`,
-          metaLine: `Сегодня +${addedToday} · За 7д +${addedWeek} · ${size}`,
-          extraLine: `Очередь: ${queueSize} (${queueDuration})`,
-          ...baseMetrics,
-        });
-        return;
-      }
-
-      if (rawType === 'groups_overview') {
-        res.status(200).json({
-          type: 'groups_overview',
-          title: 'Группы и инвайты',
-          headline: `${groups} ${groupWord}`,
-          subtitle: `Моих: ${ownerGroups} · участник: ${memberGroups}`,
-          metaLine: invites > 0 ? `Приглашений: ${invites}` : 'Новых приглашений нет',
-          extraLine: `${total} личных видео в хабе`,
-          ...baseMetrics,
-        });
-        return;
-      }
-
-      if (rawType === 'publish_progress') {
-        res.status(200).json({
-          type: 'publish_progress',
-          title: 'Прогресс по сетям',
-          headline: `${percent}%`,
-          subtitle: `${published} из ${total} выложено`,
-          metaLine: platformsSummary || 'Отметьте соцсети при публикации',
-          extraLine: topPlatform
-            ? `Лидер: ${topPlatform} (${topPlatformCount}) · За 7д: ${publishedWeek}`
-            : `В очереди: ${unpublished} · За 7д: ${publishedWeek}`,
-          ...baseMetrics,
-        });
-        return;
-      }
-
-      if (rawType === 'latest_video') {
-        res.status(200).json({
-          type: 'latest_video',
-          title: 'Свежее и очередь',
-          headline: latestTitle || 'Название скрыто',
-          subtitle: `${latestStatus || 'Статус не указан'} · ${unpublished} в очереди`,
-          metaLine: nextUpTitle
-            ? `Далее: ${nextUpTitle}`
-            : unpublished > 0
-              ? `В очереди ${unpublished} видео`
-              : 'Очередь пуста',
-          extraLine: `Очередь: ${queueSize} · ${queueDuration}`,
-          ...baseMetrics,
-        });
-        return;
-      }
-
-      if (rawType === 'storage_stats') {
-        res.status(200).json({
-          type: 'storage_stats',
-          title: 'Объём и время',
-          headline: size,
-          subtitle: `Общее время: ${duration}`,
-          metaLine: `Очередь: ${queueSize} (${queueDuration})`,
-          extraLine: `Всего ${total} видео · в очереди ${unpublished}`,
-          ...baseMetrics,
-        });
-        return;
-      }
-
-      if (rawType === 'weekly_pulse') {
-        res.status(200).json({
-          type: 'weekly_pulse',
-          title: 'Ритм недели',
-          headline: `+${addedWeek} за 7 дней`,
-          subtitle: `Сегодня +${addedToday} · выложено ${publishedWeek}`,
-          metaLine: `В очереди ${unpublished} · выполнено ${percent}%`,
-          extraLine: topPlatform ? `Топ-сеть: ${topPlatform} (${topPlatformCount})` : `${size} в хабе`,
-          ...baseMetrics,
-        });
-        return;
-      }
-
-      if (rawType === 'archive_history') {
-        res.status(200).json({
-          type: 'archive_history',
-          title: 'История и просмотры',
-          headline: `${archived} в архиве`,
-          subtitle: `Просмотров: ${recentOpened} · выложено: ${published}`,
-          metaLine: `Обработано всего: ${published + archived}`,
-          extraLine: `В очереди сейчас: ${unpublished}`,
-          ...baseMetrics,
-        });
-        return;
-      }
-
-      res.status(200).json(baseMetrics);
     } catch {
-      res.status(502).json({ error: 'Ошибка соединения при обновлении виджета.' });
+      return { ok: false, status: 502, error: 'Ошибка соединения при обновлении виджета.' };
     }
+  }
+
+  // Rendered PNG widget card for free KWGT Image modules (100% works without KWGT Pro)
+  app.get('/api/widget/:token/image.png', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+
+    const ipKey = (req.ip || 'unknown').slice(0, 128);
+    if (!checkSlidingLimit(widgetRateMap, ipKey, WIDGET_MAX_PER_MIN)) {
+      res.status(429).json({ error: 'Слишком много запросов. Попробуйте позже.' });
+      return;
+    }
+
+    const token = typeof req.params.token === 'string' ? req.params.token : '';
+    if (!WIDGET_TOKEN_PATTERN.test(token)) {
+      res.status(400).json({ error: 'Некорректная ссылка виджета.' });
+      return;
+    }
+
+    const rawType = typeof req.query.type === 'string' ? req.query.type.trim() : 'hub_dashboard';
+    if (!ALLOWED_WIDGET_TYPES.has(rawType)) {
+      res.status(400).json({ error: 'Неизвестный тип виджета.' });
+      return;
+    }
+
+    const rawSize = typeof req.query.size === 'string' ? req.query.size.trim() : 'md';
+    if (!ALLOWED_WIDGET_SIZES.has(rawSize as ServerWidgetSize)) {
+      res.status(400).json({ error: 'Некорректный размер виджета.' });
+      return;
+    }
+
+    const rawStyle = typeof req.query.style === 'string' ? req.query.style.trim() : 'dark';
+    if (!ALLOWED_WIDGET_STYLES.has(rawStyle as ServerWidgetStyle)) {
+      res.status(400).json({ error: 'Некорректный стиль виджета.' });
+      return;
+    }
+
+    const lookup = await fetchWidgetMetricsByToken(token);
+    if (!lookup.ok) {
+      res.status(lookup.status).json({ error: lookup.error });
+      return;
+    }
+
+    try {
+      const pngBuffer = renderWidgetCardPng(
+        rawType as ServerWidgetKind,
+        rawSize as ServerWidgetSize,
+        rawStyle as ServerWidgetStyle,
+        lookup.metrics,
+      );
+      res.setHeader('Content-Type', 'image/png');
+      res.status(200).send(pngBuffer);
+    } catch {
+      res.status(500).json({ error: 'Не удалось отрисовать изображение виджета.' });
+    }
+  });
+
+  // Secret-token JSON feed for Android KWGT home-screen widgets (zero-IAM Firestore REST lookup)
+  app.get('/api/widget/:token', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+
+    const ipKey = (req.ip || 'unknown').slice(0, 128);
+    if (!checkSlidingLimit(widgetRateMap, ipKey, WIDGET_MAX_PER_MIN)) {
+      res.status(429).json({ error: 'Слишком много запросов. Попробуйте позже.' });
+      return;
+    }
+
+    const token = typeof req.params.token === 'string' ? req.params.token : '';
+    if (!WIDGET_TOKEN_PATTERN.test(token)) {
+      res.status(400).json({ error: 'Некорректная ссылка виджета.' });
+      return;
+    }
+
+    const rawType = typeof req.query.type === 'string' ? req.query.type.trim() : '';
+    if (rawType && !ALLOWED_WIDGET_TYPES.has(rawType)) {
+      res.status(400).json({ error: 'Неизвестный тип виджета.' });
+      return;
+    }
+
+    const lookup = await fetchWidgetMetricsByToken(token);
+    if (!lookup.ok) {
+      res.status(lookup.status).json({ error: lookup.error });
+      return;
+    }
+
+    const baseMetrics = lookup.metrics;
+    const {
+      total,
+      published,
+      unpublished,
+      archived,
+      addedToday,
+      addedWeek,
+      publishedWeek,
+      recentOpened,
+      percent,
+      groups,
+      ownerGroups,
+      memberGroups,
+      invites,
+      size,
+      duration,
+      queueSize,
+      queueDuration,
+      topPlatform,
+      topPlatformCount,
+      platformsSummary,
+      latestTitle,
+      latestStatus,
+      nextUpTitle,
+    } = baseMetrics;
+
+    const groupWord =
+      groups % 10 === 1 && groups % 100 !== 11
+        ? 'группа'
+        : groups % 10 >= 2 && groups % 10 <= 4 && (groups % 100 < 10 || groups % 100 >= 20)
+          ? 'группы'
+          : 'групп';
+
+    // Explicitly omit ownerUid and return rich flat KWGT-friendly JSON
+    if (rawType === 'hub_dashboard') {
+      res.status(200).json({
+        type: 'hub_dashboard',
+        title: 'Сводка хаба',
+        headline: `${total} видео · ${percent}% готово`,
+        subtitle: `${unpublished} в очереди · ${published} выложено`,
+        metaLine: `${size} · ${duration} · +${addedWeek} за 7д`,
+        extraLine: latestTitle
+          ? `Свежее: ${latestTitle} · ${groups} ${groupWord}`
+          : `${groups} ${groupWord} · инвайтов: ${invites}`,
+        ...baseMetrics,
+      });
+      return;
+    }
+
+    if (rawType === 'video_overview') {
+      res.status(200).json({
+        type: 'video_overview',
+        title: 'Обзор видео',
+        headline: `${total} видео`,
+        subtitle: `${unpublished} в очереди · ${published} выложено`,
+        metaLine: `Сегодня +${addedToday} · За 7д +${addedWeek} · ${size}`,
+        extraLine: `Очередь: ${queueSize} (${queueDuration})`,
+        ...baseMetrics,
+      });
+      return;
+    }
+
+    if (rawType === 'groups_overview') {
+      res.status(200).json({
+        type: 'groups_overview',
+        title: 'Группы и инвайты',
+        headline: `${groups} ${groupWord}`,
+        subtitle: `Моих: ${ownerGroups} · участник: ${memberGroups}`,
+        metaLine: invites > 0 ? `Приглашений: ${invites}` : 'Новых приглашений нет',
+        extraLine: `${total} личных видео в хабе`,
+        ...baseMetrics,
+      });
+      return;
+    }
+
+    if (rawType === 'publish_progress') {
+      res.status(200).json({
+        type: 'publish_progress',
+        title: 'Прогресс по сетям',
+        headline: `${percent}%`,
+        subtitle: `${published} из ${total} выложено`,
+        metaLine: platformsSummary || 'Отметьте соцсети при публикации',
+        extraLine: topPlatform
+          ? `Лидер: ${topPlatform} (${topPlatformCount}) · За 7д: ${publishedWeek}`
+          : `В очереди: ${unpublished} · За 7д: ${publishedWeek}`,
+        ...baseMetrics,
+      });
+      return;
+    }
+
+    if (rawType === 'latest_video') {
+      res.status(200).json({
+        type: 'latest_video',
+        title: 'Свежее и очередь',
+        headline: latestTitle || 'Название скрыто',
+        subtitle: `${latestStatus || 'Статус не указан'} · ${unpublished} в очереди`,
+        metaLine: nextUpTitle
+          ? `Далее: ${nextUpTitle}`
+          : unpublished > 0
+            ? `В очереди ${unpublished} видео`
+            : 'Очередь пуста',
+        extraLine: `Очередь: ${queueSize} · ${queueDuration}`,
+        ...baseMetrics,
+      });
+      return;
+    }
+
+    if (rawType === 'storage_stats') {
+      res.status(200).json({
+        type: 'storage_stats',
+        title: 'Объём и время',
+        headline: size,
+        subtitle: `Общее время: ${duration}`,
+        metaLine: `Очередь: ${queueSize} (${queueDuration})`,
+        extraLine: `Всего ${total} видео · в очереди ${unpublished}`,
+        ...baseMetrics,
+      });
+      return;
+    }
+
+    if (rawType === 'weekly_pulse') {
+      res.status(200).json({
+        type: 'weekly_pulse',
+        title: 'Ритм недели',
+        headline: `+${addedWeek} за 7 дней`,
+        subtitle: `Сегодня +${addedToday} · выложено ${publishedWeek}`,
+        metaLine: `В очереди ${unpublished} · выполнено ${percent}%`,
+        extraLine: topPlatform ? `Топ-сеть: ${topPlatform} (${topPlatformCount})` : `${size} в хабе`,
+        ...baseMetrics,
+      });
+      return;
+    }
+
+    if (rawType === 'archive_history') {
+      res.status(200).json({
+        type: 'archive_history',
+        title: 'История и просмотры',
+        headline: `${archived} в архиве`,
+        subtitle: `Просмотров: ${recentOpened} · выложено: ${published}`,
+        metaLine: `Обработано всего: ${published + archived}`,
+        extraLine: `В очереди сейчас: ${unpublished}`,
+        ...baseMetrics,
+      });
+      return;
+    }
+
+    res.status(200).json(baseMetrics);
   });
 
   // Serve PWA manifest explicitly with the proper MIME type in both dev and prod

@@ -7,6 +7,7 @@ import {
   Copy,
   Download,
   GraduationCap,
+  Image as ImageIcon,
   Link2,
   Lock,
   LogIn,
@@ -41,6 +42,7 @@ import {
 } from '../lib/kwgtTemplateBuilder';
 import {
   buildWidgetFeedUrl,
+  buildWidgetImageUrl,
   KWGT_WIDGET_LIST,
   KWGT_WIDGET_SPECS,
   type KwgtPreviewStyle,
@@ -944,6 +946,9 @@ export function OwnerSettingsModal({
                   {(() => {
                     const spec = KWGT_WIDGET_SPECS[kwgtKind];
                     const feedUrl = kwgtConfig ? buildWidgetFeedUrl(kwgtConfig.token, kwgtKind) : '';
+                    const imageUrl = kwgtConfig
+                      ? buildWidgetImageUrl(kwgtConfig.token, kwgtKind, kwgtSize, kwgtStyle)
+                      : '';
                     const formulaSnippet = feedUrl ? spec.buildFormula(feedUrl, kwgtSize) : '';
                     const previewSnapshot: WidgetFeedSnapshot = kwgtSnapshot ?? {
                       totalVideos: 0,
@@ -1165,154 +1170,208 @@ export function OwnerSettingsModal({
                             </span>
                           </button>
 
-                          {/* Styled KWGT Preset Export (##KUSTOMCLIP## + .kwgt file) */}
-                          <div className="kadr-divider space-y-2 rounded-lg border p-2.5">
+                          {/* 100% Free KWGT Method: Live Styled PNG Card via Image Module */}
+                          <div className="kadr-divider space-y-2.5 rounded-lg border border-emerald-500/30 bg-emerald-50/40 p-2.5 dark:border-emerald-400/25 dark:bg-emerald-950/20">
                             <div>
                               <span className="flex items-center gap-1.5 text-[11px] font-semibold text-[#0F172A] dark:text-slate-100">
-                                <Sparkles className="kadr-accent-text h-3.5 w-3.5 shrink-0" />
-                                Готовый стиль виджета для KWGT
+                                <ImageIcon className="h-3.5 w-3.5 shrink-0 text-[#15803D] dark:text-emerald-400" />
+                                Со стилем в бесплатном KWGT (без Pro)
                               </span>
-                              <p className="kadr-muted-text mt-0.5 text-[10px] leading-snug text-[#64748B] dark:text-slate-400">
-                                Обычная формула в элементе «Текст» даёт только сырые строки. Нажмите ниже, чтобы перенести в KWGT карточку с фоном, рамкой, плитками и прогрессом как на предпросмотре:
+                              <p className="kadr-muted-text mt-0.5 text-[10px] leading-snug text-[#475569] dark:text-slate-300">
+                                Импорт файлов в KWGT платный, но элемент <strong>«Изображение»</strong> по ссылке работает бесплатно — сервер сам рисует карточку с фоном, рамкой, плитками и свежими цифрами!
                               </p>
                             </div>
 
-                            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  triggerFeedback('open');
-                                  const clip = buildKwgtClipString(kwgtKind, kwgtSize, kwgtStyle, feedUrl);
-                                  void copyKwgtText(clip, 'clip');
-                                }}
-                                className="kadr-btn-primary inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-md px-3 text-[11px] font-semibold"
-                              >
-                                {copiedKwgt === 'clip' ? (
-                                  <>
-                                    <Check className="h-3.5 w-3.5 shrink-0" />
-                                    Стиль скопирован!
-                                  </>
-                                ) : (
-                                  <>
-                                    <Copy className="h-3.5 w-3.5 shrink-0" />
-                                    Копировать дизайн
-                                  </>
-                                )}
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  triggerFeedback('open');
-                                  const blob = buildKwgtArchiveBlob(kwgtKind, kwgtSize, kwgtStyle, feedUrl);
-                                  triggerBlobDownload(blob, getKwgtFileName(kwgtKind, kwgtSize, kwgtStyle));
-                                }}
-                                className="kadr-control inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-md border px-3 text-[11px] font-semibold"
-                              >
-                                <Download className="h-3.5 w-3.5 shrink-0" />
-                                Скачать .kwgt
-                              </button>
-                            </div>
-
-                            <p className="kadr-muted-text text-[10px] leading-snug text-[#64748B] dark:text-slate-400">
-                              <strong className="font-semibold text-[#0F172A] dark:text-slate-200">Как вставить:</strong>{' '}
-                              в редакторе KWGT нажмите кнопку <em>Вставить</em> (иконка буфера сверху справа) после «Копировать дизайн» — либо импортируйте скачанный файл <code className="font-mono">.kwgt</code> через <em>Загрузить шаблон</em>.
-                            </p>
-                          </div>
-
-                          {/* Widget-specific Feed URL */}
-                          <div className="space-y-1">
-                            <span className="kadr-muted-text block text-[10px] font-medium uppercase tracking-wide text-[#64748B] dark:text-slate-400">
-                              Спец. ссылка для «{spec.label}»
-                            </span>
                             <div className="flex items-center gap-1.5">
                               <input
                                 type="text"
                                 readOnly
-                                value={feedUrl}
-                                aria-label={`Специальная ссылка JSON для виджета «${spec.label}»`}
+                                value={imageUrl}
+                                aria-label={`Ссылка на картинку виджета «${spec.label}» для бесплатного KWGT`}
                                 className="kadr-control min-w-0 flex-1 truncate rounded-md border px-2.5 py-1.5 font-mono text-[10px]"
                               />
                               <button
                                 type="button"
-                                onClick={() => void copyKwgtText(feedUrl, 'url')}
-                                aria-label="Скопировать ссылку для KWGT"
-                                className="kadr-control inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border"
+                                onClick={() => {
+                                  triggerFeedback('open');
+                                  void copyKwgtText(imageUrl, 'imageUrl');
+                                }}
+                                aria-label="Скопировать ссылку-картинку для KWGT"
+                                className="kadr-btn-primary inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-2.5 text-[11px] font-semibold"
                               >
-                                {copiedKwgt === 'url' ? (
-                                  <Check className="h-3.5 w-3.5 text-[#15803D]" />
-                                ) : (
-                                  <Copy className="h-3.5 w-3.5" />
-                                )}
-                              </button>
-                            </div>
-                          </div>
-
-                          {/* Ready KWGT Formula tailored to selected widget + size */}
-                          <div className="space-y-1">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="kadr-muted-text block text-[10px] font-medium uppercase tracking-wide text-[#64748B] dark:text-slate-400">
-                                Текстовая формула (если делаете стиль вручную)
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => void copyKwgtText(formulaSnippet, 'formula')}
-                                className="kadr-control inline-flex h-6 items-center gap-1 rounded border px-2 text-[10px] font-semibold"
-                              >
-                                {copiedKwgt === 'formula' ? (
+                                {copiedKwgt === 'imageUrl' ? (
                                   <>
-                                    <Check className="h-3 w-3 text-[#15803D]" />
-                                    Скопировано
+                                    <Check className="h-3.5 w-3.5 shrink-0" />
+                                    Готово!
                                   </>
                                 ) : (
                                   <>
-                                    <Copy className="h-3 w-3" />
+                                    <Copy className="h-3.5 w-3.5 shrink-0" />
                                     Копировать
                                   </>
                                 )}
                               </button>
                             </div>
-                            <textarea
-                              readOnly
-                              rows={formulaSnippet.split('\n').length}
-                              value={formulaSnippet}
-                              aria-label="Формула для KWGT"
-                              className="kadr-control w-full resize-none rounded-md border px-2.5 py-1.5 font-mono text-[10px] leading-relaxed"
-                            />
+
+                            <ol className="kadr-muted-text list-inside list-decimal space-y-0.5 text-[10px] leading-snug text-[#475569] dark:text-slate-300">
+                              <li>
+                                Откройте пустой виджет KWGT → нажмите <strong>+</strong> → <strong>Изображение</strong>.
+                              </li>
+                              <li>
+                                Нажмите <strong>Битмап</strong> → значок <strong>калькулятора</strong> справа сверху → вставьте скопированную ссылку.
+                              </li>
+                              <li>
+                                Увеличьте <strong>Ширину</strong> (например, 680–720) и сохраните — картинка обновляется сама каждые 5 минут.
+                              </li>
+                            </ol>
                           </div>
 
-                          {/* Tap-to-copy individual JSON field formulas */}
-                          <div className="space-y-1">
-                            <span className="kadr-muted-text block text-[10px] font-medium text-[#64748B] dark:text-slate-400">
-                              Отдельные поля (нажмите, чтобы скопировать формулу):
-                            </span>
-                            <div className="flex flex-wrap gap-1.5">
-                              {spec.fields.map((field) => {
-                                const fieldFormula = `$wg("${feedUrl}", json, ${field.key})$`;
-                                const chipKey = `field:${field.key}`;
-                                const isCopied = copiedKwgt === chipKey;
-                                return (
+                          {/* Optional KWGT Pro & Manual Text/JSON Controls */}
+                          <details className="kadr-divider rounded-lg border px-2.5 py-2">
+                            <summary className="cursor-pointer select-none text-[11px] font-semibold text-[#475569] dark:text-slate-300">
+                              Для KWGT Pro или ручной настройки текста (JSON и .kwgt)
+                            </summary>
+
+                            <div className="mt-2.5 space-y-2.5">
+                              {/* Styled KWGT Preset Export (##KUSTOMCLIP## + .kwgt file — requires KWGT Pro) */}
+                              <div className="space-y-1.5">
+                                <span className="flex items-center gap-1.5 text-[10px] font-semibold text-[#0F172A] dark:text-slate-100">
+                                  <Sparkles className="kadr-accent-text h-3 w-3 shrink-0" />
+                                  Шаблон со слоями (требует KWGT Pro)
+                                </span>
+                                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                                   <button
-                                    key={field.key}
                                     type="button"
-                                    onClick={() => void copyKwgtText(fieldFormula, chipKey)}
-                                    className="kadr-control inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-medium"
-                                    title={`Скопировать формулу для поля ${field.key}`}
+                                    onClick={() => {
+                                      triggerFeedback('open');
+                                      const clip = buildKwgtClipString(kwgtKind, kwgtSize, kwgtStyle, feedUrl);
+                                      void copyKwgtText(clip, 'clip');
+                                    }}
+                                    className="kadr-control inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-md border px-2.5 text-[11px] font-semibold"
                                   >
-                                    {isCopied ? (
-                                      <Check className="h-2.5 w-2.5 text-[#15803D]" />
+                                    {copiedKwgt === 'clip' ? (
+                                      <>
+                                        <Check className="h-3.5 w-3.5 shrink-0 text-[#15803D]" />
+                                        Скопировано!
+                                      </>
                                     ) : (
-                                      <Copy className="h-2.5 w-2.5 opacity-70" />
+                                      <>
+                                        <Copy className="h-3.5 w-3.5 shrink-0" />
+                                        Копировать слои
+                                      </>
                                     )}
-                                    <span>{field.label}</span>
-                                    <span className="kadr-muted-text font-mono text-[9px]">
-                                      {field.key}
-                                    </span>
                                   </button>
-                                );
-                              })}
+
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      triggerFeedback('open');
+                                      const blob = buildKwgtArchiveBlob(kwgtKind, kwgtSize, kwgtStyle, feedUrl);
+                                      triggerBlobDownload(blob, getKwgtFileName(kwgtKind, kwgtSize, kwgtStyle));
+                                    }}
+                                    className="kadr-control inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-md border px-2.5 text-[11px] font-semibold"
+                                  >
+                                    <Download className="h-3.5 w-3.5 shrink-0" />
+                                    Скачать .kwgt
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/* Widget-specific JSON Feed URL */}
+                              <div className="space-y-1">
+                                <span className="kadr-muted-text block text-[10px] font-medium uppercase tracking-wide text-[#64748B] dark:text-slate-400">
+                                  Спец. JSON-ссылка для «{spec.label}»
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  <input
+                                    type="text"
+                                    readOnly
+                                    value={feedUrl}
+                                    aria-label={`Специальная ссылка JSON для виджета «${spec.label}»`}
+                                    className="kadr-control min-w-0 flex-1 truncate rounded-md border px-2.5 py-1.5 font-mono text-[10px]"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => void copyKwgtText(feedUrl, 'url')}
+                                    aria-label="Скопировать ссылку JSON для KWGT"
+                                    className="kadr-control inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border"
+                                  >
+                                    {copiedKwgt === 'url' ? (
+                                      <Check className="h-3.5 w-3.5 text-[#15803D]" />
+                                    ) : (
+                                      <Copy className="h-3.5 w-3.5" />
+                                    )}
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/* Ready KWGT Formula tailored to selected widget + size */}
+                              <div className="space-y-1">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="kadr-muted-text block text-[10px] font-medium uppercase tracking-wide text-[#64748B] dark:text-slate-400">
+                                    Текстовая формула (вручную)
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => void copyKwgtText(formulaSnippet, 'formula')}
+                                    className="kadr-control inline-flex h-6 items-center gap-1 rounded border px-2 text-[10px] font-semibold"
+                                  >
+                                    {copiedKwgt === 'formula' ? (
+                                      <>
+                                        <Check className="h-3 w-3 text-[#15803D]" />
+                                        Скопировано
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Copy className="h-3 w-3" />
+                                        Копировать
+                                      </>
+                                    )}
+                                  </button>
+                                </div>
+                                <textarea
+                                  readOnly
+                                  rows={formulaSnippet.split('\n').length}
+                                  value={formulaSnippet}
+                                  aria-label="Формула для KWGT"
+                                  className="kadr-control w-full resize-none rounded-md border px-2.5 py-1.5 font-mono text-[10px] leading-relaxed"
+                                />
+                              </div>
+
+                              {/* Tap-to-copy individual JSON field formulas */}
+                              <div className="space-y-1">
+                                <span className="kadr-muted-text block text-[10px] font-medium text-[#64748B] dark:text-slate-400">
+                                  Отдельные поля (нажмите, чтобы скопировать формулу):
+                                </span>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {spec.fields.map((field) => {
+                                    const fieldFormula = `$wg("${feedUrl}", json, ${field.key})$`;
+                                    const chipKey = `field:${field.key}`;
+                                    const isCopied = copiedKwgt === chipKey;
+                                    return (
+                                      <button
+                                        key={field.key}
+                                        type="button"
+                                        onClick={() => void copyKwgtText(fieldFormula, chipKey)}
+                                        className="kadr-control inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-medium"
+                                        title={`Скопировать формулу для поля ${field.key}`}
+                                      >
+                                        {isCopied ? (
+                                          <Check className="h-2.5 w-2.5 text-[#15803D]" />
+                                        ) : (
+                                          <Copy className="h-2.5 w-2.5 opacity-70" />
+                                        )}
+                                        <span>{field.label}</span>
+                                        <span className="kadr-muted-text font-mono text-[9px]">
+                                          {field.key}
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
                             </div>
-                          </div>
+                          </details>
 
                           {isPreviewHost && (
                             <p className="rounded-md border border-amber-300/60 bg-amber-50/70 px-2.5 py-1.5 text-[10px] leading-snug text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">

@@ -352,6 +352,15 @@ export function buildWidgetFeedUrl(token: string, kind?: KwgtWidgetKind): string
   return `${base}?type=${encodeURIComponent(kind)}`;
 }
 
+export function buildWidgetImageUrl(
+  token: string,
+  kind: KwgtWidgetKind,
+  size: KwgtWidgetSize,
+  style: KwgtPreviewStyle,
+): string {
+  return `${window.location.origin}/api/widget/${token}/image.png?type=${encodeURIComponent(kind)}&size=${encodeURIComponent(size)}&style=${encodeURIComponent(style)}&r=$tu(seq, 5, 1, 999)$`;
+}
+
 export async function loadMyWidgetConfig(uid: string): Promise<PrivateWidgetConfig | null> {
   const path = `users/${uid}/privateWidgetConfig/main`;
   try {
