@@ -30,7 +30,85 @@ export type AccentColorId =
   | 'indigo'
   | 'crimson';
 
-export type LayoutBlockId = 'summary' | 'network_tabs' | 'toolbar' | 'content';
+export type LayoutBlockId = 'summary' | 'widgets' | 'network_tabs' | 'toolbar' | 'content';
+
+export type WidgetSize = 'sm' | 'md' | 'lg';
+
+export type WidgetKind =
+  | 'video_overview'
+  | 'publish_progress'
+  | 'latest_video'
+  | 'groups_overview'
+  | 'active_group'
+  | 'recent_activity';
+
+export interface WidgetConfig {
+  id: string;
+  kind: WidgetKind;
+  size: WidgetSize;
+  visible: boolean;
+}
+
+export interface WidgetMeta {
+  kind: WidgetKind;
+  label: string;
+  description: string;
+  defaultSize: WidgetSize;
+}
+
+export const WIDGET_SIZE_LABELS: Record<WidgetSize, { short: string; label: string }> = {
+  sm: { short: 'S', label: 'Малый' },
+  md: { short: 'M', label: 'Средний' },
+  lg: { short: 'L', label: 'Большой' },
+};
+
+export const WIDGET_META: Record<WidgetKind, WidgetMeta> = {
+  video_overview: {
+    kind: 'video_overview',
+    label: 'Обзор видео',
+    description: 'Количество роликов, статусы, длительность и общий объём',
+    defaultSize: 'md',
+  },
+  groups_overview: {
+    kind: 'groups_overview',
+    label: 'Общие группы',
+    description: 'Список групп, роли, статус ключа и входящие приглашения',
+    defaultSize: 'md',
+  },
+  publish_progress: {
+    kind: 'publish_progress',
+    label: 'Прогресс по соцсетям',
+    description: 'Охват публикаций по каждой подключённой площадке',
+    defaultSize: 'lg',
+  },
+  latest_video: {
+    kind: 'latest_video',
+    label: 'Последнее видео',
+    description: 'Обложка, детали и быстрый переход к свежему ролику',
+    defaultSize: 'sm',
+  },
+  active_group: {
+    kind: 'active_group',
+    label: 'Текущее пространство',
+    description: 'Активная группа, участники, права доступа или личный хаб',
+    defaultSize: 'sm',
+  },
+  recent_activity: {
+    kind: 'recent_activity',
+    label: 'Недавние просмотры',
+    description: 'Последние открытые ролики и архив выложенных видео',
+    defaultSize: 'md',
+  },
+};
+
+export const DEFAULT_WIDGETS: WidgetConfig[] = [
+  { id: 'video_overview', kind: 'video_overview', size: 'md', visible: true },
+  { id: 'groups_overview', kind: 'groups_overview', size: 'md', visible: true },
+  { id: 'publish_progress', kind: 'publish_progress', size: 'lg', visible: true },
+  { id: 'latest_video', kind: 'latest_video', size: 'sm', visible: true },
+  { id: 'active_group', kind: 'active_group', size: 'sm', visible: true },
+  { id: 'recent_activity', kind: 'recent_activity', size: 'md', visible: true },
+];
 
 export type StyleCategory = 'base' | 'material' | 'seasonal';
 
@@ -303,10 +381,12 @@ export interface CustomizationSettings {
   hiddenTabs: HubTab[];
   compactHeader: boolean;
   showNetworkTabs: boolean;
+  widgets: WidgetConfig[];
 }
 
 export const DEFAULT_BLOCK_ORDER: LayoutBlockId[] = [
   'summary',
+  'widgets',
   'network_tabs',
   'toolbar',
   'content',
@@ -324,6 +404,7 @@ export const DEFAULT_TAB_ORDER: HubTab[] = [
 
 export const LAYOUT_BLOCK_LABELS: Record<LayoutBlockId, { label: string; hint: string }> = {
   summary: { label: 'Заголовок и статистика', hint: 'Название раздела и счётчики видео' },
+  widgets: { label: 'Виджеты видео и групп', hint: 'Настраиваемые карточки разных размеров (S, M, L)' },
   network_tabs: { label: 'Вкладки соцсетей', hint: 'Быстрые кнопки фильтрации по сетям' },
   toolbar: { label: 'Поиск и фильтры', hint: 'Строка поиска, сортировка, вид и настройки' },
   content: { label: 'Список видео', hint: 'Карточки, таблица или история публикаций' },
@@ -365,6 +446,7 @@ export const DEFAULT_CUSTOMIZATION: CustomizationSettings = {
   hiddenTabs: [],
   compactHeader: false,
   showNetworkTabs: true,
+  widgets: DEFAULT_WIDGETS.map((w) => ({ ...w })),
 };
 
 export function getCalendarSeason(date: Date = new Date()): 'winter' | 'spring' | 'summer' | 'autumn' {

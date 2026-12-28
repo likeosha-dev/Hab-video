@@ -269,14 +269,14 @@ export function VideoFormModal({
 
     if (allowedVideos.length === 0 && oversizedCount > 0) {
       setError(
-        'Файлы больше 25 МБ нельзя загрузить в зашифрованное облако группы — сожмите видео или добавьте по ссылке.',
+        'Файлы больше 100 МБ нельзя загрузить в зашифрованное облако группы — сожмите видео или добавьте по ссылке.',
       );
       return;
     }
 
     if (oversizedCount > 0) {
       setError(
-        `Пропущено файлов больше 25 МБ: ${oversizedCount} (лимит для зашифрованного облака группы).`,
+        `Пропущено файлов больше 100 МБ: ${oversizedCount} (лимит для зашифрованного облака группы).`,
       );
     } else if (validVideos.length < incoming.length) {
       setError('Часть файлов пропущена — поддерживаются только видеофайлы.');
@@ -718,7 +718,7 @@ export function VideoFormModal({
                       </p>
                       <p className="kadr-muted-text mt-0.5 text-xs text-[#64748B] dark:text-slate-400">
                         {isGroupMode
-                          ? 'MP4, WebM, MOV до 25 МБ · сквозное шифрование группы'
+                          ? 'MP4, WebM, MOV до 100 МБ · сквозное шифрование группы'
                           : 'MP4, WebM, MOV — можно выделить сразу пачку файлов'}
                       </p>
                     </div>

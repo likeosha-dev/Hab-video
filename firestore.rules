@@ -248,7 +248,7 @@ service cloud.firestore {
         (data.publishedAt == null || (data.publishedAt is string && data.publishedAt.size() >= 10 && data.publishedAt.size() <= 40)) &&
         isValidPublishedPlatforms(data) &&
         isValidOptionalUrl(data, 'publicUrl', 1000) &&
-        (!('chunkCount' in data) || data.chunkCount == null || (data.chunkCount is int && data.chunkCount >= 0 && data.chunkCount <= 60)) &&
+        (!('chunkCount' in data) || data.chunkCount == null || (data.chunkCount is int && data.chunkCount >= 0 && data.chunkCount <= 220)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp && data.updatedAt == request.time;
     }
@@ -271,8 +271,8 @@ service cloud.firestore {
         isValidId(data.ownerId) && data.ownerId == userId &&
         data.ownerId == request.auth.uid &&
         isValidId(data.videoId) && data.videoId == videoId &&
-        data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex < 60 &&
-        chunkId.matches('^(0|[1-9][0-9]?)$') &&
+        data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex < 220 &&
+        chunkId.matches('^(0|[1-9][0-9]{0,2})$') &&
         chunkId == string(data.chunkIndex) &&
         data.data is string && data.data.size() >= 1 && data.data.size() <= 750000 &&
         data.createdAt is timestamp;
@@ -537,7 +537,7 @@ service cloud.firestore {
         isValidId(data.updatedBy) &&
         data.encryptedMeta is string && data.encryptedMeta.size() >= 24 && data.encryptedMeta.size() <= 140000 &&
         data.encryptedStatus is string && data.encryptedStatus.size() >= 24 && data.encryptedStatus.size() <= 24000 &&
-        data.chunkCount is int && data.chunkCount >= 0 && data.chunkCount <= 60 &&
+        data.chunkCount is int && data.chunkCount >= 0 && data.chunkCount <= 220 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp && data.updatedAt == request.time;
     }
@@ -561,8 +561,8 @@ service cloud.firestore {
         ]) &&
         isValidId(data.groupId) && data.groupId == groupId &&
         isValidId(data.videoId) && data.videoId == videoId &&
-        data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex < 60 &&
-        chunkId.matches('^(0|[1-9][0-9]?)$') &&
+        data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex < 220 &&
+        chunkId.matches('^(0|[1-9][0-9]{0,2})$') &&
         chunkId == string(data.chunkIndex) &&
         isValidId(data.uploaderId) &&
         data.cipher is string && data.cipher.size() >= 24 && data.cipher.size() <= 900000 &&
@@ -983,6 +983,11 @@ service cloud.firestore {
           isValidId(memberId) &&
           (
             (isGroupOwner(groupId) && memberId != request.auth.uid) ||
+            (
+              isGroupOwner(groupId) &&
+              memberId == request.auth.uid &&
+              !existsAfter(/databases/$(database)/documents/groups/$(groupId))
+            ) ||
             (memberId == request.auth.uid && existing().role == 'member')
           );
       }

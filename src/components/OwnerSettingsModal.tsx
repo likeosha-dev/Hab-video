@@ -1,17 +1,21 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   BellOff,
   Cloud,
+  GraduationCap,
   Lock,
   LogIn,
   LogOut,
   Monitor,
   Moon,
+  Play,
   Plus,
-  Smartphone,
+  RotateCcw,
   Sun,
   Unlock,
+  Vibrate,
+  Volume1,
   Volume2,
   VolumeX,
   X,
@@ -35,7 +39,14 @@ interface OwnerSettingsModalProps {
   onClose: () => void;
   onSaveSettings: (next: HubSettings) => void;
   onThemeChange: (theme: ThemeMode) => void;
-  onFeedbackChange?: (patch: Partial<Pick<HubSettings, 'soundEnabled' | 'hapticsEnabled'>>) => void;
+  onFeedbackChange?: (
+    patch: Partial<
+      Pick<HubSettings, 'soundEnabled' | 'soundVolume' | 'hapticsEnabled' | 'vibrationStrength'>
+    >,
+  ) => void;
+  tutorialResumeStep?: number | null;
+  tutorialTotalSteps?: number;
+  onStartTutorial?: (startStep?: number) => void;
 }
 
 const THEME_OPTIONS: { id: ThemeMode; label: string; icon: typeof Sun }[] = [
@@ -43,6 +54,29 @@ const THEME_OPTIONS: { id: ThemeMode; label: string; icon: typeof Sun }[] = [
   { id: 'dark', label: 'Тёмная', icon: Moon },
   { id: 'system', label: 'Системная', icon: Monitor },
 ];
+
+const FEEDBACK_PRESETS = [
+  { value: 20, label: '20%' },
+  { value: 50, label: '50%' },
+  { value: 80, label: '80%' },
+  { value: 100, label: '100%' },
+] as const;
+
+function getVibrationLevelLabel(value: number): string {
+  if (value <= 0) return 'Выключена';
+  if (value <= 25) return 'Едва заметная';
+  if (value <= 55) return 'Средняя';
+  if (value <= 85) return 'Сильная';
+  return 'Максимум';
+}
+
+function getSoundLevelLabel(value: number): string {
+  if (value <= 0) return 'Без звука';
+  if (value <= 25) return 'Тихо';
+  if (value <= 55) return 'Средне';
+  if (value <= 85) return 'Громко';
+  return 'Максимум';
+}
 
 export function OwnerSettingsModal({
   isOpen,
@@ -55,6 +89,9 @@ export function OwnerSettingsModal({
   onSaveSettings,
   onThemeChange,
   onFeedbackChange,
+  tutorialResumeStep = null,
+  tutorialTotalSteps = 10,
+  onStartTutorial,
 }: OwnerSettingsModalProps) {
   const { user, signingIn, authError, signInWithGoogle, signOutUser } = useFirebase();
   const [networks, setNetworks] = useState<SocialNetwork[]>(settings.socialNetworks);
@@ -65,6 +102,34 @@ export function OwnerSettingsModal({
   const [failedAttempts, setFailedAttempts] = useState(0);
   const [pinLockedUntil, setPinLockedUntil] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const lastHapticPreviewAt = useRef(0);
+  const lastSoundPreviewAt = useRef(0);
+
+  const previewVibration = (val: number, immediate = false) => {
+    if (val <= 0) return;
+    const now = performance.now();
+    if (!immediate && now - lastHapticPreviewAt.current < 190) return;
+    lastHapticPreviewAt.current = now;
+    triggerFeedback('toggle', {
+      forceHaptics: true,
+      forceSound: false,
+      vibrationStrength: val,
+      bypassGestureCheck: true,
+    });
+  };
+
+  const previewSound = (val: number, immediate = false) => {
+    if (val <= 0) return;
+    const now = performance.now();
+    if (!immediate && now - lastSoundPreviewAt.current < 140) return;
+    lastSoundPreviewAt.current = now;
+    triggerFeedback('toggle', {
+      forceSound: true,
+      forceHaptics: false,
+      soundVolume: val,
+      bypassGestureCheck: true,
+    });
+  };
 
   useEffect(() => {
     if (!isOpen) return;
@@ -460,7 +525,7 @@ export function OwnerSettingsModal({
 
               {/* Sound & Haptics Feedback */}
               <div className="kadr-divider border-t pt-4">
-                <div className="mb-2 flex items-center justify-between gap-2">
+                <div className="mb-2.5 flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-[#475569] dark:text-slate-300">
                     Звук и виброотклик
                   </span>
@@ -470,108 +535,344 @@ export function OwnerSettingsModal({
                       data-no-feedback="true"
                       onClick={() =>
                         triggerFeedback('success', {
-                          forceSound: settings.soundEnabled,
-                          forceHaptics: settings.hapticsEnabled,
+                          forceSound: settings.soundEnabled && settings.soundVolume > 0,
+                          forceHaptics: settings.hapticsEnabled && settings.vibrationStrength > 0,
+                          soundVolume: settings.soundVolume,
+                          vibrationStrength: settings.vibrationStrength,
+                          bypassGestureCheck: true,
                         })
                       }
-                      className="text-[11px] font-semibold text-[#1D4ED8] hover:underline dark:text-blue-400"
+                      className="kadr-control inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[11px] font-semibold transition-colors"
                     >
-                      Проверить отклик
+                      <Play className="kadr-accent-text h-3 w-3 fill-current" />
+                      Проверить
                     </button>
                   )}
                 </div>
-                <div className="kadr-subsurface space-y-3 rounded-lg border p-3.5">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <Smartphone className="kadr-accent-text h-4 w-4 shrink-0" />
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-[#0F172A] dark:text-slate-100">
-                          Виброотклик
-                        </p>
-                        <p className="kadr-muted-text text-[11px] text-[#64748B] dark:text-slate-400">
-                          {isHapticsSupported()
-                            ? 'Лёгкая вибрация при нажатиях, ошибках и синхронизации'
-                            : 'Не поддерживается текущим браузером (будет работать на Android)'}
-                        </p>
+
+                <div className="space-y-2.5">
+                  {/* Vibration Card */}
+                  <div className="kadr-subsurface rounded-xl border p-3.5 transition-colors">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <div
+                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                            settings.hapticsEnabled && settings.vibrationStrength > 0
+                              ? 'bg-[var(--kadr-accent-soft)] text-[var(--kadr-accent)]'
+                              : 'bg-black/5 text-[#64748B] dark:bg-white/5 dark:text-slate-400'
+                          }`}
+                        >
+                          <Vibrate className="h-4.5 w-4.5" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[13px] font-semibold leading-tight text-[#0F172A] dark:text-slate-100">
+                            Виброотклик
+                          </p>
+                          <p className="kadr-muted-text mt-0.5 text-[11px] leading-snug text-[#64748B] dark:text-slate-400">
+                            {isHapticsSupported()
+                              ? 'Тактильный отклик на нажатия и события'
+                              : 'Будет работать на телефоне (Android)'}
+                          </p>
+                        </div>
                       </div>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={settings.hapticsEnabled}
-                      aria-label="Переключить виброотклик"
-                      data-no-feedback="true"
-                      onClick={() => {
-                        const next = !settings.hapticsEnabled;
-                        onFeedbackChange?.({ hapticsEnabled: next });
-                        if (next) {
-                          triggerFeedback('toggle', {
-                            forceHaptics: true,
-                            forceSound: settings.soundEnabled,
-                          });
-                        }
-                      }}
-                      className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
-                        settings.hapticsEnabled
-                          ? 'kadr-btn-primary bg-[#1D4ED8]'
-                          : 'bg-[#CBD5E1] dark:bg-slate-700'
-                      }`}
-                    >
-                      <span
-                        className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                          settings.hapticsEnabled ? 'translate-x-5' : 'translate-x-0'
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={settings.hapticsEnabled}
+                        aria-label="Переключить виброотклик"
+                        data-no-feedback="true"
+                        onClick={() => {
+                          const next = !settings.hapticsEnabled;
+                          onFeedbackChange?.({ hapticsEnabled: next });
+                          if (next) {
+                            previewVibration(settings.vibrationStrength || 60, true);
+                          }
+                        }}
+                        className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+                          settings.hapticsEnabled
+                            ? 'kadr-accent-indicator'
+                            : 'bg-[#CBD5E1] dark:bg-slate-700'
                         }`}
-                      />
-                    </button>
+                      >
+                        <span
+                          className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                            settings.hapticsEnabled ? 'translate-x-5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    {settings.hapticsEnabled && (
+                      <div className="kadr-divider mt-3.5 space-y-2.5 border-t pt-3">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <label
+                            htmlFor="vibration-strength-slider"
+                            className="text-xs font-medium text-[#475569] dark:text-slate-300"
+                          >
+                            Сила ·{' '}
+                            <span className="kadr-muted-text font-normal">
+                              {getVibrationLevelLabel(settings.vibrationStrength)}
+                            </span>
+                          </label>
+                          <span className="font-mono text-sm font-bold tabular-nums text-[#0F172A] dark:text-slate-100">
+                            {settings.vibrationStrength}%
+                          </span>
+                        </div>
+
+                        <div className="relative flex h-8 items-center">
+                          <div className="pointer-events-none absolute inset-x-0 h-2 overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
+                            <div
+                              className="kadr-accent-indicator h-full rounded-full transition-[width] duration-75"
+                              style={{ width: `${settings.vibrationStrength}%` }}
+                            />
+                          </div>
+                          <input
+                            id="vibration-strength-slider"
+                            type="range"
+                            min={0}
+                            max={100}
+                            step={5}
+                            data-no-feedback="true"
+                            value={settings.vibrationStrength}
+                            onChange={(e) => {
+                              const val = Number(e.target.value);
+                              onFeedbackChange?.({ vibrationStrength: val });
+                              previewVibration(val);
+                            }}
+                            onPointerUp={(e) => {
+                              previewVibration(Number((e.target as HTMLInputElement).value), true);
+                            }}
+                            onKeyUp={(e) => {
+                              previewVibration(Number((e.target as HTMLInputElement).value), true);
+                            }}
+                            className="kadr-range relative z-10 h-8 w-full"
+                          />
+                        </div>
+
+                        <div className="kadr-segmented grid grid-cols-4 gap-1 rounded-lg border p-1">
+                          {FEEDBACK_PRESETS.map((preset) => {
+                            const active = settings.vibrationStrength === preset.value;
+                            return (
+                              <button
+                                key={preset.value}
+                                type="button"
+                                data-no-feedback="true"
+                                onClick={() => {
+                                  onFeedbackChange?.({ vibrationStrength: preset.value });
+                                  previewVibration(preset.value, true);
+                                }}
+                                className={`h-7 rounded-md font-mono text-[11px] font-semibold tabular-nums transition-all ${
+                                  active
+                                    ? 'kadr-segmented-active'
+                                    : 'kadr-muted-text hover:text-[#0F172A] dark:hover:text-slate-100'
+                                }`}
+                              >
+                                {preset.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
-                  <div className="kadr-divider flex items-center justify-between gap-3 border-t pt-3">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      {settings.soundEnabled ? (
-                        <Volume2 className="kadr-accent-text h-4 w-4 shrink-0" />
-                      ) : (
-                        <VolumeX className="kadr-muted-text h-4 w-4 shrink-0 text-[#64748B] dark:text-slate-400" />
-                      )}
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-[#0F172A] dark:text-slate-100">
-                          Звуки интерфейса
-                        </p>
-                        <p className="kadr-muted-text text-[11px] text-[#64748B] dark:text-slate-400">
-                          Мягкие звуковые сигналы действий, завершения и ошибок
-                        </p>
+                  {/* Sound Card */}
+                  <div className="kadr-subsurface rounded-xl border p-3.5 transition-colors">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <div
+                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                            settings.soundEnabled && settings.soundVolume > 0
+                              ? 'bg-[var(--kadr-accent-soft)] text-[var(--kadr-accent)]'
+                              : 'bg-black/5 text-[#64748B] dark:bg-white/5 dark:text-slate-400'
+                          }`}
+                        >
+                          {!settings.soundEnabled || settings.soundVolume <= 0 ? (
+                            <VolumeX className="h-4.5 w-4.5" />
+                          ) : settings.soundVolume <= 50 ? (
+                            <Volume1 className="h-4.5 w-4.5" />
+                          ) : (
+                            <Volume2 className="h-4.5 w-4.5" />
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[13px] font-semibold leading-tight text-[#0F172A] dark:text-slate-100">
+                            Звуки интерфейса
+                          </p>
+                          <p className="kadr-muted-text mt-0.5 text-[11px] leading-snug text-[#64748B] dark:text-slate-400">
+                            Сигналы действий, успеха и ошибок
+                          </p>
+                        </div>
                       </div>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={settings.soundEnabled}
-                      aria-label="Переключить звуки интерфейса"
-                      data-no-feedback="true"
-                      onClick={() => {
-                        const next = !settings.soundEnabled;
-                        onFeedbackChange?.({ soundEnabled: next });
-                        if (next) {
-                          triggerFeedback('success', {
-                            forceSound: true,
-                            forceHaptics: settings.hapticsEnabled,
-                          });
-                        }
-                      }}
-                      className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
-                        settings.soundEnabled
-                          ? 'kadr-btn-primary bg-[#1D4ED8]'
-                          : 'bg-[#CBD5E1] dark:bg-slate-700'
-                      }`}
-                    >
-                      <span
-                        className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                          settings.soundEnabled ? 'translate-x-5' : 'translate-x-0'
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={settings.soundEnabled}
+                        aria-label="Переключить звуки интерфейса"
+                        data-no-feedback="true"
+                        onClick={() => {
+                          const next = !settings.soundEnabled;
+                          onFeedbackChange?.({ soundEnabled: next });
+                          if (next) {
+                            previewSound(settings.soundVolume || 70, true);
+                          }
+                        }}
+                        className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+                          settings.soundEnabled
+                            ? 'kadr-accent-indicator'
+                            : 'bg-[#CBD5E1] dark:bg-slate-700'
                         }`}
-                      />
-                    </button>
+                      >
+                        <span
+                          className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                            settings.soundEnabled ? 'translate-x-5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    {settings.soundEnabled && (
+                      <div className="kadr-divider mt-3.5 space-y-2.5 border-t pt-3">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <label
+                            htmlFor="sound-volume-slider"
+                            className="text-xs font-medium text-[#475569] dark:text-slate-300"
+                          >
+                            Громкость ·{' '}
+                            <span className="kadr-muted-text font-normal">
+                              {getSoundLevelLabel(settings.soundVolume)}
+                            </span>
+                          </label>
+                          <span className="font-mono text-sm font-bold tabular-nums text-[#0F172A] dark:text-slate-100">
+                            {settings.soundVolume}%
+                          </span>
+                        </div>
+
+                        <div className="relative flex h-8 items-center">
+                          <div className="pointer-events-none absolute inset-x-0 h-2 overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
+                            <div
+                              className="kadr-accent-indicator h-full rounded-full transition-[width] duration-75"
+                              style={{ width: `${settings.soundVolume}%` }}
+                            />
+                          </div>
+                          <input
+                            id="sound-volume-slider"
+                            type="range"
+                            min={0}
+                            max={100}
+                            step={5}
+                            data-no-feedback="true"
+                            value={settings.soundVolume}
+                            onChange={(e) => {
+                              const val = Number(e.target.value);
+                              onFeedbackChange?.({ soundVolume: val });
+                              previewSound(val);
+                            }}
+                            onPointerUp={(e) => {
+                              previewSound(Number((e.target as HTMLInputElement).value), true);
+                            }}
+                            onKeyUp={(e) => {
+                              previewSound(Number((e.target as HTMLInputElement).value), true);
+                            }}
+                            className="kadr-range relative z-10 h-8 w-full"
+                          />
+                        </div>
+
+                        <div className="kadr-segmented grid grid-cols-4 gap-1 rounded-lg border p-1">
+                          {FEEDBACK_PRESETS.map((preset) => {
+                            const active = settings.soundVolume === preset.value;
+                            return (
+                              <button
+                                key={preset.value}
+                                type="button"
+                                data-no-feedback="true"
+                                onClick={() => {
+                                  onFeedbackChange?.({ soundVolume: preset.value });
+                                  previewSound(preset.value, true);
+                                }}
+                                className={`h-7 rounded-md font-mono text-[11px] font-semibold tabular-nums transition-all ${
+                                  active
+                                    ? 'kadr-segmented-active'
+                                    : 'kadr-muted-text hover:text-[#0F172A] dark:hover:text-slate-100'
+                                }`}
+                              >
+                                {preset.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
+
+              {/* Interactive Tutorial */}
+              {onStartTutorial && (
+                <div className="kadr-divider border-t pt-4">
+                  <span className="mb-2 block text-xs font-medium text-[#475569] dark:text-slate-300">
+                    Обучение и обзор функций
+                  </span>
+                  <div className="kadr-subsurface space-y-2.5 rounded-lg border p-3.5">
+                    <div className="flex items-start gap-2.5">
+                      <GraduationCap className="kadr-accent-text mt-0.5 h-4 w-4 shrink-0" />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-semibold text-[#0F172A] dark:text-slate-100">
+                          {tutorialResumeStep !== null && tutorialResumeStep > 0
+                            ? `Обучение приостановлено (шаг ${tutorialResumeStep + 1} из ${tutorialTotalSteps})`
+                            : 'Интерактивный гид по всем функциям'}
+                        </p>
+                        <p className="kadr-muted-text mt-0.5 text-[11px] leading-snug text-[#64748B] dark:text-slate-400">
+                          Покажем, как добавлять ролики, отмечать соцсети, работать в группах, настраивать стили и фон. В любой момент можно перейти в нужный раздел или остановить обучение.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {tutorialResumeStep !== null && tutorialResumeStep > 0 ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              triggerFeedback('open');
+                              onClose();
+                              onStartTutorial(tutorialResumeStep);
+                            }}
+                            className="kadr-btn-primary inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap"
+                          >
+                            <GraduationCap className="h-3.5 w-3.5 shrink-0" />
+                            Продолжить (шаг {tutorialResumeStep + 1})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              triggerFeedback('open');
+                              onClose();
+                              onStartTutorial(0);
+                            }}
+                            className="kadr-control inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors whitespace-nowrap"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                            Сначала
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            triggerFeedback('open');
+                            onClose();
+                            onStartTutorial(0);
+                          }}
+                          className="kadr-btn-primary inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors"
+                        >
+                          <GraduationCap className="h-4 w-4 shrink-0" />
+                          Пройти обучение
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* PWA Install */}
               <div className="kadr-divider border-t pt-4">

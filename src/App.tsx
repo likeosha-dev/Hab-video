@@ -30,8 +30,14 @@ import {
   X,
 } from 'lucide-react';
 import { AdminNoticeModal } from './components/AdminNoticeModal';
+import {
+  AppTutorialModal,
+  TUTORIAL_STEPS,
+  type TutorialAspectAction,
+} from './components/AppTutorialModal';
 import { ConfirmDeleteModal } from './components/ConfirmDeleteModal';
 import { CustomizationModal } from './components/CustomizationModal';
+import { DashboardWidgets } from './components/DashboardWidgets';
 import { GroupsModal } from './components/GroupsModal';
 import { LaunchSplash, type SplashPhase } from './components/LaunchSplash';
 import { NotificationPermissionModal } from './components/NotificationPermissionModal';
@@ -58,6 +64,7 @@ import {
   createCloudVideosBatch,
   deleteCloudVideo,
   deletePublishedHistoryEntry,
+  downloadPersonalVideoBlob,
   loadCloudSettings,
   PERSONAL_MAX_FILE_BYTES,
   saveCloudSettings,
@@ -265,6 +272,34 @@ function loadSavedSortBy(): SortOption {
     // Ignore storage failures
   }
   return 'date_desc';
+}
+
+const TUTORIAL_RESUME_KEY = 'kadr_tutorial_resume_step_v1';
+
+function loadSavedTutorialStep(): number | null {
+  try {
+    const raw = localStorage.getItem(TUTORIAL_RESUME_KEY);
+    if (!raw) return null;
+    const parsed = Number(raw);
+    if (Number.isInteger(parsed) && parsed > 0 && parsed < TUTORIAL_STEPS.length) {
+      return parsed;
+    }
+  } catch {
+    // Ignore storage failures
+  }
+  return null;
+}
+
+function saveTutorialResumeStep(step: number | null): void {
+  try {
+    if (step === null || step <= 0) {
+      localStorage.removeItem(TUTORIAL_RESUME_KEY);
+    } else {
+      localStorage.setItem(TUTORIAL_RESUME_KEY, String(step));
+    }
+  } catch {
+    // Ignore storage failures
+  }
 }
 
 function matchesPublishFilter(
@@ -548,6 +583,14 @@ export default function App() {
   const notifPromptAutoShownRef = useRef(false);
 
   const [toast, setToast] = useState<string | null>(null);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
+  const [tutorialMinimized, setTutorialMinimized] = useState(false);
+  const [tutorialStepIndex, setTutorialStepIndex] = useState(0);
+  const [tutorialResumeStep, setTutorialResumeStep] = useState<number | null>(() =>
+    loadSavedTutorialStep(),
+  );
+  const tourHighlightTimerRef = useRef<number | null>(null);
+  const tourHighlightedElRef = useRef<HTMLElement | null>(null);
   const [syncBanner, setSyncBanner] = useState<SyncBannerState>({ phase: 'idle' });
   const pendingSyncCountRef = useRef(0);
   const syncHadErrorRef = useRef(false);
@@ -779,14 +822,18 @@ export default function App() {
     saveSettings(settings);
     setFeedbackPreferences({
       soundEnabled: settings.soundEnabled,
+      soundVolume: settings.soundVolume,
       hapticsEnabled: settings.hapticsEnabled,
+      vibrationStrength: settings.vibrationStrength,
     });
   }, [settings]);
 
   useEffect(() => {
     setFeedbackPreferences({
       soundEnabled: settings.soundEnabled,
+      soundVolume: settings.soundVolume,
       hapticsEnabled: settings.hapticsEnabled,
+      vibrationStrength: settings.vibrationStrength,
     });
     return initGlobalInteractionFeedback();
   }, []);
@@ -2131,7 +2178,7 @@ export default function App() {
 
         if (saved.sourceType === 'file' && fileBlob) {
           if (fileBlob.size > PERSONAL_MAX_FILE_BYTES) {
-            showToast('Файл больше 25 МБ — сохранён только на этом устройстве.');
+            showToast('Файл больше 100 МБ — сохранён только на этом устройстве.');
             return;
           }
           try {
@@ -2311,7 +2358,7 @@ export default function App() {
           if (uploaded > 0 || oversized > 0 || failed > 0) {
             const parts: string[] = [];
             if (uploaded > 0) parts.push(`загружено в облако: ${uploaded}`);
-            if (oversized > 0) parts.push(`>25 МБ (локально): ${oversized}`);
+            if (oversized > 0) parts.push(`>100 МБ (локально): ${oversized}`);
             if (failed > 0) parts.push(`ошибок: ${failed}`);
             showToast(`Файлы: ${parts.join(', ')}.`);
           }
@@ -2415,7 +2462,7 @@ export default function App() {
     }
 
     const parts: string[] = [`загружено: ${uploaded}`];
-    if (oversized > 0) parts.push(`>25 МБ: ${oversized}`);
+    if (oversized > 0) parts.push(`>100 МБ: ${oversized}`);
     if (missing > 0) parts.push(`не найдено: ${missing}`);
     if (failed > 0) parts.push(`ошибок: ${failed}`);
     const summaryText = parts.join(', ');
@@ -2659,9 +2706,34 @@ export default function App() {
         for (let i = 0; i < sourceVideos.length; i++) {
           const video = sourceVideos[i];
           let fileBlob: Blob | null = null;
+          let downloadedFromCloud = false;
 
           if (video.sourceType === 'file') {
             fileBlob = await getVideoBlob(video.id).catch(() => null);
+            if (!fileBlob && (video.chunkCount ?? 0) > 0 && user) {
+              downloadedFromCloud = true;
+              fileBlob = await downloadPersonalVideoBlob({
+                uid: user.uid,
+                videoId: video.id,
+                mimeType: video.mimeType,
+                expectedChunkCount: video.chunkCount,
+                onProgress: (dlPct) => {
+                  const mapped = Math.round(dlPct * 0.45);
+                  onProgress({
+                    current: i + 1,
+                    total: sourceVideos.length,
+                    title: `${video.title} (из облака)`,
+                    pct: mapped,
+                  });
+                  updateSyncProgress('Загрузка из облака для переноса', {
+                    current: i + 1,
+                    total: sourceVideos.length,
+                    percent: Math.round(((i + mapped / 100) / sourceVideos.length) * 100),
+                    itemTitle: video.title,
+                  });
+                },
+              }).catch(() => null);
+            }
             if (!fileBlob || fileBlob.size > GROUP_MAX_FILE_BYTES) {
               skippedCount += 1;
               continue;
@@ -2696,7 +2768,8 @@ export default function App() {
             publishedPlatforms: video.publishedPlatforms,
           };
 
-          const reportTransferProgress = (pct: number) => {
+          const reportTransferProgress = (rawPct: number) => {
+            const pct = downloadedFromCloud ? 45 + Math.round(rawPct * 0.55) : rawPct;
             onProgress({
               current: i + 1,
               total: sourceVideos.length,
@@ -3069,6 +3142,188 @@ export default function App() {
     }
   };
 
+  const clearTourHighlight = useCallback(() => {
+    if (tourHighlightTimerRef.current !== null) {
+      window.clearTimeout(tourHighlightTimerRef.current);
+      tourHighlightTimerRef.current = null;
+    }
+    if (tourHighlightedElRef.current) {
+      tourHighlightedElRef.current.classList.remove('kadr-tour-highlight');
+      tourHighlightedElRef.current = null;
+    }
+  }, []);
+
+  const highlightTourTarget = useCallback(
+    (targetName: string) => {
+      clearTourHighlight();
+      window.requestAnimationFrame(() => {
+        const candidates = Array.from(
+          document.querySelectorAll<HTMLElement>(`[data-tour-target="${targetName}"]`),
+        );
+        const target =
+          candidates.find((el) => el.offsetParent !== null || el.getClientRects().length > 0) ??
+          candidates[0] ??
+          null;
+        if (!target) return;
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        target.classList.add('kadr-tour-highlight');
+        tourHighlightedElRef.current = target;
+        tourHighlightTimerRef.current = window.setTimeout(() => {
+          target.classList.remove('kadr-tour-highlight');
+          if (tourHighlightedElRef.current === target) {
+            tourHighlightedElRef.current = null;
+          }
+          tourHighlightTimerRef.current = null;
+        }, 4200);
+      });
+    },
+    [clearTourHighlight],
+  );
+
+  const closeTutorialTriggeredModals = useCallback(() => {
+    setIsFormOpen(false);
+    setEditingVideo(null);
+    setPlayingVideoId(null);
+    setPublishingVideoId(null);
+    setIsGroupsModalOpen(false);
+    setIsNotificationsOpen(false);
+    setIsNotifPromptOpen(false);
+    setIsCustomizationOpen(false);
+    setOwnerModal((prev) => (prev.open ? { ...prev, open: false } : prev));
+  }, []);
+
+  const handleStartTutorial = useCallback(
+    (startStep = 0) => {
+      clearTourHighlight();
+      closeTutorialTriggeredModals();
+      const clamped = Math.max(0, Math.min(TUTORIAL_STEPS.length - 1, startStep));
+      setTutorialStepIndex(clamped);
+      setTutorialMinimized(false);
+      setTutorialOpen(true);
+    },
+    [clearTourHighlight, closeTutorialTriggeredModals],
+  );
+
+  const handleStopTutorial = useCallback(
+    (completed = false) => {
+      clearTourHighlight();
+      setTutorialOpen(false);
+      setTutorialMinimized(false);
+      if (completed) {
+        setTutorialResumeStep(null);
+        saveTutorialResumeStep(null);
+        showToast('Обучение завершено! Его всегда можно открыть снова в Настройках.', 'success');
+      } else {
+        const resume = tutorialStepIndex > 0 ? tutorialStepIndex : null;
+        setTutorialResumeStep(resume);
+        saveTutorialResumeStep(resume);
+        showToast('Обучение остановлено. Можно продолжить в любое время из Настроек.');
+      }
+    },
+    [clearTourHighlight, showToast, tutorialStepIndex],
+  );
+
+  const handleTutorialSetMinimized = useCallback(
+    (minimized: boolean) => {
+      if (!minimized) {
+        clearTourHighlight();
+        closeTutorialTriggeredModals();
+      }
+      setTutorialMinimized(minimized);
+    },
+    [clearTourHighlight, closeTutorialTriggeredModals],
+  );
+
+  const handleTutorialAction = useCallback(
+    (action: TutorialAspectAction, stepIdx: number) => {
+      setTutorialStepIndex(stepIdx);
+      setTutorialMinimized(true);
+
+      switch (action) {
+        case 'focus_tabs':
+          highlightTourTarget('tabs');
+          break;
+        case 'tab_unpublished':
+          handleSelectTab('unpublished');
+          highlightTourTarget('tabs');
+          break;
+        case 'tab_all':
+          handleSelectTab('all');
+          highlightTourTarget('tabs');
+          break;
+        case 'tab_views':
+          handleSelectTab('views');
+          highlightTourTarget('content');
+          break;
+        case 'tab_history':
+          handleSelectTab('history');
+          highlightTourTarget('content');
+          break;
+        case 'open_add_video':
+          if (isGroupMode && !canUploadVideos) {
+            setIsGroupsModalOpen(true);
+            showToast('В текущей группе нет прав на загрузку — открыты параметры групп.');
+          } else if (!isGroupMode && !canEdit) {
+            setOwnerModal({ open: true, mode: 'unlock' });
+            showToast('Введите PIN-код автора, чтобы добавлять видео.');
+          } else {
+            handleOpenAdd();
+          }
+          break;
+        case 'focus_filters':
+          if (activeTab === 'views') {
+            handleSelectTab('all');
+          }
+          highlightTourTarget('toolbar');
+          break;
+        case 'focus_random_batch':
+          if (activeTab === 'views' || activeTab === 'history') {
+            handleSelectTab('unpublished');
+          }
+          highlightTourTarget(videos.length > 0 ? 'random-batch' : 'toolbar');
+          break;
+        case 'open_first_video':
+          if (videos.length > 0) {
+            setPlayingVideoId(videos[0].id);
+          } else {
+            highlightTourTarget('add-btn');
+            showToast('В списке пока нет видео — нажмите «Добавить», чтобы создать первую карточку.');
+          }
+          break;
+        case 'open_groups':
+          setIsGroupsModalOpen(true);
+          break;
+        case 'open_notifications':
+          if (user) {
+            setIsNotificationsOpen(true);
+          } else {
+            setIsNotifPromptOpen(true);
+          }
+          break;
+        case 'open_styles':
+          setIsCustomizationOpen(true);
+          break;
+        case 'open_settings':
+          setOwnerModal({ open: true, mode: 'settings' });
+          break;
+      }
+    },
+    [
+      activeTab,
+      canEdit,
+      canUploadVideos,
+      handleOpenAdd,
+      handleSelectTab,
+      highlightTourTarget,
+      isGroupMode,
+      showToast,
+      user,
+      videos,
+    ],
+  );
+
+  useEffect(() => clearTourHighlight, [clearTourHighlight]);
+
   const currentTabInfo = NAV_TABS.find((t) => t.id === activeTab) ?? NAV_TABS[0];
   const hasFilters = searchQuery.trim().length > 0 || publishFilter !== 'all';
 
@@ -3130,6 +3385,49 @@ export default function App() {
       );
     }
 
+    if (blockId === 'widgets') {
+      return (
+        <DashboardWidgets
+          key="widgets"
+          widgets={customization.widgets}
+          videos={videos}
+          stats={stats}
+          networks={activeNetworks}
+          networkPublishedCounts={networkPublishedCounts}
+          publishFilter={publishFilter}
+          recentOpened={recentOpened}
+          publishedHistory={isGroupMode ? [] : publishedHistory}
+          localUnsyncedCount={localUnsyncedFileVideos.length}
+          isCloudActive={isCloudActive}
+          isGroupMode={isGroupMode}
+          isGroupLocked={isGroupLocked}
+          activeGroupId={activeGroupId}
+          activeGroupHeader={activeGroupHeader}
+          activeGroupKeyUnlocked={Boolean(activeGroupKey)}
+          activeGroupMembers={activeGroupMembers}
+          groupRefs={groupRefs}
+          groupKeys={groupKeys}
+          incomingInvites={incomingInvites}
+          myGroupPermissions={myGroupPermissions}
+          canUpload={canUploadVideos}
+          onChangeWidgets={(nextWidgets) =>
+            setCustomization((prev) => ({ ...prev, widgets: nextWidgets }))
+          }
+          onOpenCustomization={() => setIsCustomizationOpen(true)}
+          onSelectTab={handleSelectTab}
+          onSetPublishFilter={setPublishFilter}
+          onPlayVideo={(v) => setPlayingVideoId(v.id)}
+          onPublishVideo={(v) => setPublishingVideoId(v.id)}
+          onOpenRecentEntry={handleOpenRecentEntry}
+          onPickRandomUnpublished={handlePickRandomUnpublished}
+          onOpenAddVideo={handleOpenAdd}
+          onOpenGroupsModal={() => setIsGroupsModalOpen(true)}
+          onSelectWorkspace={(gid) => setActiveGroupId(gid)}
+          onLockGroup={handleLockGroup}
+        />
+      );
+    }
+
     if (blockId === 'network_tabs') {
       return (
         <div key="network_tabs" className="mt-4 flex items-center gap-1.5 overflow-x-auto pb-1">
@@ -3182,6 +3480,7 @@ export default function App() {
       return (
         <div
           key="toolbar"
+          data-tour-target="toolbar"
           className="mt-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between"
         >
           <div className="flex flex-1 flex-col gap-2.5 sm:flex-row sm:items-center">
@@ -3229,6 +3528,7 @@ export default function App() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <div data-tour-target="random-batch" className="flex flex-wrap items-center gap-2">
             {activeTab !== 'history' && activeTab !== 'views' && (
               <div
                 role="group"
@@ -3297,11 +3597,13 @@ export default function App() {
                 {selectionMode ? 'Готово' : 'Выбрать'}
               </button>
             )}
+            </div>
 
             <PWAInstallButton variant="toolbar" />
 
             <button
               type="button"
+              data-tour-target="styles-btn"
               onClick={() => setIsCustomizationOpen(true)}
               className="kadr-surface-control inline-flex h-10 items-center gap-1.5 rounded-md border border-[#E4E7EC] bg-white px-3 text-xs font-medium transition-colors hover:opacity-90 dark:border-slate-800 dark:bg-slate-900 whitespace-nowrap shrink-0"
             >
@@ -3311,6 +3613,7 @@ export default function App() {
 
             <button
               type="button"
+              data-tour-target="settings-btn"
               onClick={() => setOwnerModal({ open: true, mode: 'settings' })}
               className="kadr-surface-control inline-flex h-10 items-center gap-1.5 rounded-md border border-[#E4E7EC] bg-white px-3 text-xs font-medium transition-colors hover:opacity-90 dark:border-slate-800 dark:bg-slate-900 whitespace-nowrap shrink-0"
             >
@@ -3352,7 +3655,12 @@ export default function App() {
   };
 
   const renderContentSection = () => (
-    <section key="content" className="mt-6" aria-label={currentTabInfo.fullTitle}>
+    <section
+      key="content"
+      data-tour-target="content"
+      className="mt-6"
+      aria-label={currentTabInfo.fullTitle}
+    >
       {activeTab === 'views' ? (
         <RecentOpenedList
           items={filteredRecentOpened}
@@ -3668,6 +3976,7 @@ export default function App() {
 
           <nav
             aria-label="Разделы видео"
+            data-tour-target="tabs"
             className="hidden items-center gap-4 overflow-x-auto md:flex lg:gap-6"
           >
             {visibleNavTabs.map((tab) => {
@@ -3696,6 +4005,7 @@ export default function App() {
             {user && (
               <button
                 type="button"
+                data-tour-target="notifications-btn"
                 onClick={() => setIsNotificationsOpen(true)}
                 aria-label="Уведомления"
                 className="kadr-surface-control relative inline-flex h-10 w-10 items-center justify-center rounded-md border border-[#E4E7EC] bg-white text-[#334155] transition-colors hover:opacity-90 shrink-0 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
@@ -3713,6 +4023,7 @@ export default function App() {
 
             <button
               type="button"
+              data-tour-target="groups-btn"
               onClick={() => setIsGroupsModalOpen(true)}
               aria-label="Группы и совместный доступ"
               className={`relative inline-flex h-10 items-center gap-1.5 rounded-md border px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
@@ -3736,6 +4047,7 @@ export default function App() {
               canUploadVideos && (
                 <button
                   type="button"
+                  data-tour-target="add-btn"
                   onClick={handleOpenAdd}
                   className="kadr-btn-primary inline-flex h-10 items-center gap-2 rounded-md bg-[#1D4ED8] px-3.5 text-sm font-semibold text-white transition-colors hover:bg-[#1E40AF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] whitespace-nowrap shrink-0 sm:px-4"
                 >
@@ -3747,6 +4059,7 @@ export default function App() {
             ) : canEdit ? (
               <button
                 type="button"
+                data-tour-target="add-btn"
                 onClick={handleOpenAdd}
                 className="kadr-btn-primary inline-flex h-10 items-center gap-2 rounded-md bg-[#1D4ED8] px-3.5 text-sm font-semibold text-white transition-colors hover:bg-[#1E40AF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] whitespace-nowrap shrink-0 sm:px-4"
               >
@@ -3757,6 +4070,7 @@ export default function App() {
             ) : (
               <button
                 type="button"
+                data-tour-target="add-btn"
                 onClick={() => setOwnerModal({ open: true, mode: 'unlock' })}
                 className="kadr-surface-control inline-flex h-10 items-center gap-2 rounded-md border px-4 text-sm font-semibold transition-colors whitespace-nowrap shrink-0"
               >
@@ -3774,7 +4088,10 @@ export default function App() {
         }`}
       >
         {/* Mobile tab strip */}
-        <div className="mb-4 flex gap-1.5 overflow-x-auto pb-1 md:hidden">
+        <div
+          data-tour-target="tabs"
+          className="mb-4 flex gap-1.5 overflow-x-auto pb-1 md:hidden"
+        >
           {visibleNavTabs.map((tab) => {
             const isActive = activeTab === tab.id;
             return (
@@ -4202,6 +4519,9 @@ export default function App() {
         settings={settings}
         notificationPermission={notificationPermission}
         pushActive={pushActive}
+        tutorialResumeStep={tutorialResumeStep}
+        tutorialTotalSteps={TUTORIAL_STEPS.length}
+        onStartTutorial={handleStartTutorial}
         onOpenNotificationPrompt={handleOpenNotificationPromptFromSettings}
         onClose={() => setOwnerModal((prev) => ({ ...prev, open: false }))}
         onSaveSettings={(next) => {
@@ -4289,6 +4609,16 @@ export default function App() {
           if (!user) return;
           void markNotificationRead(user.uid, notice.id, true).catch(() => {});
         }}
+      />
+
+      <AppTutorialModal
+        isOpen={tutorialOpen}
+        isMinimized={tutorialMinimized}
+        stepIndex={tutorialStepIndex}
+        onSelectStep={setTutorialStepIndex}
+        onSetMinimized={handleTutorialSetMinimized}
+        onRunAction={handleTutorialAction}
+        onStopTutorial={handleStopTutorial}
       />
 
       <OfflineIndicator />

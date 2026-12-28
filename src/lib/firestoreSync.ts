@@ -32,9 +32,9 @@ import { saveVideoBlob } from '../utils/videoDb';
 import { getPublishedPlatforms, isSafeHttpUrl } from '../utils/videoHelpers';
 import { db, handleFirestoreError, OperationType } from './firebase';
 
-export const PERSONAL_MAX_FILE_BYTES = 25 * 1024 * 1024; // 25 MB (~50 chunks)
+export const PERSONAL_MAX_FILE_BYTES = 100 * 1024 * 1024; // 100 MB (~205 chunks)
 export const PERSONAL_CHUNK_SIZE = 500 * 1024; // 500 KB per Firestore chunk
-const MAX_CHUNKS = 60;
+const MAX_CHUNKS = 220;
 
 // Blueprint-synced constants (verbatim from firebase-blueprint.json)
 const MAX_DISPLAY_NAME = 100;
@@ -554,7 +554,7 @@ export async function uploadPersonalVideoChunks(params: {
   if (!isValidDocId(uid) || !isValidDocId(videoId)) return 0;
 
   if (fileBlob.size > PERSONAL_MAX_FILE_BYTES) {
-    throw new Error('Максимальный размер файла для облака — 25 МБ.');
+    throw new Error('Максимальный размер файла для облака — 100 МБ.');
   }
 
   const chunkCount = Math.max(1, Math.ceil(fileBlob.size / PERSONAL_CHUNK_SIZE));

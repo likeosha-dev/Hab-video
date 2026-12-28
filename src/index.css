@@ -811,6 +811,88 @@ html[data-style="neon"] .kadr-header {
   font-variant-numeric: tabular-nums;
 }
 
+/* ---------- Custom Theme-Aware Tactile Range Sliders ---------- */
+.kadr-range {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+
+.kadr-range:focus {
+  outline: none;
+}
+
+.kadr-range::-webkit-slider-runnable-track {
+  height: 8px;
+  border-radius: 9999px;
+  background: transparent;
+}
+
+.kadr-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  margin-top: -6px;
+  height: 20px;
+  width: 20px;
+  border-radius: 9999px;
+  background-color: #ffffff;
+  border: 2.5px solid var(--kadr-accent);
+  box-shadow:
+    0 2px 6px rgba(15, 23, 42, 0.22),
+    0 0 0 0 color-mix(in srgb, var(--kadr-accent) 26%, transparent);
+  transition: transform 140ms ease, box-shadow 140ms ease;
+}
+
+.kadr-range:hover::-webkit-slider-thumb,
+.kadr-range:focus-visible::-webkit-slider-thumb {
+  transform: scale(1.1);
+  box-shadow:
+    0 2px 8px rgba(15, 23, 42, 0.28),
+    0 0 0 5px color-mix(in srgb, var(--kadr-accent) 22%, transparent);
+}
+
+.kadr-range:active::-webkit-slider-thumb {
+  transform: scale(1.18);
+  box-shadow:
+    0 3px 10px rgba(15, 23, 42, 0.32),
+    0 0 0 6px color-mix(in srgb, var(--kadr-accent) 28%, transparent);
+}
+
+.kadr-range::-moz-range-track {
+  height: 8px;
+  border-radius: 9999px;
+  background: transparent;
+}
+
+.kadr-range::-moz-range-thumb {
+  height: 20px;
+  width: 20px;
+  border-radius: 9999px;
+  background-color: #ffffff;
+  border: 2.5px solid var(--kadr-accent);
+  box-shadow:
+    0 2px 6px rgba(15, 23, 42, 0.22),
+    0 0 0 0 color-mix(in srgb, var(--kadr-accent) 26%, transparent);
+  transition: transform 140ms ease, box-shadow 140ms ease;
+}
+
+.kadr-range:hover::-moz-range-thumb,
+.kadr-range:focus-visible::-moz-range-thumb {
+  transform: scale(1.1);
+  box-shadow:
+    0 2px 8px rgba(15, 23, 42, 0.28),
+    0 0 0 5px color-mix(in srgb, var(--kadr-accent) 22%, transparent);
+}
+
+.kadr-range:active::-moz-range-thumb {
+  transform: scale(1.18);
+  box-shadow:
+    0 3px 10px rgba(15, 23, 42, 0.32),
+    0 0 0 6px color-mix(in srgb, var(--kadr-accent) 28%, transparent);
+}
+
 /* ---------- Smooth Workspace Reveal After Boot Splash ---------- */
 @keyframes kadrEnterDown {
   0% {
@@ -840,6 +922,27 @@ html[data-style="neon"] .kadr-header {
 
 .kadr-launch-main {
   animation: kadrEnterUp 560ms cubic-bezier(0.22, 1, 0.36, 1) 70ms both;
+}
+
+@keyframes kadrTourPulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 3px var(--kadr-accent, #3b82f6),
+      0 0 0 7px color-mix(in srgb, var(--kadr-accent, #3b82f6) 24%, transparent);
+  }
+  50% {
+    box-shadow:
+      0 0 0 4px var(--kadr-accent, #3b82f6),
+      0 0 0 12px color-mix(in srgb, var(--kadr-accent, #3b82f6) 14%, transparent);
+  }
+}
+
+.kadr-tour-highlight {
+  position: relative;
+  z-index: 25;
+  border-radius: 0.75rem;
+  animation: kadrTourPulse 1.5s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

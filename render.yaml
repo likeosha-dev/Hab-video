@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: kadr-videohub
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build && npx esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=server.js
+    startCommand: node server.js
+    healthCheckPath: /api/push/public-key
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT
+        value: mailto:notifications@kadr-app.local

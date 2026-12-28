@@ -174,7 +174,7 @@
         },
         "chunkCount": {
           "type": "number",
-          "description": "Optional count of binary chunks stored in users/{uid}/videos/{videoId}/chunks (0..60) for cross-device playback."
+          "description": "Optional count of binary chunks stored in users/{uid}/videos/{videoId}/chunks (0..220) for cross-device playback up to 100 MB."
         },
         "createdAt": {
           "type": "string",
@@ -620,7 +620,7 @@
         },
         "chunkCount": {
           "type": "number",
-          "description": "Number of encrypted video file chunks (0 for URL videos)."
+          "description": "Number of encrypted video file chunks (0..220, 0 for URL videos, up to 100 MB)."
         },
         "createdAt": {
           "type": "string",

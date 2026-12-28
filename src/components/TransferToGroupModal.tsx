@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   FolderInput,
   KeyRound,
@@ -174,22 +175,28 @@ export function TransferToGroupModal({
     const transferable: VideoItem[] = [];
     const missingLocal: VideoItem[] = [];
     const tooLarge: VideoItem[] = [];
+    let cloudOnlyCount = 0;
 
     for (const v of videos) {
       if (v.sourceType === 'file') {
-        if (storedBlobKeys && !storedBlobKeys.has(v.id)) {
-          missingLocal.push(v);
-          continue;
-        }
         if (typeof v.fileSize === 'number' && v.fileSize > GROUP_MAX_FILE_BYTES) {
           tooLarge.push(v);
           continue;
+        }
+        const hasLocal = storedBlobKeys ? storedBlobKeys.has(v.id) : true;
+        const hasCloud = (v.chunkCount ?? 0) > 0;
+        if (!hasLocal && !hasCloud) {
+          missingLocal.push(v);
+          continue;
+        }
+        if (!hasLocal && hasCloud) {
+          cloudOnlyCount += 1;
         }
       }
       transferable.push(v);
     }
 
-    return { transferable, missingLocal, tooLarge };
+    return { transferable, missingLocal, tooLarge, cloudOnlyCount };
   }, [videos, storedBlobKeys]);
 
   if (!isOpen || videos.length === 0) return null;
@@ -257,7 +264,7 @@ export function TransferToGroupModal({
         onProgress: (info) => setProgress(info),
       });
       if (res.transferredIds.length === 0) {
-        setError('Не удалось перенести выбранные видео. Проверьте файлы и размер (до 25 МБ).');
+        setError('Не удалось перенести выбранные видео. Проверьте файлы и размер (до 100 МБ).');
         return;
       }
       onClose();
@@ -427,16 +434,28 @@ export function TransferToGroupModal({
                 </form>
               )}
 
-              {(videoAnalysis.missingLocal.length > 0 || videoAnalysis.tooLarge.length > 0) && (
+              {(videoAnalysis.cloudOnlyCount > 0 ||
+                videoAnalysis.missingLocal.length > 0 ||
+                videoAnalysis.tooLarge.length > 0) && (
                 <div className="space-y-2 rounded-lg border border-amber-300/80 bg-amber-50/90 p-3 text-xs text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200">
+                  {videoAnalysis.cloudOnlyCount > 0 && (
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        {videoAnalysis.cloudOnlyCount === 1
+                          ? 'Видео не хранится на этом устройстве — оно будет автоматически скачано из вашего облака и зашифровано для группы.'
+                          : `Часть видео (${videoAnalysis.cloudOnlyCount}) будет автоматически скачана из вашего облака и зашифрована для группы.`}
+                      </span>
+                    </div>
+                  )}
                   {videoAnalysis.missingLocal.length > 0 && (
                     <div className="flex items-start gap-2">
                       <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                       <span>
                         {videoAnalysis.missingLocal.length === 1
-                          ? `Локальный файл «${videoAnalysis.missingLocal[0].title}» не найден на этом устройстве.`
-                          : `Не найдено локальных файлов на этом устройстве: ${videoAnalysis.missingLocal.length}.`}{' '}
-                        Перенос возможен только с устройства, где хранится сам файл.
+                          ? `Файл «${videoAnalysis.missingLocal[0].title}» не найден ни на этом устройстве, ни в облаке.`
+                          : `Файлы не найдены ни на этом устройстве, ни в облаке: ${videoAnalysis.missingLocal.length}.`}{' '}
+                        Перенос возможен с устройства, где есть файл, или после синхронизации с облаком.
                       </span>
                     </div>
                   )}
@@ -445,31 +464,47 @@ export function TransferToGroupModal({
                       <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                       <span>
                         {videoAnalysis.tooLarge.length === 1
-                          ? `Видео «${videoAnalysis.tooLarge[0].title}» (${formatFileSize(videoAnalysis.tooLarge[0].fileSize)}) превышает лимит 25 МБ для облака группы.`
-                          : `Превышают лимит 25 МБ для облака группы: ${videoAnalysis.tooLarge.length} видео.`}
+                          ? `Видео «${videoAnalysis.tooLarge[0].title}» (${formatFileSize(videoAnalysis.tooLarge[0].fileSize)}) превышает лимит 100 МБ для облака группы.`
+                          : `Превышают лимит 100 МБ для облака группы: ${videoAnalysis.tooLarge.length} видео.`}
                       </span>
                     </div>
                   )}
                 </div>
               )}
 
-              <label className="kadr-subsurface flex cursor-pointer items-start gap-3 rounded-lg border p-3">
-                <input
-                  type="checkbox"
-                  checked={removeFromPersonal}
-                  disabled={transferring}
-                  onChange={(e) => setRemoveFromPersonal(e.target.checked)}
-                  className="mt-0.5 h-4 w-4 accent-[#1D4ED8] dark:accent-blue-500"
-                />
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold">
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={removeFromPersonal}
+                disabled={transferring}
+                data-no-feedback
+                onClick={() => {
+                  triggerFeedback('toggle');
+                  setRemoveFromPersonal((prev) => !prev);
+                }}
+                className="kadr-subsurface flex w-full cursor-pointer touch-manipulation items-start gap-3 rounded-lg border p-3 text-left transition-colors select-none hover:opacity-95 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-55"
+              >
+                <span
+                  aria-hidden="true"
+                  className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors ${
+                    removeFromPersonal
+                      ? 'kadr-accent-pill border-transparent'
+                      : 'kadr-control'
+                  }`}
+                >
+                  {removeFromPersonal && <Check className="h-3.5 w-3.5 stroke-[2.75]" />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-xs font-semibold">
                     Удалить из личного хаба после переноса
-                  </p>
-                  <p className="kadr-muted-text mt-0.5 text-[11px] text-[#64748B] dark:text-slate-400">
-                    Если снять галочку, видео скопируется в группу и останется у вас.
-                  </p>
-                </div>
-              </label>
+                  </span>
+                  <span className="kadr-muted-text mt-0.5 block text-[11px] text-[#64748B] dark:text-slate-400">
+                    {removeFromPersonal
+                      ? 'Если снять галочку, видео скопируется в группу и останется у вас.'
+                      : 'Галочка снята — видео скопируется в группу и останется у вас.'}
+                  </span>
+                </span>
+              </button>
 
               {progress && (
                 <div className="kadr-subsurface space-y-2 rounded-lg border p-3">

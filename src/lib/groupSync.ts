@@ -65,8 +65,9 @@ import {
   sendWebPushToGroupRecipients,
 } from './notificationsSync';
 
-export const GROUP_MAX_FILE_BYTES = 25 * 1024 * 1024; // 25 MB (~50 encrypted chunks)
+export const GROUP_MAX_FILE_BYTES = 100 * 1024 * 1024; // 100 MB (~205 encrypted chunks)
 export const GROUP_CHUNK_SIZE = 500 * 1024; // 500 KB per encrypted Firestore chunk
+const GROUP_MAX_CHUNKS = 220;
 const ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
 const HANDLE_PATTERN = /^[a-zA-Z0-9._-]{3,40}$/;
 
@@ -862,9 +863,18 @@ export async function deleteEncryptedGroup(
       }
     }
 
+    const ownerMember = members.find((m) => m.role === 'owner');
+    const effectiveOwnerMemberUid =
+      ownerMember?.uid ??
+      (effectiveOwnerUid && isValidDocId(effectiveOwnerUid) ? effectiveOwnerUid : undefined);
+
     const refsToDelete = [
-      ...members.map((m) => doc(db, 'users', m.uid, 'groupRefs', groupId)),
-      ...members.filter((m) => m.role !== 'owner').map((m) => doc(db, 'groups', groupId, 'members', m.uid)),
+      ...members
+        .filter((m) => m.role !== 'owner')
+        .map((m) => doc(db, 'users', m.uid, 'groupRefs', groupId)),
+      ...members
+        .filter((m) => m.role !== 'owner')
+        .map((m) => doc(db, 'groups', groupId, 'members', m.uid)),
     ];
 
     for (let i = 0; i < refsToDelete.length; i += 350) {
@@ -875,10 +885,10 @@ export async function deleteEncryptedGroup(
       await batch.commit();
     }
 
-    const ownerMember = members.find((m) => m.role === 'owner');
     const finalBatch = writeBatch(db);
-    if (ownerMember) {
-      finalBatch.delete(doc(db, 'groups', groupId, 'members', ownerMember.uid));
+    if (effectiveOwnerMemberUid) {
+      finalBatch.delete(doc(db, 'users', effectiveOwnerMemberUid, 'groupRefs', groupId));
+      finalBatch.delete(doc(db, 'groups', groupId, 'members', effectiveOwnerMemberUid));
     }
     finalBatch.delete(doc(db, 'groups', groupId));
     await finalBatch.commit();
@@ -1310,7 +1320,7 @@ export async function uploadEncryptedGroupVideo(params: {
   if (!isValidDocId(groupId) || !isValidDocId(item.id)) return;
 
   if (fileBlob && fileBlob.size > GROUP_MAX_FILE_BYTES) {
-    throw new Error('Для зашифрованного облака группы максимальный размер файла — 25 МБ.');
+    throw new Error('Для зашифрованного облака группы максимальный размер файла — 100 МБ.');
   }
 
   const chunkCount =
@@ -1420,7 +1430,7 @@ export async function updateEncryptedGroupVideoMeta(params: {
   if (!isValidDocId(groupId) || !isValidDocId(item.id)) return;
 
   if (replacementBlob && replacementBlob.size > GROUP_MAX_FILE_BYTES) {
-    throw new Error('Для зашифрованного облака группы максимальный размер файла — 25 МБ.');
+    throw new Error('Для зашифрованного облака группы максимальный размер файла — 100 МБ.');
   }
 
   let chunkCount = item.chunkCount ?? oldChunkCount;
@@ -1569,7 +1579,7 @@ async function deleteGroupVideoChunks(
       collection(db, 'groups', groupId, 'videos', videoId, 'chunks'),
       where('groupId', '==', groupId),
       where('videoId', '==', videoId),
-      limit(60),
+      limit(GROUP_MAX_CHUNKS),
     );
     const snap = await getDocs(q);
     const refs = snap.docs.map((d) => d.ref);
@@ -1640,7 +1650,7 @@ export async function downloadGroupVideoBlob(params: {
       collection(db, 'groups', groupId, 'videos', videoId, 'chunks'),
       where('groupId', '==', groupId),
       where('videoId', '==', videoId),
-      limit(60),
+      limit(GROUP_MAX_CHUNKS),
     );
     snap = await getDocs(q);
   } catch (error) {

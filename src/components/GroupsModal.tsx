@@ -49,7 +49,7 @@ import type {
   VideoItem,
 } from '../types/video';
 import { DEFAULT_MEMBER_PERMISSIONS } from '../types/video';
-import { validateStrongPassword } from '../utils/groupCrypto';
+import { validateStrongPassword, verifyGroupPassword } from '../utils/groupCrypto';
 import { copyToClipboard } from '../utils/videoHelpers';
 import { triggerFeedback } from '../utils/feedback';
 
@@ -147,7 +147,21 @@ export function GroupsModal({
   const [inviteLockedUntil, setInviteLockedUntil] = useState(0);
 
   // Confirm & admin reason actions
+  const [unlockGroupPassword, setUnlockGroupPassword] = useState('');
+  const [showUnlockGroupPwd, setShowUnlockGroupPwd] = useState(false);
+  const [unlockGroupError, setUnlockGroupError] = useState<string | null>(null);
+  const [unlockGroupBusy, setUnlockGroupBusy] = useState(false);
+  const [unlockFailedAttempts, setUnlockFailedAttempts] = useState(0);
+  const [unlockLockedUntil, setUnlockLockedUntil] = useState(0);
+  const [unlockLockTick, setUnlockLockTick] = useState(0);
+
   const [confirmDeleteGroup, setConfirmDeleteGroup] = useState(false);
+  const [deleteGroupPassword, setDeleteGroupPassword] = useState('');
+  const [showDeleteGroupPwd, setShowDeleteGroupPwd] = useState(false);
+  const [deleteGroupError, setDeleteGroupError] = useState<string | null>(null);
+  const [deleteGroupFailedAttempts, setDeleteGroupFailedAttempts] = useState(0);
+  const [deleteGroupLockedUntil, setDeleteGroupLockedUntil] = useState(0);
+  const [deleteLockTick, setDeleteLockTick] = useState(0);
   const [pendingAdminAction, setPendingAdminAction] = useState<{
     kind: 'block' | 'unblock' | 'kick' | 'permissions';
     member: GroupMember;
@@ -158,14 +172,56 @@ export function GroupsModal({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (error) {
+    if (error || deleteGroupError || unlockGroupError) {
       triggerFeedback('error');
     }
-  }, [error]);
+  }, [error, deleteGroupError, unlockGroupError]);
+
+  useEffect(() => {
+    if (unlockLockedUntil <= Date.now()) return;
+    setUnlockLockTick(Date.now());
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      setUnlockLockTick(now);
+      if (now >= unlockLockedUntil) {
+        window.clearInterval(id);
+      }
+    }, 500);
+    return () => window.clearInterval(id);
+  }, [unlockLockedUntil]);
+
+  useEffect(() => {
+    if (deleteGroupLockedUntil <= Date.now()) return;
+    setDeleteLockTick(Date.now());
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      setDeleteLockTick(now);
+      if (now >= deleteGroupLockedUntil) {
+        window.clearInterval(id);
+      }
+    }, 500);
+    return () => window.clearInterval(id);
+  }, [deleteGroupLockedUntil]);
 
   useEffect(() => {
     setInvitePermissions({ ...DEFAULT_MEMBER_PERMISSIONS });
+    setUnlockGroupPassword('');
+    setShowUnlockGroupPwd(false);
+    setUnlockGroupError(null);
+    setConfirmDeleteGroup(false);
+    setDeleteGroupPassword('');
+    setShowDeleteGroupPwd(false);
+    setDeleteGroupError(null);
   }, [activeGroupId]);
+
+  useEffect(() => {
+    if (!activeGroupUnlocked) {
+      setPendingAdminAction(null);
+      setActionReason('');
+      setFoundUser(null);
+      setSearchEmptyMessage(null);
+    }
+  }, [activeGroupUnlocked]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -175,12 +231,25 @@ export function GroupsModal({
       setAcceptingInviteId(null);
       setShowNewPwd(false);
       setShowInvitePwd(false);
+      setUnlockGroupPassword('');
+      setShowUnlockGroupPwd(false);
+      setUnlockGroupError(null);
+      setConfirmDeleteGroup(false);
+      setDeleteGroupPassword('');
+      setShowDeleteGroupPwd(false);
+      setDeleteGroupError(null);
       setPendingAdminAction(null);
       setActionReason('');
       return;
     }
     setError(null);
+    setUnlockGroupPassword('');
+    setShowUnlockGroupPwd(false);
+    setUnlockGroupError(null);
     setConfirmDeleteGroup(false);
+    setDeleteGroupPassword('');
+    setShowDeleteGroupPwd(false);
+    setDeleteGroupError(null);
     setPendingAdminAction(null);
     setActionReason('');
     setFoundUser(null);
@@ -196,8 +265,12 @@ export function GroupsModal({
   if (!isOpen) return null;
 
   const isCreator = Boolean(user && activeGroupHeader && activeGroupHeader.ownerId === user.uid);
-  const canInviteHere = Boolean(isCreator || myPermissions?.canInvite);
+  const canInviteHere = Boolean(activeGroupUnlocked && (isCreator || myPermissions?.canInvite));
   const passwordStrength = validateStrongPassword(newPassword);
+  const unlockGroupLockRemainingSec =
+    unlockLockedUntil > Math.max(unlockLockTick, Date.now())
+      ? Math.ceil((unlockLockedUntil - Math.max(unlockLockTick, Date.now())) / 1000)
+      : 0;
 
   const handleCopyMyHandle = async () => {
     if (!myProfile?.handle) return;
@@ -268,8 +341,64 @@ export function GroupsModal({
     }
   };
 
+  const handleUnlockActiveGroupInModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeGroupId || !activeGroupHeader) return;
+    const now = Date.now();
+    if (unlockLockedUntil > now) {
+      const waitSec = Math.ceil((unlockLockedUntil - now) / 1000);
+      setUnlockGroupError(`Слишком много неверных попыток. Повторите через ${waitSec} сек.`);
+      return;
+    }
+    if (!unlockGroupPassword) {
+      setUnlockGroupError('Введите пароль группы.');
+      return;
+    }
+
+    setUnlockGroupBusy(true);
+    setUnlockGroupError(null);
+    try {
+      const key = await verifyGroupPassword(
+        unlockGroupPassword,
+        activeGroupHeader.kdfSalt,
+        activeGroupHeader.keyCheck,
+        activeGroupId,
+      );
+      if (!key) {
+        const nextAttempts = unlockFailedAttempts + 1;
+        setUnlockFailedAttempts(nextAttempts);
+        if (nextAttempts >= 5) {
+          const delayMs = Math.min(60_000, 15_000 * Math.pow(2, nextAttempts - 5));
+          setUnlockLockedUntil(Date.now() + delayMs);
+          setUnlockLockTick(Date.now());
+          setUnlockGroupError(
+            `Неверный пароль группы. Повторите через ${Math.ceil(delayMs / 1000)} сек.`,
+          );
+        } else {
+          setUnlockGroupError('Неверный пароль группы.');
+        }
+        return;
+      }
+
+      setUnlockFailedAttempts(0);
+      setUnlockLockedUntil(0);
+      setUnlockGroupPassword('');
+      setShowUnlockGroupPwd(false);
+      onUnlockSuccess(activeGroupId, key);
+      onNotify(`Группа «${activeGroupHeader.name}» расшифрована.`);
+    } catch {
+      setUnlockGroupError('Не удалось проверить пароль группы.');
+    } finally {
+      setUnlockGroupBusy(false);
+    }
+  };
+
   const handleSearchAccount = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!activeGroupUnlocked) {
+      setError('Сначала войдите в группу с паролем.');
+      return;
+    }
     setError(null);
     setFoundUser(null);
     setSearchEmptyMessage(null);
@@ -299,6 +428,10 @@ export function GroupsModal({
   };
 
   const handleSendInvite = async () => {
+    if (!activeGroupUnlocked) {
+      setError('Сначала войдите в группу с паролем.');
+      return;
+    }
     if (!user || !myProfile || !activeGroupHeader || !foundUser) return;
     setError(null);
     setSendingInvite(true);
@@ -388,6 +521,10 @@ export function GroupsModal({
   };
 
   const handleCancelInvite = async (inviteId: string) => {
+    if (!activeGroupUnlocked) {
+      setError('Сначала войдите в группу с паролем.');
+      return;
+    }
     setError(null);
     try {
       await cancelGroupInvite(inviteId);
@@ -402,7 +539,7 @@ export function GroupsModal({
     member: GroupMember,
     togglePermKey?: keyof GroupPermissions,
   ) => {
-    if (!isCreator || member.role === 'owner') return;
+    if (!activeGroupUnlocked || !isCreator || member.role === 'owner') return;
     setError(null);
     setActionReason('');
     if (kind === 'permissions') {
@@ -418,7 +555,7 @@ export function GroupsModal({
 
   const handleConfirmAdminAction = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!pendingAdminAction || !activeGroupId || !activeGroupHeader || !user || !isCreator) return;
+    if (!activeGroupUnlocked || !pendingAdminAction || !activeGroupId || !activeGroupHeader || !user || !isCreator) return;
     const { kind, member, draftPermissions } = pendingAdminAction;
     if (member.role === 'owner') return;
 
@@ -500,24 +637,71 @@ export function GroupsModal({
     }
   };
 
-  const handleDeleteGroup = async () => {
-    if (!activeGroupId || !isCreator) return;
+  const deleteGroupLockRemainingSec =
+    deleteGroupLockedUntil > Math.max(deleteLockTick, Date.now())
+      ? Math.ceil((deleteGroupLockedUntil - Math.max(deleteLockTick, Date.now())) / 1000)
+      : 0;
+
+  const handleDeleteGroup = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!activeGroupId || !isCreator || !activeGroupHeader) return;
+
+    const now = Date.now();
+    if (deleteGroupLockedUntil > now) {
+      const waitSec = Math.ceil((deleteGroupLockedUntil - now) / 1000);
+      setDeleteGroupError(`Слишком много неверных попыток. Повторите через ${waitSec} сек.`);
+      return;
+    }
+
+    if (!deleteGroupPassword) {
+      setDeleteGroupError('Введите пароль группы, чтобы подтвердить удаление.');
+      return;
+    }
+
     setBusyAction(true);
     setError(null);
+    setDeleteGroupError(null);
     try {
-      const deletedName = activeGroupHeader?.name ?? 'Группа';
+      const verifiedKey = await verifyGroupPassword(
+        deleteGroupPassword,
+        activeGroupHeader.kdfSalt,
+        activeGroupHeader.keyCheck,
+        activeGroupId,
+      );
+      if (!verifiedKey) {
+        const nextAttempts = deleteGroupFailedAttempts + 1;
+        setDeleteGroupFailedAttempts(nextAttempts);
+        if (nextAttempts >= 5) {
+          const delayMs = Math.min(60_000, 15_000 * Math.pow(2, nextAttempts - 5));
+          const until = Date.now() + delayMs;
+          setDeleteGroupLockedUntil(until);
+          setDeleteLockTick(Date.now());
+          setDeleteGroupError(
+            `Неверный пароль группы. Повторите через ${Math.ceil(delayMs / 1000)} сек.`,
+          );
+        } else {
+          setDeleteGroupError('Неверный пароль группы. Группа не удалена.');
+        }
+        return;
+      }
+
+      setDeleteGroupFailedAttempts(0);
+      setDeleteGroupLockedUntil(0);
+      const deletedName = activeGroupHeader.name ?? 'Группа';
       await deleteEncryptedGroup(
         activeGroupId,
         activeGroupMembers,
         activeGroupVideos,
-        activeGroupHeader?.ownerId,
+        activeGroupHeader.ownerId,
       );
       onLockGroup(activeGroupId);
       onSelectWorkspace(null);
       setConfirmDeleteGroup(false);
+      setDeleteGroupPassword('');
+      setShowDeleteGroupPwd(false);
       onNotify(`Группа «${deletedName}» удалена.`);
     } catch {
-      setError('Не удалось удалить группу.');
+      setDeleteGroupError('Не удалось удалить группу. Попробуйте ещё раз.');
     } finally {
       setBusyAction(false);
     }
@@ -848,7 +1032,7 @@ export function GroupsModal({
                             </span>
                           ) : (
                             <span className="inline-flex items-center gap-1 text-[#B45309] dark:text-amber-400">
-                              <Lock className="h-3 w-3" /> Требуется пароль группы на главном экране
+                              <Lock className="h-3 w-3" /> Заблокирована — введите пароль ниже для доступа
                             </span>
                           )}
                         </p>
@@ -858,30 +1042,30 @@ export function GroupsModal({
                         !confirmDeleteGroup ? (
                           <button
                             type="button"
-                            onClick={() => setConfirmDeleteGroup(true)}
+                            onClick={() => {
+                              setConfirmDeleteGroup(true);
+                              setDeleteGroupPassword('');
+                              setShowDeleteGroupPwd(false);
+                              setDeleteGroupError(null);
+                            }}
                             className="kadr-control inline-flex h-8 items-center gap-1.5 rounded border border-[#FECACA]/80 px-2.5 text-xs font-medium text-[#DC2626] hover:bg-[#FEF2F2] dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950/40"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                             Удалить группу
                           </button>
                         ) : (
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              disabled={busyAction}
-                              onClick={() => void handleDeleteGroup()}
-                              className="h-8 rounded bg-[#DC2626] px-2.5 text-xs font-semibold text-white hover:bg-[#B91C1C] disabled:opacity-60"
-                            >
-                              {busyAction ? 'Удаление...' : 'Точно удалить всё'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteGroup(false)}
-                              className="kadr-control h-8 rounded border px-2.5 text-xs font-medium"
-                            >
-                              Отмена
-                            </button>
-                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmDeleteGroup(false);
+                              setDeleteGroupPassword('');
+                              setShowDeleteGroupPwd(false);
+                              setDeleteGroupError(null);
+                            }}
+                            className="kadr-control h-8 rounded border px-2.5 text-xs font-medium"
+                          >
+                            Отмена
+                          </button>
                         )
                       ) : (
                         <button
@@ -896,12 +1080,143 @@ export function GroupsModal({
                       )}
                     </div>
 
-                    {/* Search & Invite by Кадр ID */}
-                    {canInviteHere && (
-                      <div className="kadr-subsurface rounded-lg border p-3.5">
-                        <p className="text-xs font-semibold text-[#0F172A] dark:text-slate-100">
-                          Найти аккаунт по Кадр ID и пригласить
-                        </p>
+                    {isCreator && confirmDeleteGroup && (
+                      <form
+                        onSubmit={(e) => void handleDeleteGroup(e)}
+                        className="kadr-subsurface space-y-2.5 rounded-lg border border-[#FECACA] bg-[#FEF2F2]/60 p-3.5 dark:border-red-900/70 dark:bg-red-950/25"
+                      >
+                        <div className="flex items-start gap-2">
+                          <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-[#DC2626] dark:text-red-400" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-[#991B1B] dark:text-red-300">
+                              Подтвердите удаление паролем группы
+                            </p>
+                            <p className="mt-0.5 text-[11px] leading-relaxed text-[#7F1D1D]/90 dark:text-red-200/80">
+                              Группа «{activeGroupHeader.name}» и все её видео будут удалены безвозвратно.
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col gap-2 sm:flex-row">
+                          <div className="relative flex-1">
+                            <input
+                              type={showDeleteGroupPwd ? 'text' : 'password'}
+                              value={deleteGroupPassword}
+                              onChange={(e) => {
+                                setDeleteGroupPassword(e.target.value);
+                                if (deleteGroupError) setDeleteGroupError(null);
+                              }}
+                              placeholder="Введите пароль группы..."
+                              autoComplete="off"
+                              autoFocus
+                              className="kadr-control h-9 w-full rounded-md border pr-9 pl-3 text-xs placeholder:text-[#94A3B8] focus:border-[#DC2626] focus:outline-none focus:ring-2 focus:ring-[#DC2626]/15"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowDeleteGroupPwd((prev) => !prev)}
+                              aria-label={showDeleteGroupPwd ? 'Скрыть пароль' : 'Показать пароль'}
+                              className="absolute top-1/2 right-2.5 -translate-y-1/2 text-[#64748B] hover:text-current dark:text-slate-400"
+                            >
+                              {showDeleteGroupPwd ? (
+                                <EyeOff className="h-3.5 w-3.5" />
+                              ) : (
+                                <Eye className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                          </div>
+                          <button
+                            type="submit"
+                            disabled={busyAction || !deleteGroupPassword || deleteGroupLockRemainingSec > 0}
+                            className="h-9 shrink-0 rounded-md bg-[#DC2626] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#B91C1C] disabled:opacity-60"
+                          >
+                            {busyAction
+                              ? 'Проверка и удаление...'
+                              : deleteGroupLockRemainingSec > 0
+                                ? `Подождите ${deleteGroupLockRemainingSec} с`
+                                : 'Удалить навсегда'}
+                          </button>
+                        </div>
+
+                        {deleteGroupError && (
+                          <p className="text-xs font-medium text-[#B91C1C] dark:text-red-300">
+                            {deleteGroupLockRemainingSec > 0
+                              ? `Слишком много неверных попыток. Повторите через ${deleteGroupLockRemainingSec} сек.`
+                              : deleteGroupError}
+                          </p>
+                        )}
+                      </form>
+                    )}
+
+                    {!activeGroupUnlocked ? (
+                      <form
+                        onSubmit={(e) => void handleUnlockActiveGroupInModal(e)}
+                        className="kadr-subsurface space-y-3 rounded-lg border p-4"
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <Lock className="kadr-accent-text mt-0.5 h-4 w-4 shrink-0" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-[#0F172A] dark:text-slate-100">
+                              Добавление и управление участниками закрыто
+                            </p>
+                            <p className="kadr-muted-text mt-0.5 text-[11px] leading-relaxed text-[#64748B] dark:text-slate-400">
+                              Сначала войдите в группу «{activeGroupHeader.name}» с паролем, чтобы приглашать пользователей, менять права или работать с участниками.
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex flex-col gap-2 sm:flex-row">
+                          <div className="relative flex-1">
+                            <input
+                              type={showUnlockGroupPwd ? 'text' : 'password'}
+                              value={unlockGroupPassword}
+                              onChange={(e) => {
+                                setUnlockGroupPassword(e.target.value);
+                                if (unlockGroupError) setUnlockGroupError(null);
+                              }}
+                              placeholder="Пароль группы..."
+                              autoComplete="off"
+                              className="kadr-control h-9 w-full rounded-md border pr-9 pl-3 text-xs placeholder:text-[#94A3B8] focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowUnlockGroupPwd((prev) => !prev)}
+                              aria-label={showUnlockGroupPwd ? 'Скрыть пароль' : 'Показать пароль'}
+                              className="absolute top-1/2 right-2.5 -translate-y-1/2 text-[#64748B] hover:text-current dark:text-slate-400"
+                            >
+                              {showUnlockGroupPwd ? (
+                                <EyeOff className="h-3.5 w-3.5" />
+                              ) : (
+                                <Eye className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                          </div>
+                          <button
+                            type="submit"
+                            disabled={unlockGroupBusy || !unlockGroupPassword || unlockGroupLockRemainingSec > 0}
+                            className="kadr-btn-primary h-9 shrink-0 rounded-md px-3.5 text-xs font-semibold disabled:opacity-60"
+                          >
+                            {unlockGroupBusy
+                              ? 'Проверка...'
+                              : unlockGroupLockRemainingSec > 0
+                                ? `Подождите ${unlockGroupLockRemainingSec} с`
+                                : 'Войти с паролем'}
+                          </button>
+                        </div>
+                        {unlockGroupError && (
+                          <p className="text-xs font-medium text-[#B91C1C] dark:text-red-300">
+                            {unlockGroupLockRemainingSec > 0
+                              ? `Слишком много неверных попыток. Повторите через ${unlockGroupLockRemainingSec} сек.`
+                              : unlockGroupError}
+                          </p>
+                        )}
+                      </form>
+                    ) : (
+                      <>
+                        {/* Search & Invite by Кадр ID */}
+                        {canInviteHere && (
+                          <div className="kadr-subsurface rounded-lg border p-3.5">
+                            <p className="text-xs font-semibold text-[#0F172A] dark:text-slate-100">
+                              Найти аккаунт по Кадр ID и пригласить
+                            </p>
                         <form onSubmit={handleSearchAccount} className="mt-2 flex gap-2">
                           <div className="relative flex-1">
                             <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#94A3B8]" />
@@ -1147,6 +1462,8 @@ export function GroupsModal({
                         );
                       })}
                     </div>
+                      </>
+                    )}
                   </div>
                 )}
               </div>

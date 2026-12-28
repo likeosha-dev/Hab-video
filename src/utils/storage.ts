@@ -50,7 +50,9 @@ export const DEFAULT_SETTINGS: HubSettings = {
   theme: 'light',
   socialNetworks: DEFAULT_SOCIAL_NETWORKS,
   soundEnabled: true,
+  soundVolume: 70,
   hapticsEnabled: true,
+  vibrationStrength: 60,
 };
 
 function normalizePublishedPlatforms(item: VideoItem): PlatformPublishMap {
@@ -313,6 +315,11 @@ function parseThemeMode(value: unknown): ThemeMode {
   return 'light';
 }
 
+function clampFeedbackPercent(value: unknown, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.max(0, Math.min(100, Math.round(value)));
+}
+
 export function loadSettings(): HubSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
@@ -330,7 +337,12 @@ export function loadSettings(): HubSettings {
           ? normalizeSocialNetworks(parsed.socialNetworks)
           : DEFAULT_SOCIAL_NETWORKS,
       soundEnabled: typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : true,
+      soundVolume: clampFeedbackPercent(parsed.soundVolume, DEFAULT_SETTINGS.soundVolume),
       hapticsEnabled: typeof parsed.hapticsEnabled === 'boolean' ? parsed.hapticsEnabled : true,
+      vibrationStrength: clampFeedbackPercent(
+        parsed.vibrationStrength,
+        DEFAULT_SETTINGS.vibrationStrength,
+      ),
     };
   } catch {
     return DEFAULT_SETTINGS;
