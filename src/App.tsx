@@ -38,14 +38,6 @@ import {
 import { ConfirmDeleteModal } from './components/ConfirmDeleteModal';
 import { CustomizationModal } from './components/CustomizationModal';
 import { GroupsModal } from './components/GroupsModal';
-import { StandaloneWidgetView } from './components/StandaloneWidgetView';
-import {
-  buildHomeWidgetUrl,
-  parseHomeWidgetKind,
-  parseHomeWidgetSize,
-  type HomeWidgetKind,
-  type HomeWidgetSize,
-} from './types/widgets';
 import { LaunchSplash, type SplashPhase } from './components/LaunchSplash';
 import { NotificationPermissionModal } from './components/NotificationPermissionModal';
 import { NotificationsModal } from './components/NotificationsModal';
@@ -82,16 +74,6 @@ import {
   updateCloudVideosStatusBatch,
   uploadPersonalVideoChunks,
 } from './lib/firestoreSync';
-import {
-  createOrRotateWidgetFeed,
-  disableWidgetFeed,
-  loadMyWidgetConfig,
-  serializeWidgetSnapshot,
-  updateWidgetFeedSnapshot,
-  updateWidgetFeedTitlePref,
-  type PrivateWidgetConfig,
-  type WidgetFeedSnapshot,
-} from './lib/widgetFeedSync';
 import {
   deleteGroupVideo,
   deriveUpdatedGroupPublishState,
@@ -540,19 +522,6 @@ export default function App() {
   const [customBgPhoto, setCustomBgPhoto] = useState<string | null>(() =>
     loadCustomBackgroundPhoto(),
   );
-  const [standaloneWidget, setStandaloneWidget] = useState<{
-    kind: HomeWidgetKind;
-    size: HomeWidgetSize;
-  } | null>(() => {
-    if (typeof window === 'undefined') return null;
-    const params = new URLSearchParams(window.location.search);
-    const kind = parseHomeWidgetKind(params.get('widget'));
-    if (!kind) return null;
-    return {
-      kind,
-      size: parseHomeWidgetSize(params.get('size'), 'md'),
-    };
-  });
 
   const [activeTab, setActiveTab] = useState<HubTab>('unpublished');
   const [searchQuery, setSearchQuery] = useState('');
@@ -613,12 +582,6 @@ export default function App() {
   const seenNotifIdsRef = useRef<Set<string>>(new Set());
   const notifInitialSnapshotDoneRef = useRef(false);
   const notifPromptAutoShownRef = useRef(false);
-
-  const [kwgtConfig, setKwgtConfig] = useState<PrivateWidgetConfig | null>(null);
-  const [kwgtLoading, setKwgtLoading] = useState(false);
-  const [kwgtBusy, setKwgtBusy] = useState(false);
-  const [kwgtError, setKwgtError] = useState<string | null>(null);
-  const lastPushedKwgtSigRef = useRef<string>('');
 
   const [toast, setToast] = useState<string | null>(null);
   const [tutorialOpen, setTutorialOpen] = useState(false);
@@ -1743,256 +1706,6 @@ export default function App() {
       history: publishedHistory.length,
     };
   }, [stats, recentOpened.length, publishedHistory.length]);
-
-  const kwgtSnapshot = useMemo((): WidgetFeedSnapshot => {
-    let published = 0;
-    let unpublished = 0;
-    let totalBytes = 0;
-    let totalDurationSec = 0;
-    let queueBytes = 0;
-    let queueDurationSec = 0;
-    let addedToday = 0;
-    let addedWeek = 0;
-    let publishedWeek = 0;
-    let latestVideo: VideoItem | null = null;
-    let latestMs = -1;
-    let nextUpVideo: VideoItem | null = null;
-    let nextUpMs = Infinity;
-
-    const nowMs = Date.now();
-    const dayStart = new Date();
-    dayStart.setHours(0, 0, 0, 0);
-    const todayStartMs = dayStart.getTime();
-    const weekAgoMs = nowMs - 7 * 24 * 60 * 60 * 1000;
-
-    const platformCounts: Record<string, number> = {};
-    for (const net of activeNetworks) {
-      platformCounts[net.id] = 0;
-    }
-
-    for (const v of personalVideos) {
-      const isPub = v.status === 'published';
-      if (isPub) published += 1;
-      else unpublished += 1;
-
-      const bytes = v.fileSize && Number.isFinite(v.fileSize) && v.fileSize > 0 ? v.fileSize : 0;
-      const dur = v.durationSec && Number.isFinite(v.durationSec) && v.durationSec > 0 ? v.durationSec : 0;
-      totalBytes += bytes;
-      totalDurationSec += dur;
-      if (!isPub) {
-        queueBytes += bytes;
-        queueDurationSec += dur;
-      }
-
-      const createdMs = new Date(v.addedAt).getTime();
-      if (Number.isFinite(createdMs)) {
-        if (createdMs >= todayStartMs) addedToday += 1;
-        if (createdMs >= weekAgoMs) addedWeek += 1;
-        if (createdMs > latestMs) {
-          latestMs = createdMs;
-          latestVideo = v;
-        }
-        if (!isPub && createdMs < nextUpMs) {
-          nextUpMs = createdMs;
-          nextUpVideo = v;
-        }
-      }
-
-      if (v.publishedAt) {
-        const pubMs = new Date(v.publishedAt).getTime();
-        if (Number.isFinite(pubMs) && pubMs >= weekAgoMs) {
-          publishedWeek += 1;
-        }
-      }
-
-      const pubMap = getPublishedPlatforms(v);
-      for (const net of activeNetworks) {
-        if (pubMap[net.id]) {
-          platformCounts[net.id] = (platformCounts[net.id] ?? 0) + 1;
-        }
-      }
-    }
-
-    let topPlatformLabel = '';
-    let topPlatformCount = 0;
-    const summaryParts: string[] = [];
-    for (const net of activeNetworks) {
-      const cnt = platformCounts[net.id] ?? 0;
-      summaryParts.push(`${net.shortLabel}: ${cnt}`);
-      if (cnt > topPlatformCount) {
-        topPlatformCount = cnt;
-        topPlatformLabel = net.label;
-      }
-    }
-    const platformsSummary = summaryParts.join(' · ').slice(0, 140);
-
-    const ownerGroupsCount = groupRefs.filter((r) => r.role === 'owner').length;
-    const latestStatusLabel = latestVideo
-      ? latestVideo.status === 'published'
-        ? 'Выложено'
-        : 'В очереди'
-      : '';
-
-    return {
-      totalVideos: personalVideos.length,
-      publishedVideos: published,
-      unpublishedVideos: unpublished,
-      archivedVideos: publishedHistory.length,
-      addedTodayCount: addedToday,
-      addedWeekCount: addedWeek,
-      publishedWeekCount: publishedWeek,
-      recentOpenedCount: recentOpened.length,
-      groupsCount: groupRefs.length,
-      ownerGroupsCount,
-      invitesCount: incomingInvites.length,
-      totalSizeLabel: totalBytes > 0 ? formatFileSize(totalBytes) : '0 КБ',
-      totalDurationLabel: totalDurationSec > 0 ? formatDuration(totalDurationSec) : '0:00',
-      queueSizeLabel: queueBytes > 0 ? formatFileSize(queueBytes) : '0 КБ',
-      queueDurationLabel: queueDurationSec > 0 ? formatDuration(queueDurationSec) : '0:00',
-      topPlatformLabel,
-      topPlatformCount,
-      platformsSummary,
-      latestTitle: latestVideo?.title ?? '',
-      latestStatusLabel,
-      nextUpTitle: nextUpVideo?.title ?? '',
-    };
-  }, [
-    personalVideos,
-    publishedHistory.length,
-    recentOpened.length,
-    activeNetworks,
-    groupRefs,
-    incomingInvites.length,
-  ]);
-
-  // Load owner's private KWGT widget feed config when authenticated
-  useEffect(() => {
-    if (!user || !authReady || !profileReady) {
-      setKwgtConfig(null);
-      setKwgtError(null);
-      setKwgtLoading(false);
-      lastPushedKwgtSigRef.current = '';
-      return;
-    }
-    let cancelled = false;
-    setKwgtLoading(true);
-    loadMyWidgetConfig(user.uid)
-      .then((cfg) => {
-        if (cancelled) return;
-        setKwgtConfig(cfg);
-        setKwgtError(null);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setKwgtError('Не удалось загрузить настройки ссылки.');
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setKwgtLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [user, authReady, profileReady]);
-
-  // Push debounced summary-only updates whenever personal hub stats change
-  useEffect(() => {
-    if (
-      !user ||
-      !authReady ||
-      !profileReady ||
-      !isCloudActive ||
-      !cloudSynced ||
-      !kwgtConfig ||
-      kwgtBusy
-    ) {
-      return;
-    }
-    const sig = `${kwgtConfig.token}|${serializeWidgetSnapshot(kwgtSnapshot, kwgtConfig.includeLatestTitle)}`;
-    if (sig === lastPushedKwgtSigRef.current) return;
-
-    const timer = window.setTimeout(() => {
-      lastPushedKwgtSigRef.current = sig;
-      updateWidgetFeedSnapshot(user.uid, kwgtConfig.token, kwgtSnapshot, kwgtConfig.includeLatestTitle).catch(
-        () => {
-          lastPushedKwgtSigRef.current = '';
-        },
-      );
-    }, 2500);
-
-    return () => window.clearTimeout(timer);
-  }, [user, authReady, profileReady, isCloudActive, cloudSynced, kwgtConfig, kwgtSnapshot, kwgtBusy]);
-
-  const handleKwgtEnable = useCallback(async () => {
-    if (!user || !authReady || !profileReady) return;
-    setKwgtBusy(true);
-    setKwgtError(null);
-    try {
-      const cfg = await createOrRotateWidgetFeed(user.uid, kwgtConfig?.token ?? null, kwgtSnapshot, false);
-      setKwgtConfig(cfg);
-      lastPushedKwgtSigRef.current = `${cfg.token}|${serializeWidgetSnapshot(kwgtSnapshot, cfg.includeLatestTitle)}`;
-      showToast('Ссылка для KWGT создана.', 'success');
-    } catch {
-      setKwgtError('Не удалось создать ссылку. Попробуйте ещё раз.');
-    } finally {
-      setKwgtBusy(false);
-    }
-  }, [user, authReady, profileReady, kwgtConfig, kwgtSnapshot, showToast]);
-
-  const handleKwgtRotate = useCallback(async () => {
-    if (!user || !authReady || !profileReady || !kwgtConfig) return;
-    setKwgtBusy(true);
-    setKwgtError(null);
-    try {
-      const cfg = await createOrRotateWidgetFeed(
-        user.uid,
-        kwgtConfig.token,
-        kwgtSnapshot,
-        kwgtConfig.includeLatestTitle,
-      );
-      setKwgtConfig(cfg);
-      lastPushedKwgtSigRef.current = `${cfg.token}|${serializeWidgetSnapshot(kwgtSnapshot, cfg.includeLatestTitle)}`;
-      showToast('Ссылка обновлена. Старый адрес больше не работает.', 'success');
-    } catch {
-      setKwgtError('Не удалось обновить ссылку.');
-    } finally {
-      setKwgtBusy(false);
-    }
-  }, [user, authReady, profileReady, kwgtConfig, kwgtSnapshot, showToast]);
-
-  const handleKwgtDisable = useCallback(async () => {
-    if (!user || !authReady || !profileReady || !kwgtConfig) return;
-    setKwgtBusy(true);
-    setKwgtError(null);
-    try {
-      await disableWidgetFeed(user.uid, kwgtConfig.token);
-      setKwgtConfig(null);
-      lastPushedKwgtSigRef.current = '';
-      showToast('Ссылка для KWGT отключена.', 'info');
-    } catch {
-      setKwgtError('Не удалось отключить ссылку.');
-    } finally {
-      setKwgtBusy(false);
-    }
-  }, [user, authReady, profileReady, kwgtConfig, showToast]);
-
-  const handleKwgtToggleTitle = useCallback(
-    async (include: boolean) => {
-      if (!user || !authReady || !profileReady || !kwgtConfig) return;
-      setKwgtBusy(true);
-      setKwgtError(null);
-      try {
-        await updateWidgetFeedTitlePref(user.uid, kwgtConfig.token, include, kwgtSnapshot);
-        setKwgtConfig((cur) => (cur ? { ...cur, includeLatestTitle: include } : cur));
-        lastPushedKwgtSigRef.current = `${kwgtConfig.token}|${serializeWidgetSnapshot(kwgtSnapshot, include)}`;
-      } catch {
-        setKwgtError('Не удалось сохранить настройку приватности.');
-      } finally {
-        setKwgtBusy(false);
-      }
-    },
-    [user, authReady, profileReady, kwgtConfig, kwgtSnapshot],
-  );
 
   const visibleNavTabs = useMemo(() => {
     const ordered = customization.tabOrder
@@ -4144,44 +3857,6 @@ export default function App() {
     return true;
   };
 
-  if (standaloneWidget) {
-    return (
-      <StandaloneWidgetView
-        kind={standaloneWidget.kind}
-        size={standaloneWidget.size}
-        videos={videos}
-        networks={activeNetworks}
-        networkPublishedCounts={networkPublishedCounts}
-        recentOpened={recentOpened}
-        publishedHistory={isGroupMode ? [] : publishedHistory}
-        groupRefs={groupRefs}
-        groupKeys={groupKeys}
-        incomingInvites={incomingInvites}
-        isGroupMode={isGroupMode}
-        isGroupLocked={isGroupLocked}
-        activeGroupHeader={activeGroupHeader}
-        activeGroupMembersCount={activeGroupMembers.length}
-        isCloudActive={isCloudActive}
-        onChangeWidget={(kind, size) => {
-          setStandaloneWidget({ kind, size });
-          try {
-            window.history.replaceState(null, '', buildHomeWidgetUrl(kind, size));
-          } catch {
-            // Ignore history restrictions
-          }
-        }}
-        onOpenApp={() => {
-          setStandaloneWidget(null);
-          try {
-            window.history.replaceState(null, '', '/');
-          } catch {
-            // Ignore history restrictions
-          }
-        }}
-      />
-    );
-  }
-
   return (
     <div className="kadr-shell relative min-h-screen transition-colors duration-200">
       {isCustomPhotoActive && customBgPhoto && (
@@ -4806,15 +4481,6 @@ export default function App() {
         tutorialTotalSteps={TUTORIAL_STEPS.length}
         onStartTutorial={handleStartTutorial}
         onOpenNotificationPrompt={handleOpenNotificationPromptFromSettings}
-        kwgtConfig={kwgtConfig}
-        kwgtSnapshot={kwgtSnapshot}
-        kwgtLoading={kwgtLoading}
-        kwgtBusy={kwgtBusy}
-        kwgtError={kwgtError}
-        onKwgtEnable={handleKwgtEnable}
-        onKwgtRotate={handleKwgtRotate}
-        onKwgtDisable={handleKwgtDisable}
-        onKwgtToggleTitle={handleKwgtToggleTitle}
         onClose={() => setOwnerModal((prev) => ({ ...prev, open: false }))}
         onSaveSettings={(next) => {
           setSettings(next);
