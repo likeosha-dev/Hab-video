@@ -61,6 +61,52 @@ export function formatFileSize(bytes?: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} ГБ`;
 }
 
+const VIDEO_EXT_MIME_MAP: Record<string, string> = {
+  mp4: 'video/mp4',
+  m4v: 'video/mp4',
+  mov: 'video/quicktime',
+  qt: 'video/quicktime',
+  webm: 'video/webm',
+  mkv: 'video/x-matroska',
+  ogv: 'video/ogg',
+  ogg: 'video/ogg',
+  '3gp': 'video/3gpp',
+  '3g2': 'video/3gpp2',
+  avi: 'video/x-msvideo',
+  ts: 'video/mp2t',
+  mts: 'video/mp2t',
+};
+
+export function inferVideoMimeType(fileName?: string, rawMime?: string): string {
+  const cleaned = typeof rawMime === 'string' ? rawMime.split(';')[0].trim().toLowerCase() : '';
+  if (cleaned.startsWith('video/') && cleaned !== 'video/*') {
+    return cleaned;
+  }
+  if (typeof fileName === 'string') {
+    const ext = fileName.trim().toLowerCase().split('.').pop() ?? '';
+    if (ext && VIDEO_EXT_MIME_MAP[ext]) {
+      return VIDEO_EXT_MIME_MAP[ext];
+    }
+  }
+  return 'video/mp4';
+}
+
+export function isVideoFileLike(file: Pick<File, 'name' | 'type'>): boolean {
+  if (file.type && file.type.toLowerCase().startsWith('video/')) return true;
+  const ext = file.name.trim().toLowerCase().split('.').pop() ?? '';
+  return Boolean(ext && VIDEO_EXT_MIME_MAP[ext]);
+}
+
+export function normalizePlayableVideoBlob(
+  blob: Blob,
+  fileName?: string,
+  mimeType?: string,
+): Blob {
+  const targetMime = inferVideoMimeType(fileName, mimeType || blob.type);
+  if (blob.type === targetMime) return blob;
+  return new Blob([blob], { type: targetMime });
+}
+
 export function toDateTimeLocalValue(iso: string | null | undefined): string {
   if (!iso) return '';
   const d = new Date(iso);

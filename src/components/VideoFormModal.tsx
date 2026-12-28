@@ -22,7 +22,9 @@ import {
   fromDateTimeLocalValue,
   generateId,
   getPublishedPlatforms,
+  inferVideoMimeType,
   isSafeHttpUrl,
+  isVideoFileLike,
   toDateTimeLocalValue,
 } from '../utils/videoHelpers';
 import { GROUP_MAX_FILE_BYTES } from '../lib/groupSync';
@@ -255,7 +257,7 @@ export function VideoFormModal({
     if (!fileList || fileList.length === 0) return;
 
     const incoming = Array.from(fileList);
-    const validVideos = incoming.filter((f) => f.type.startsWith('video/'));
+    const validVideos = incoming.filter((f) => isVideoFileLike(f));
 
     if (validVideos.length === 0) {
       setError('Пожалуйста, выберите видеофайлы (MP4, WebM, MOV и т. п.).');
@@ -384,7 +386,7 @@ export function VideoFormModal({
           const entry = selectedFiles[i];
           setSaveProgress({ current: i + 1, total: selectedFiles.length });
           if (!isGroupMode) {
-            await saveVideoBlob(entry.id, entry.file);
+            await saveVideoBlob(entry.id, entry.file, entry.file.name);
           }
           const meta = await extractVideoMetadata(entry.file);
           const contentHash =
@@ -396,6 +398,7 @@ export function VideoFormModal({
             }
           }
           const derived = deriveStatusFromPlatforms(initialMap);
+          const resolvedMime = inferVideoMimeType(entry.file.name, entry.file.type);
           const videoItem: VideoItem = {
             id: entry.id,
             title: (entry.title.trim() || titleFromFileName(entry.file.name)).slice(0, 140),
@@ -403,7 +406,7 @@ export function VideoFormModal({
             sourceType: 'file',
             fileName: entry.file.name,
             fileSize: entry.file.size,
-            mimeType: entry.file.type,
+            mimeType: resolvedMime,
             durationSec: meta.durationSec,
             contentHash,
             thumbnailDataUrl: meta.thumbnailDataUrl,
@@ -488,7 +491,7 @@ export function VideoFormModal({
 
       if (sourceType === 'file' && singleFile) {
         if (!isGroupMode) {
-          await saveVideoBlob(id, singleFile);
+          await saveVideoBlob(id, singleFile, singleFile.name);
         }
         const meta = await extractVideoMetadata(singleFile);
         contentHash =
@@ -498,7 +501,7 @@ export function VideoFormModal({
         thumbnailDataUrl = meta.thumbnailDataUrl;
         fileName = singleFile.name;
         fileSize = singleFile.size;
-        mimeType = singleFile.type;
+        mimeType = inferVideoMimeType(singleFile.name, singleFile.type);
       }
 
       if (sourceType === 'url' && editingVideo?.videoUrl !== videoUrl.trim()) {
@@ -648,7 +651,7 @@ export function VideoFormModal({
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="video/*"
+                  accept="video/*,.mp4,.mov,.m4v,.webm,.mkv,.avi,.3gp"
                   multiple={!editingVideo}
                   className="hidden"
                   onChange={(e) => {

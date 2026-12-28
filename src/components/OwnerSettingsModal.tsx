@@ -5,9 +5,7 @@ import {
   Check,
   Cloud,
   Copy,
-  ExternalLink,
   GraduationCap,
-  LayoutGrid,
   Link2,
   Lock,
   LogIn,
@@ -30,18 +28,21 @@ import {
 import { useFirebase } from '../contexts/FirebaseContext';
 import type { HubSettings, SocialNetwork, ThemeMode } from '../types/video';
 import { MAX_SOCIAL_NETWORKS, PRESET_SOCIAL_NETWORKS } from '../types/video';
-import type { HomeWidgetKind, HomeWidgetSize } from '../types/widgets';
-import {
-  buildHomeWidgetUrl,
-  HOME_WIDGET_LIST,
-  HOME_WIDGET_META,
-  HOME_WIDGET_SIZE_LABELS,
-} from '../types/widgets';
 import type { BrowserNotificationPermission } from '../utils/notifications';
 import { hashPin, isLegacyPinHash, verifyPin } from '../utils/storage';
 import { deriveShortLabel, sanitizeNetworkId } from '../utils/videoHelpers';
 import { isHapticsSupported, triggerFeedback } from '../utils/feedback';
-import { buildWidgetFeedUrl, type PrivateWidgetConfig } from '../lib/widgetFeedSync';
+import {
+  buildWidgetFeedUrl,
+  KWGT_WIDGET_LIST,
+  KWGT_WIDGET_SPECS,
+  type KwgtPreviewStyle,
+  type KwgtWidgetKind,
+  type KwgtWidgetSize,
+  type PrivateWidgetConfig,
+  type WidgetFeedSnapshot,
+} from '../lib/widgetFeedSync';
+import { KwgtWidgetPreview } from './KwgtWidgetPreview';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface OwnerSettingsModalProps {
@@ -63,6 +64,7 @@ interface OwnerSettingsModalProps {
   tutorialTotalSteps?: number;
   onStartTutorial?: (startStep?: number) => void;
   kwgtConfig?: PrivateWidgetConfig | null;
+  kwgtSnapshot?: WidgetFeedSnapshot | null;
   kwgtLoading?: boolean;
   kwgtBusy?: boolean;
   kwgtError?: string | null;
@@ -84,6 +86,12 @@ const FEEDBACK_PRESETS = [
   { value: 80, label: '80%' },
   { value: 100, label: '100%' },
 ] as const;
+
+const KWGT_SIZE_LABELS: Record<KwgtWidgetSize, { short: string; label: string }> = {
+  sm: { short: 'S', label: 'Компактный (2×2)' },
+  md: { short: 'M', label: 'Средний (4×2)' },
+  lg: { short: 'L', label: 'Подробный (4×3)' },
+};
 
 function getVibrationLevelLabel(value: number): string {
   if (value <= 0) return 'Выключена';
@@ -116,6 +124,7 @@ export function OwnerSettingsModal({
   tutorialTotalSteps = 10,
   onStartTutorial,
   kwgtConfig = null,
+  kwgtSnapshot = null,
   kwgtLoading = false,
   kwgtBusy = false,
   kwgtError = null,
@@ -133,9 +142,10 @@ export function OwnerSettingsModal({
   const [failedAttempts, setFailedAttempts] = useState(0);
   const [pinLockedUntil, setPinLockedUntil] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [widgetSize, setWidgetSize] = useState<HomeWidgetSize>('md');
-  const [copiedWidget, setCopiedWidget] = useState<HomeWidgetKind | null>(null);
-  const [copiedKwgt, setCopiedKwgt] = useState<'url' | 'formula' | null>(null);
+  const [kwgtKind, setKwgtKind] = useState<KwgtWidgetKind>('hub_dashboard');
+  const [kwgtSize, setKwgtSize] = useState<KwgtWidgetSize>('md');
+  const [kwgtStyle, setKwgtStyle] = useState<KwgtPreviewStyle>('dark');
+  const [copiedKwgt, setCopiedKwgt] = useState<string | null>(null);
   const lastHapticPreviewAt = useRef(0);
   const lastSoundPreviewAt = useRef(0);
 
@@ -916,119 +926,167 @@ export function OwnerSettingsModal({
                 <PWAInstallButton variant="settings" />
               </div>
 
-              {/* Standalone Home-Screen Widgets */}
-              <div className="kadr-divider border-t pt-4">
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5 text-xs font-medium text-[#475569] dark:text-slate-300">
-                    <LayoutGrid className="kadr-accent-text h-3.5 w-3.5" />
-                    Виджеты на экран
+              {/* Desktop Widgets (KWGT) */}
+              {onKwgtEnable && (
+                <div className="kadr-divider border-t pt-4">
+                  <span className="mb-2 flex items-center gap-1.5 text-xs font-medium text-[#475569] dark:text-slate-300">
+                    <Link2 className="kadr-accent-text h-3.5 w-3.5" />
+                    Виджеты на рабочий стол (KWGT)
                   </span>
-                  <div className="kadr-segmented inline-flex rounded-md border p-0.5">
-                    {(['sm', 'md', 'lg'] as HomeWidgetSize[]).map((sz) => (
-                      <button
-                        key={sz}
-                        type="button"
-                        onClick={() => setWidgetSize(sz)}
-                        title={HOME_WIDGET_SIZE_LABELS[sz].label}
-                        className={`h-6 w-7 rounded text-[10px] font-bold transition-colors ${
-                          widgetSize === sz
-                            ? 'kadr-segmented-active'
-                            : 'kadr-muted-text'
-                        }`}
-                      >
-                        {HOME_WIDGET_SIZE_LABELS[sz].short}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="kadr-subsurface space-y-2 rounded-xl border p-3">
-                  <p className="kadr-muted-text text-[11px] leading-snug text-[#64748B] dark:text-slate-400">
-                    Откройте любой виджет отдельно и добавьте его на главный экран через меню браузера (или зажмите иконку приложения «Кадр»).
-                  </p>
-                  <div className="space-y-1.5">
-                    {HOME_WIDGET_LIST.map((kind) => {
-                      const meta = HOME_WIDGET_META[kind];
-                      const url = buildHomeWidgetUrl(kind, widgetSize);
-                      const isCopied = copiedWidget === kind;
-                      return (
-                        <div
-                          key={kind}
-                          className="kadr-divider flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2"
-                        >
-                          <div className="min-w-0">
-                            <p className="truncate text-xs font-semibold text-[#0F172A] dark:text-slate-100">
-                              {meta.label}
-                            </p>
-                            <p className="kadr-muted-text truncate text-[10px] text-[#64748B] dark:text-slate-400">
-                              {meta.description}
-                            </p>
-                          </div>
-                          <div className="flex shrink-0 items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                try {
-                                  await navigator.clipboard.writeText(`${window.location.origin}${url}`);
-                                  setCopiedWidget(kind);
-                                  setTimeout(() => setCopiedWidget((cur) => (cur === kind ? null : cur)), 1600);
-                                } catch {
-                                  // Ignore clipboard errors
-                                }
-                              }}
-                              aria-label={`Скопировать ссылку на виджет «${meta.label}»`}
-                              className="kadr-control inline-flex h-7 w-7 items-center justify-center rounded-md border"
-                            >
-                              {isCopied ? (
-                                <Check className="h-3.5 w-3.5 text-[#15803D]" />
-                              ) : (
-                                <Copy className="h-3.5 w-3.5" />
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                window.location.assign(url);
-                              }}
-                              className="kadr-control inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-semibold"
-                            >
-                              <ExternalLink className="h-3 w-3" />
-                              Открыть
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
 
-                {/* Live Android Home-Screen Widget Feed (KWGT) */}
-                {onKwgtEnable && (() => {
-                  const feedUrl = kwgtConfig ? buildWidgetFeedUrl(kwgtConfig.token) : '';
-                  const formulaSnippet = feedUrl ? `$wg("${feedUrl}", json, .total)$` : '';
-                  const isPreviewHost =
-                    typeof window !== 'undefined' &&
-                    (window.location.hostname.includes('ais-dev-') ||
-                      window.location.hostname === 'localhost' ||
-                      window.location.hostname === '127.0.0.1');
+                  {(() => {
+                    const spec = KWGT_WIDGET_SPECS[kwgtKind];
+                    const feedUrl = kwgtConfig ? buildWidgetFeedUrl(kwgtConfig.token, kwgtKind) : '';
+                    const formulaSnippet = feedUrl ? spec.buildFormula(feedUrl, kwgtSize) : '';
+                    const previewSnapshot: WidgetFeedSnapshot = kwgtSnapshot ?? {
+                      totalVideos: 0,
+                      publishedVideos: 0,
+                      unpublishedVideos: 0,
+                      archivedVideos: 0,
+                      addedTodayCount: 0,
+                      addedWeekCount: 0,
+                      publishedWeekCount: 0,
+                      recentOpenedCount: 0,
+                      groupsCount: 0,
+                      ownerGroupsCount: 0,
+                      invitesCount: 0,
+                      totalSizeLabel: '0 КБ',
+                      totalDurationLabel: '0:00',
+                      queueSizeLabel: '0 КБ',
+                      queueDurationLabel: '0:00',
+                      topPlatformLabel: '',
+                      topPlatformCount: 0,
+                      platformsSummary: '',
+                      latestTitle: '',
+                      latestStatusLabel: '',
+                      nextUpTitle: '',
+                    };
+                    const isPreviewHost =
+                      typeof window !== 'undefined' &&
+                      (window.location.hostname.includes('ais-dev-') ||
+                        window.location.hostname === 'localhost' ||
+                        window.location.hostname === '127.0.0.1');
 
-                  return (
-                    <div className="kadr-subsurface mt-3 space-y-2.5 rounded-xl border p-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="flex items-center gap-1.5 text-xs font-semibold text-[#0F172A] dark:text-slate-100">
-                            <Link2 className="kadr-accent-text h-3.5 w-3.5 shrink-0" />
-                            Живой виджет для KWGT (Android)
-                          </p>
-                          <p className="kadr-muted-text mt-0.5 text-[11px] leading-snug text-[#64748B] dark:text-slate-400">
-                            Личная ссылка с цифрами вашего хаба для настоящего виджета прямо поверх обоев.
+                    const copyKwgtText = async (text: string, key: string) => {
+                      try {
+                        await navigator.clipboard.writeText(text);
+                        setCopiedKwgt(key);
+                        setTimeout(() => setCopiedKwgt((cur) => (cur === key ? null : cur)), 1600);
+                      } catch {
+                        // Ignore clipboard errors
+                      }
+                    };
+
+                    return (
+                      <div className="kadr-subsurface space-y-3 rounded-xl border p-3">
+                        <p className="kadr-muted-text text-[11px] leading-snug text-[#64748B] dark:text-slate-400">
+                          Выберите один из 8 виджетов, оцените предпросмотр на экране и скопируйте специальную ссылку с готовой формулой для KWGT.
+                        </p>
+
+                        {/* 8-Widget selector */}
+                        <div className="space-y-1.5">
+                          <span className="kadr-muted-text block text-[10px] font-medium uppercase tracking-wide text-[#64748B] dark:text-slate-400">
+                            Выбор виджета (8 вариантов)
+                          </span>
+                          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                            {KWGT_WIDGET_LIST.map((wk) => {
+                              const active = kwgtKind === wk;
+                              return (
+                                <button
+                                  key={wk}
+                                  type="button"
+                                  onClick={() => {
+                                    triggerFeedback('toggle');
+                                    setKwgtKind(wk);
+                                  }}
+                                  className={`rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition-colors ${
+                                    active
+                                      ? 'kadr-btn-primary border-transparent'
+                                      : 'kadr-control'
+                                  }`}
+                                >
+                                  {KWGT_WIDGET_SPECS[wk].shortLabel}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <p className="kadr-muted-text text-[10px] leading-snug text-[#64748B] dark:text-slate-400">
+                            <span className="font-semibold text-[#0F172A] dark:text-slate-200">
+                              {spec.label}:
+                            </span>{' '}
+                            {spec.description}.
                           </p>
                         </div>
+
+                        {/* Size & preview style controls */}
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="kadr-segmented inline-flex rounded-md border p-0.5">
+                            {(['sm', 'md', 'lg'] as KwgtWidgetSize[]).map((sz) => (
+                              <button
+                                key={sz}
+                                type="button"
+                                onClick={() => {
+                                  triggerFeedback('toggle');
+                                  setKwgtSize(sz);
+                                }}
+                                title={KWGT_SIZE_LABELS[sz].label}
+                                className={`h-6 rounded px-2 text-[10px] font-bold transition-colors ${
+                                  kwgtSize === sz ? 'kadr-segmented-active' : 'kadr-muted-text'
+                                }`}
+                              >
+                                {KWGT_SIZE_LABELS[sz].short}
+                              </button>
+                            ))}
+                          </div>
+
+                          <div className="kadr-segmented inline-flex rounded-md border p-0.5">
+                            {(
+                              [
+                                { id: 'dark', label: 'Тёмный' },
+                                { id: 'light', label: 'Светлый' },
+                                { id: 'glass', label: 'Стекло' },
+                              ] as { id: KwgtPreviewStyle; label: string }[]
+                            ).map((st) => (
+                              <button
+                                key={st.id}
+                                type="button"
+                                onClick={() => {
+                                  triggerFeedback('toggle');
+                                  setKwgtStyle(st.id);
+                                }}
+                                className={`h-6 rounded px-2 text-[10px] font-semibold transition-colors ${
+                                  kwgtStyle === st.id ? 'kadr-segmented-active' : 'kadr-muted-text'
+                                }`}
+                              >
+                                {st.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* Live in-app wallpaper preview */}
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between">
+                            <span className="kadr-muted-text text-[10px] font-medium uppercase tracking-wide text-[#64748B] dark:text-slate-400">
+                              Предпросмотр на экране
+                            </span>
+                            <span className="kadr-muted-text text-[10px] text-[#64748B] dark:text-slate-400">
+                              {KWGT_SIZE_LABELS[kwgtSize].label}
+                            </span>
+                          </div>
+                        <KwgtWidgetPreview
+                          kind={kwgtKind}
+                          size={kwgtSize}
+                          style={kwgtStyle}
+                          snapshot={previewSnapshot}
+                          includeLatestTitle={Boolean(kwgtConfig?.includeLatestTitle)}
+                        />
                       </div>
 
                       {!user ? (
                         <div className="space-y-2 pt-0.5">
                           <p className="kadr-muted-text text-[11px] text-[#64748B] dark:text-slate-400">
-                            Войдите через Google, чтобы создать защищённую ссылку.
+                            Войдите через Google, чтобы создать защищённую ссылку для «{spec.label}».
                           </p>
                           <button
                             type="button"
@@ -1058,7 +1116,7 @@ export function OwnerSettingsModal({
                           className="kadr-btn-primary inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold disabled:opacity-60"
                         >
                           <Link2 className="h-3.5 w-3.5" />
-                          {kwgtBusy ? 'Создание…' : 'Создать ссылку для KWGT'}
+                          {kwgtBusy ? 'Создание…' : `Создать ссылку для «${spec.shortLabel}»`}
                         </button>
                       ) : (
                         <div className="space-y-2.5">
@@ -1073,7 +1131,11 @@ export function OwnerSettingsModal({
                               triggerFeedback('toggle');
                               onKwgtToggleTitle?.(!kwgtConfig.includeLatestTitle);
                             }}
-                            className="kadr-divider flex w-full items-start gap-2.5 rounded-lg border px-2.5 py-2 text-left transition-colors disabled:opacity-60"
+                            className={`kadr-divider flex w-full items-start gap-2.5 rounded-lg border px-2.5 py-2 text-left transition-colors disabled:opacity-60 ${
+                              kwgtKind === 'latest_video' && !kwgtConfig.includeLatestTitle
+                                ? 'ring-1 ring-[#1D4ED8]/40 dark:ring-blue-400/40'
+                                : ''
+                            }`}
                           >
                             <span
                               className={`mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
@@ -1086,40 +1148,32 @@ export function OwnerSettingsModal({
                             </span>
                             <span className="min-w-0 flex-1">
                               <span className="block text-[11px] font-semibold text-[#0F172A] dark:text-slate-100">
-                                Передавать название последнего видео
+                                Передавать названия роликов
                               </span>
                               <span className="kadr-muted-text block text-[10px] leading-snug text-[#64748B] dark:text-slate-400">
                                 {kwgtConfig.includeLatestTitle
-                                  ? 'Включено: поле .latestTitle содержит заголовок последнего видео.'
-                                  : 'Выключено: передаются только счётчики, размер и длительность.'}
+                                  ? 'Включено: передаются заголовки свежего и следующего роликов.'
+                                  : 'Выключено: передаются только счётчики, проценты, соцсети, объём и время.'}
                               </span>
                             </span>
                           </button>
 
-                          {/* Feed URL */}
+                          {/* Widget-specific Feed URL */}
                           <div className="space-y-1">
                             <span className="kadr-muted-text block text-[10px] font-medium uppercase tracking-wide text-[#64748B] dark:text-slate-400">
-                              Ссылка JSON для KWGT
+                              Спец. ссылка для «{spec.label}»
                             </span>
                             <div className="flex items-center gap-1.5">
                               <input
                                 type="text"
                                 readOnly
                                 value={feedUrl}
-                                aria-label="Ссылка JSON для KWGT"
+                                aria-label={`Специальная ссылка JSON для виджета «${spec.label}»`}
                                 className="kadr-control min-w-0 flex-1 truncate rounded-md border px-2.5 py-1.5 font-mono text-[10px]"
                               />
                               <button
                                 type="button"
-                                onClick={async () => {
-                                  try {
-                                    await navigator.clipboard.writeText(feedUrl);
-                                    setCopiedKwgt('url');
-                                    setTimeout(() => setCopiedKwgt((cur) => (cur === 'url' ? null : cur)), 1600);
-                                  } catch {
-                                    // Ignore clipboard errors
-                                  }
-                                }}
+                                onClick={() => void copyKwgtText(feedUrl, 'url')}
                                 aria-label="Скопировать ссылку для KWGT"
                                 className="kadr-control inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border"
                               >
@@ -1132,49 +1186,70 @@ export function OwnerSettingsModal({
                             </div>
                           </div>
 
-                          {/* Ready KWGT Formula */}
+                          {/* Ready KWGT Formula tailored to selected widget + size */}
                           <div className="space-y-1">
-                            <span className="kadr-muted-text block text-[10px] font-medium uppercase tracking-wide text-[#64748B] dark:text-slate-400">
-                              Готовая формула для текста в KWGT
-                            </span>
-                            <div className="flex items-center gap-1.5">
-                              <input
-                                type="text"
-                                readOnly
-                                value={formulaSnippet}
-                                aria-label="Формула для KWGT"
-                                className="kadr-control min-w-0 flex-1 truncate rounded-md border px-2.5 py-1.5 font-mono text-[10px]"
-                              />
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="kadr-muted-text block text-[10px] font-medium uppercase tracking-wide text-[#64748B] dark:text-slate-400">
+                                Формула KWGT ({KWGT_SIZE_LABELS[kwgtSize].label})
+                              </span>
                               <button
                                 type="button"
-                                onClick={async () => {
-                                  try {
-                                    await navigator.clipboard.writeText(formulaSnippet);
-                                    setCopiedKwgt('formula');
-                                    setTimeout(
-                                      () => setCopiedKwgt((cur) => (cur === 'formula' ? null : cur)),
-                                      1600,
-                                    );
-                                  } catch {
-                                    // Ignore clipboard errors
-                                  }
-                                }}
-                                aria-label="Скопировать формулу для KWGT"
-                                className="kadr-control inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border"
+                                onClick={() => void copyKwgtText(formulaSnippet, 'formula')}
+                                className="kadr-control inline-flex h-6 items-center gap-1 rounded border px-2 text-[10px] font-semibold"
                               >
                                 {copiedKwgt === 'formula' ? (
-                                  <Check className="h-3.5 w-3.5 text-[#15803D]" />
+                                  <>
+                                    <Check className="h-3 w-3 text-[#15803D]" />
+                                    Скопировано
+                                  </>
                                 ) : (
-                                  <Copy className="h-3.5 w-3.5" />
+                                  <>
+                                    <Copy className="h-3 w-3" />
+                                    Копировать
+                                  </>
                                 )}
                               </button>
                             </div>
-                            <p className="kadr-muted-text text-[10px] leading-snug text-[#64748B] dark:text-slate-400">
-                              Поля вместо <span className="font-mono">.total</span>:{' '}
-                              <span className="font-mono">
-                                .unpublished .published .groups .invites .size .duration .latestTitle
-                              </span>
-                            </p>
+                            <textarea
+                              readOnly
+                              rows={formulaSnippet.split('\n').length}
+                              value={formulaSnippet}
+                              aria-label="Формула для KWGT"
+                              className="kadr-control w-full resize-none rounded-md border px-2.5 py-1.5 font-mono text-[10px] leading-relaxed"
+                            />
+                          </div>
+
+                          {/* Tap-to-copy individual JSON field formulas */}
+                          <div className="space-y-1">
+                            <span className="kadr-muted-text block text-[10px] font-medium text-[#64748B] dark:text-slate-400">
+                              Отдельные поля (нажмите, чтобы скопировать формулу):
+                            </span>
+                            <div className="flex flex-wrap gap-1.5">
+                              {spec.fields.map((field) => {
+                                const fieldFormula = `$wg("${feedUrl}", json, ${field.key})$`;
+                                const chipKey = `field:${field.key}`;
+                                const isCopied = copiedKwgt === chipKey;
+                                return (
+                                  <button
+                                    key={field.key}
+                                    type="button"
+                                    onClick={() => void copyKwgtText(fieldFormula, chipKey)}
+                                    className="kadr-control inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-medium"
+                                    title={`Скопировать формулу для поля ${field.key}`}
+                                  >
+                                    {isCopied ? (
+                                      <Check className="h-2.5 w-2.5 text-[#15803D]" />
+                                    ) : (
+                                      <Copy className="h-2.5 w-2.5 opacity-70" />
+                                    )}
+                                    <span>{field.label}</span>
+                                    <span className="kadr-muted-text font-mono text-[9px]">
+                                      {field.key}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
                           </div>
 
                           {isPreviewHost && (
@@ -1213,15 +1288,16 @@ export function OwnerSettingsModal({
                         </div>
                       )}
 
-                      {kwgtError && (
-                        <p className="text-[11px] font-medium text-[#DC2626] dark:text-red-400">
-                          {kwgtError}
-                        </p>
-                      )}
-                    </div>
-                  );
-                })()}
-              </div>
+                        {kwgtError && (
+                          <p className="text-[11px] font-medium text-[#DC2626] dark:text-red-400">
+                            {kwgtError}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
 
               {/* Notifications Permission Prompt */}
               {onOpenNotificationPrompt && (

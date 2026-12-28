@@ -1,3 +1,5 @@
+import { inferVideoMimeType } from './videoHelpers';
+
 const DB_NAME = 'kadr_video_hub_db';
 const DB_VERSION = 2;
 const STORE_NAME = 'video_files';
@@ -44,12 +46,49 @@ function openVideoDb(): Promise<IDBDatabase> {
   return cachedDbPromise;
 }
 
-export async function saveVideoBlob(id: string, blob: Blob): Promise<void> {
+/**
+ * Materializes OS-backed File handles (common on Android content:// pickers) into a standalone
+ * in-memory Blob before saving to IndexedDB so revoked picker permissions never break later playback.
+ */
+async function materializePersistentBlob(blob: Blob, fileName?: string): Promise<Blob> {
+  const safeType = inferVideoMimeType(fileName, blob.type);
+  const needsCopy =
+    (typeof File !== 'undefined' && blob instanceof File) || !blob.type || blob.type !== safeType;
+  if (!needsCopy) return blob;
+
+  // Read in 8 MB slices so mobile browsers never keep a lazy content:// reference
+  const SLICE_SIZE = 8 * 1024 * 1024;
+  if (blob.size <= 220 * 1024 * 1024) {
+    const parts: BlobPart[] = [];
+    for (let offset = 0; offset < blob.size; offset += SLICE_SIZE) {
+      const end = Math.min(blob.size, offset + SLICE_SIZE);
+      const buf = await blob.slice(offset, end).arrayBuffer();
+      parts.push(buf);
+    }
+    return new Blob(parts, { type: safeType });
+  }
+  return new Blob([blob], { type: safeType });
+}
+
+export async function isBlobReadable(blob: Blob | null | undefined): Promise<boolean> {
+  if (!blob || blob.size <= 0) return false;
+  try {
+    const head = await blob.slice(0, Math.min(64, blob.size)).arrayBuffer();
+    return head.byteLength > 0;
+  } catch {
+    return false;
+  }
+}
+
+export async function saveVideoBlob(id: string, blob: Blob, fileName?: string): Promise<void> {
+  const fallbackName =
+    fileName ?? (typeof File !== 'undefined' && blob instanceof File ? blob.name : undefined);
+  const persistentBlob = await materializePersistentBlob(blob, fallbackName);
   const db = await openVideoDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
     const store = tx.objectStore(STORE_NAME);
-    store.put(blob, id);
+    store.put(persistentBlob, id);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error ?? new Error('Не удалось сохранить видеофайл'));
   });

@@ -871,7 +871,7 @@
     },
     "WidgetFeed": {
       "title": "WidgetFeed",
-      "description": "Summary-only snapshot keyed by an unguessable 256-bit base64url token for Android KWGT home-screen widgets. Never enumerable.",
+      "description": "Rich summary-only snapshot keyed by an unguessable 256-bit base64url token for Android KWGT home-screen widgets. Never enumerable.",
       "type": "object",
       "properties": {
         "ownerUid": {
@@ -898,11 +898,47 @@
           "maximum": 100000,
           "description": "Unpublished videos count."
         },
+        "archivedVideos": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000,
+          "description": "Published history archive count."
+        },
+        "addedTodayCount": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000,
+          "description": "Videos added in the last 24 hours."
+        },
+        "addedWeekCount": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000,
+          "description": "Videos added in the last 7 days."
+        },
+        "publishedWeekCount": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000,
+          "description": "Videos published in the last 7 days."
+        },
+        "recentOpenedCount": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000,
+          "description": "Recently opened videos count."
+        },
         "groupsCount": {
           "type": "number",
           "minimum": 0,
           "maximum": 10000,
           "description": "Number of groups the user belongs to."
+        },
+        "ownerGroupsCount": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000,
+          "description": "Number of groups owned by the user."
         },
         "invitesCount": {
           "type": "number",
@@ -920,10 +956,46 @@
           "maxLength": 40,
           "description": "Formatted total duration label (e.g. '12:34')."
         },
+        "queueSizeLabel": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Formatted file size label for unpublished videos."
+        },
+        "queueDurationLabel": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Formatted duration label for unpublished videos."
+        },
+        "topPlatformLabel": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Most active social platform name."
+        },
+        "topPlatformCount": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000,
+          "description": "Published videos count on the top platform."
+        },
+        "platformsSummary": {
+          "type": "string",
+          "maxLength": 140,
+          "description": "Compact summary of published counts per social platform."
+        },
         "latestTitle": {
           "type": "string",
           "maxLength": 140,
           "description": "Optional latest video title when explicitly opted in by the owner; empty string by default."
+        },
+        "latestStatusLabel": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Status label for the latest video ('Выложено' or 'В очереди')."
+        },
+        "nextUpTitle": {
+          "type": "string",
+          "maxLength": 140,
+          "description": "Optional oldest unpublished video title when explicitly opted in; empty string by default."
         },
         "updatedAt": {
           "type": "string",
@@ -936,11 +1008,24 @@
         "totalVideos",
         "publishedVideos",
         "unpublishedVideos",
+        "archivedVideos",
+        "addedTodayCount",
+        "addedWeekCount",
+        "publishedWeekCount",
+        "recentOpenedCount",
         "groupsCount",
+        "ownerGroupsCount",
         "invitesCount",
         "totalSizeLabel",
         "totalDurationLabel",
+        "queueSizeLabel",
+        "queueDurationLabel",
+        "topPlatformLabel",
+        "topPlatformCount",
+        "platformsSummary",
         "latestTitle",
+        "latestStatusLabel",
+        "nextUpTitle",
         "updatedAt"
       ]
     },

@@ -46,6 +46,16 @@ try {
 const SAFE_PROJECT_ID_PATTERN = /^[a-z0-9-]+$/i;
 const SAFE_DATABASE_ID_PATTERN = /^(\(default\)|[a-zA-Z0-9-]+)$/;
 const WIDGET_TOKEN_PATTERN = /^[A-Za-z0-9_-]{40,64}$/;
+const ALLOWED_WIDGET_TYPES = new Set([
+  'hub_dashboard',
+  'video_overview',
+  'publish_progress',
+  'latest_video',
+  'groups_overview',
+  'storage_stats',
+  'weekly_pulse',
+  'archive_history',
+]);
 const WIDGET_MAX_PER_MIN = 60;
 const widgetRateMap = new Map<string, number[]>();
 
@@ -571,6 +581,12 @@ async function startServer() {
       return;
     }
 
+    const rawType = typeof req.query.type === 'string' ? req.query.type.trim() : '';
+    if (rawType && !ALLOWED_WIDGET_TYPES.has(rawType)) {
+      res.status(400).json({ error: 'Неизвестный тип виджета.' });
+      return;
+    }
+
     if (
       !SAFE_PROJECT_ID_PATTERN.test(firebaseProjectId) ||
       !SAFE_DATABASE_ID_PATTERN.test(firebaseDatabaseId)
@@ -635,22 +651,182 @@ async function startServer() {
         return sanitizeInlineText(f.stringValue, maxLen);
       };
 
+      const total = readNum('totalVideos', 100_000);
+      const published = readNum('publishedVideos', 100_000);
+      const unpublished = readNum('unpublishedVideos', 100_000);
+      const archived = readNum('archivedVideos', 100_000);
+      const addedToday = readNum('addedTodayCount', 100_000);
+      const addedWeek = readNum('addedWeekCount', 100_000);
+      const publishedWeek = readNum('publishedWeekCount', 100_000);
+      const recentOpened = readNum('recentOpenedCount', 10_000);
+      const groups = readNum('groupsCount', 10_000);
+      const ownerGroups = readNum('ownerGroupsCount', 10_000);
+      const memberGroups = Math.max(0, groups - ownerGroups);
+      const invites = readNum('invitesCount', 10_000);
+      const size = readStr('totalSizeLabel', 40) || '0 КБ';
+      const duration = readStr('totalDurationLabel', 40) || '0:00';
+      const queueSize = readStr('queueSizeLabel', 40) || '0 КБ';
+      const queueDuration = readStr('queueDurationLabel', 40) || '0:00';
+      const topPlatform = readStr('topPlatformLabel', 40);
+      const topPlatformCount = readNum('topPlatformCount', 100_000);
+      const platformsSummary = readStr('platformsSummary', 140);
+      const latestTitle = readStr('latestTitle', 140);
+      const latestStatus = readStr('latestStatusLabel', 40);
+      const nextUpTitle = readStr('nextUpTitle', 140);
+      const percent = total > 0 ? Math.min(100, Math.round((published / total) * 100)) : 0;
+
       const updatedAtRaw = fields.updatedAt?.timestampValue;
       const updatedAt =
         typeof updatedAtRaw === 'string' && updatedAtRaw.length <= 40 ? updatedAtRaw : '';
 
-      // Explicitly omit ownerUid and return flat KWGT-friendly JSON
-      res.status(200).json({
-        total: readNum('totalVideos', 100_000),
-        published: readNum('publishedVideos', 100_000),
-        unpublished: readNum('unpublishedVideos', 100_000),
-        groups: readNum('groupsCount', 10_000),
-        invites: readNum('invitesCount', 10_000),
-        size: readStr('totalSizeLabel', 40),
-        duration: readStr('totalDurationLabel', 40),
-        latestTitle: readStr('latestTitle', 140),
+      const groupWord =
+        groups % 10 === 1 && groups % 100 !== 11
+          ? 'группа'
+          : groups % 10 >= 2 && groups % 10 <= 4 && (groups % 100 < 10 || groups % 100 >= 20)
+            ? 'группы'
+            : 'групп';
+
+      const baseMetrics = {
+        total,
+        published,
+        unpublished,
+        archived,
+        addedToday,
+        addedWeek,
+        publishedWeek,
+        recentOpened,
+        percent,
+        groups,
+        ownerGroups,
+        memberGroups,
+        invites,
+        size,
+        duration,
+        queueSize,
+        queueDuration,
+        topPlatform,
+        topPlatformCount,
+        platformsSummary,
+        latestTitle,
+        latestStatus,
+        nextUpTitle,
         updatedAt,
-      });
+      };
+
+      // Explicitly omit ownerUid and return rich flat KWGT-friendly JSON
+      if (rawType === 'hub_dashboard') {
+        res.status(200).json({
+          type: 'hub_dashboard',
+          title: 'Сводка хаба',
+          headline: `${total} видео · ${percent}% готово`,
+          subtitle: `${unpublished} в очереди · ${published} выложено`,
+          metaLine: `${size} · ${duration} · +${addedWeek} за 7д`,
+          extraLine: latestTitle
+            ? `Свежее: ${latestTitle} · ${groups} ${groupWord}`
+            : `${groups} ${groupWord} · инвайтов: ${invites}`,
+          ...baseMetrics,
+        });
+        return;
+      }
+
+      if (rawType === 'video_overview') {
+        res.status(200).json({
+          type: 'video_overview',
+          title: 'Обзор видео',
+          headline: `${total} видео`,
+          subtitle: `${unpublished} в очереди · ${published} выложено`,
+          metaLine: `Сегодня +${addedToday} · За 7д +${addedWeek} · ${size}`,
+          extraLine: `Очередь: ${queueSize} (${queueDuration})`,
+          ...baseMetrics,
+        });
+        return;
+      }
+
+      if (rawType === 'groups_overview') {
+        res.status(200).json({
+          type: 'groups_overview',
+          title: 'Группы и инвайты',
+          headline: `${groups} ${groupWord}`,
+          subtitle: `Моих: ${ownerGroups} · участник: ${memberGroups}`,
+          metaLine: invites > 0 ? `Приглашений: ${invites}` : 'Новых приглашений нет',
+          extraLine: `${total} личных видео в хабе`,
+          ...baseMetrics,
+        });
+        return;
+      }
+
+      if (rawType === 'publish_progress') {
+        res.status(200).json({
+          type: 'publish_progress',
+          title: 'Прогресс по сетям',
+          headline: `${percent}%`,
+          subtitle: `${published} из ${total} выложено`,
+          metaLine: platformsSummary || 'Отметьте соцсети при публикации',
+          extraLine: topPlatform
+            ? `Лидер: ${topPlatform} (${topPlatformCount}) · За 7д: ${publishedWeek}`
+            : `В очереди: ${unpublished} · За 7д: ${publishedWeek}`,
+          ...baseMetrics,
+        });
+        return;
+      }
+
+      if (rawType === 'latest_video') {
+        res.status(200).json({
+          type: 'latest_video',
+          title: 'Свежее и очередь',
+          headline: latestTitle || 'Название скрыто',
+          subtitle: `${latestStatus || 'Статус не указан'} · ${unpublished} в очереди`,
+          metaLine: nextUpTitle
+            ? `Далее: ${nextUpTitle}`
+            : unpublished > 0
+              ? `В очереди ${unpublished} видео`
+              : 'Очередь пуста',
+          extraLine: `Очередь: ${queueSize} · ${queueDuration}`,
+          ...baseMetrics,
+        });
+        return;
+      }
+
+      if (rawType === 'storage_stats') {
+        res.status(200).json({
+          type: 'storage_stats',
+          title: 'Объём и время',
+          headline: size,
+          subtitle: `Общее время: ${duration}`,
+          metaLine: `Очередь: ${queueSize} (${queueDuration})`,
+          extraLine: `Всего ${total} видео · в очереди ${unpublished}`,
+          ...baseMetrics,
+        });
+        return;
+      }
+
+      if (rawType === 'weekly_pulse') {
+        res.status(200).json({
+          type: 'weekly_pulse',
+          title: 'Ритм недели',
+          headline: `+${addedWeek} за 7 дней`,
+          subtitle: `Сегодня +${addedToday} · выложено ${publishedWeek}`,
+          metaLine: `В очереди ${unpublished} · выполнено ${percent}%`,
+          extraLine: topPlatform ? `Топ-сеть: ${topPlatform} (${topPlatformCount})` : `${size} в хабе`,
+          ...baseMetrics,
+        });
+        return;
+      }
+
+      if (rawType === 'archive_history') {
+        res.status(200).json({
+          type: 'archive_history',
+          title: 'История и просмотры',
+          headline: `${archived} в архиве`,
+          subtitle: `Просмотров: ${recentOpened} · выложено: ${published}`,
+          metaLine: `Обработано всего: ${published + archived}`,
+          extraLine: `В очереди сейчас: ${unpublished}`,
+          ...baseMetrics,
+        });
+        return;
+      }
+
+      res.status(200).json(baseMetrics);
     } catch {
       res.status(502).json({ error: 'Ошибка соединения при обновлении виджета.' });
     }

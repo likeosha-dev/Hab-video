@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -17,7 +17,7 @@ import {
 import { downloadPersonalVideoBlob } from '../lib/firestoreSync';
 import { downloadGroupVideoBlob } from '../lib/groupSync';
 import type { SocialNetwork, VideoItem, VideoPlatform } from '../types/video';
-import { getVideoBlob, saveVideoThumbnail } from '../utils/videoDb';
+import { getVideoBlob, isBlobReadable, saveVideoThumbnail } from '../utils/videoDb';
 import {
   copyToClipboard,
   extractVideoMetadata,
@@ -26,6 +26,7 @@ import {
   getPublishedPlatforms,
   isPublishedAnywhere,
   isSafeHttpUrl,
+  normalizePlayableVideoBlob,
   parseVideoUrl,
   triggerBlobDownload,
 } from '../utils/videoHelpers';
@@ -72,19 +73,38 @@ export function VideoPlayerModal({
   onTransferToGroup,
 }: VideoPlayerModalProps) {
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [loadedBlob, setLoadedBlob] = useState<Blob | null>(null);
   const [isLoadingBlob, setIsLoadingBlob] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
   const [blobError, setBlobError] = useState<string | null>(null);
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const mp4FallbackTriedRef = useRef(false);
+  const fallbackObjectUrlRef = useRef<string | null>(null);
 
   const canMark = canMarkStatus ?? canEdit;
   const canModify = canEditMeta ?? canEdit;
   const canRemove = canDeleteVideo ?? canEdit;
   const effectiveStorageKey = storageKey || video?.id || '';
 
+  const videoId = video?.id ?? '';
+  const videoSourceType = video?.sourceType;
+  const videoChunkCount = video?.chunkCount ?? 0;
+  const videoMimeType = video?.mimeType;
+  const videoFileName = video?.fileName;
+  const videoThumbUrl = video?.thumbnailDataUrl;
+
   useEffect(() => {
-    if (!video || video.sourceType !== 'file') {
+    if (fallbackObjectUrlRef.current) {
+      URL.revokeObjectURL(fallbackObjectUrlRef.current);
+      fallbackObjectUrlRef.current = null;
+    }
+    mp4FallbackTriedRef.current = false;
+    setPlaybackError(null);
+
+    if (!videoId || videoSourceType !== 'file') {
       setBlobUrl(null);
+      setLoadedBlob(null);
       setBlobError(null);
       setDownloadProgress(null);
       return;
@@ -93,39 +113,45 @@ export function VideoPlayerModal({
     let active = true;
     let objectUrl: string | null = null;
     setBlobUrl(null);
+    setLoadedBlob(null);
     setIsLoadingBlob(true);
     setBlobError(null);
     setDownloadProgress(null);
 
     const loadMedia = async () => {
-      const localBlob = !groupId || canDownload ? await getVideoBlob(effectiveStorageKey) : null;
-      if (localBlob) return localBlob;
+      if (!groupId || canDownload) {
+        const localBlob = await getVideoBlob(effectiveStorageKey).catch(() => null);
+        if (localBlob && (await isBlobReadable(localBlob))) {
+          return normalizePlayableVideoBlob(localBlob, videoFileName, videoMimeType);
+        }
+      }
 
-      if (groupId && groupKey && (video.chunkCount ?? 0) > 0) {
-        return downloadGroupVideoBlob({
+      if (groupId && groupKey && videoChunkCount > 0) {
+        const groupBlob = await downloadGroupVideoBlob({
           groupId,
-          videoId: video.id,
+          videoId,
           key: groupKey,
-          mimeType: video.mimeType,
-          expectedChunkCount: video.chunkCount,
+          mimeType: videoMimeType,
+          expectedChunkCount: videoChunkCount,
           cacheLocally: canDownload,
           onProgress: (pct) => {
             if (active) setDownloadProgress(pct);
           },
         });
+        return normalizePlayableVideoBlob(groupBlob, videoFileName, videoMimeType);
       }
 
-      if (!groupId && ownerUid && (video.chunkCount ?? 0) > 0) {
+      if (!groupId && ownerUid && videoChunkCount > 0) {
         const cloudBlob = await downloadPersonalVideoBlob({
           uid: ownerUid,
-          videoId: video.id,
-          mimeType: video.mimeType,
-          expectedChunkCount: video.chunkCount,
+          videoId,
+          mimeType: videoMimeType,
+          expectedChunkCount: videoChunkCount,
           onProgress: (pct) => {
             if (active) setDownloadProgress(pct);
           },
         });
-        if (cloudBlob && !video.thumbnailDataUrl) {
+        if (cloudBlob && !videoThumbUrl) {
           void extractVideoMetadata(cloudBlob)
             .then((meta) => {
               if (meta.thumbnailDataUrl) {
@@ -135,7 +161,7 @@ export function VideoPlayerModal({
             })
             .catch(() => {});
         }
-        return cloudBlob;
+        return cloudBlob ? normalizePlayableVideoBlob(cloudBlob, videoFileName, videoMimeType) : null;
       }
 
       return null;
@@ -153,6 +179,7 @@ export function VideoPlayerModal({
           return;
         }
         objectUrl = URL.createObjectURL(blob);
+        setLoadedBlob(blob);
         setBlobUrl(objectUrl);
       })
       .catch((err) => {
@@ -174,8 +201,24 @@ export function VideoPlayerModal({
     return () => {
       active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
+      if (fallbackObjectUrlRef.current) {
+        URL.revokeObjectURL(fallbackObjectUrlRef.current);
+        fallbackObjectUrlRef.current = null;
+      }
     };
-  }, [video, effectiveStorageKey, ownerUid, groupId, groupKey, canDownload]);
+  }, [
+    videoId,
+    videoSourceType,
+    videoChunkCount,
+    videoMimeType,
+    videoFileName,
+    videoThumbUrl,
+    effectiveStorageKey,
+    ownerUid,
+    groupId,
+    groupKey,
+    canDownload,
+  ]);
 
   if (!video) return null;
 
@@ -195,7 +238,11 @@ export function VideoPlayerModal({
 
   const handleDownloadFile = async () => {
     if (!canDownload) return;
-    let blob = await getVideoBlob(effectiveStorageKey);
+    let blob: Blob | null = loadedBlob;
+    if (!blob || !(await isBlobReadable(blob))) {
+      const local = await getVideoBlob(effectiveStorageKey).catch(() => null);
+      blob = local && (await isBlobReadable(local)) ? local : null;
+    }
     if (!blob && groupId && groupKey && (video.chunkCount ?? 0) > 0) {
       setIsLoadingBlob(true);
       try {
@@ -276,16 +323,54 @@ export function VideoPlayerModal({
                   </div>
                 )}
               </div>
+            ) : playbackError ? (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center text-sm text-slate-200">
+                <p className="max-w-md leading-relaxed text-slate-300">{playbackError}</p>
+                {canDownload && (
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadFile()}
+                    className="inline-flex h-10 items-center gap-2 rounded-lg bg-white px-4 text-xs font-semibold text-[#0F172A] transition-colors hover:bg-slate-100"
+                  >
+                    <Download className="h-4 w-4" />
+                    Скачать и открыть на телефоне
+                  </button>
+                )}
+              </div>
             ) : blobUrl ? (
               <video
+                key={blobUrl}
                 src={blobUrl}
+                poster={video.thumbnailDataUrl || undefined}
                 controls
+                preload="auto"
                 controlsList={canDownload ? undefined : 'nodownload noplaybackrate'}
                 disablePictureInPicture={!canDownload}
                 onContextMenu={(e) => {
                   if (!canDownload) e.preventDefault();
                 }}
-                autoPlay
+                onLoadedMetadata={(e) => {
+                  const el = e.currentTarget;
+                  void el.play().catch(() => {
+                    // Mobile browsers often block autoplay with sound; user can press Play manually
+                  });
+                }}
+                onError={() => {
+                  if (!mp4FallbackTriedRef.current && loadedBlob && loadedBlob.type !== 'video/mp4') {
+                    mp4FallbackTriedRef.current = true;
+                    const mp4Blob = new Blob([loadedBlob], { type: 'video/mp4' });
+                    const nextUrl = URL.createObjectURL(mp4Blob);
+                    if (fallbackObjectUrlRef.current) {
+                      URL.revokeObjectURL(fallbackObjectUrlRef.current);
+                    }
+                    fallbackObjectUrlRef.current = nextUrl;
+                    setBlobUrl(nextUrl);
+                    return;
+                  }
+                  setPlaybackError(
+                    'Браузер на этом устройстве не поддерживает видеокодек этого файла (например, HEVC/MKV). Вы можете скачать файл и открыть его во встроенном плеере телефона.',
+                  );
+                }}
                 playsInline
                 className="absolute inset-0 h-full w-full bg-black object-contain"
               />

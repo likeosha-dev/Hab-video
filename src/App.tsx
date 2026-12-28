@@ -1749,36 +1749,121 @@ export default function App() {
     let unpublished = 0;
     let totalBytes = 0;
     let totalDurationSec = 0;
+    let queueBytes = 0;
+    let queueDurationSec = 0;
+    let addedToday = 0;
+    let addedWeek = 0;
+    let publishedWeek = 0;
     let latestVideo: VideoItem | null = null;
     let latestMs = -1;
+    let nextUpVideo: VideoItem | null = null;
+    let nextUpMs = Infinity;
+
+    const nowMs = Date.now();
+    const dayStart = new Date();
+    dayStart.setHours(0, 0, 0, 0);
+    const todayStartMs = dayStart.getTime();
+    const weekAgoMs = nowMs - 7 * 24 * 60 * 60 * 1000;
+
+    const platformCounts: Record<string, number> = {};
+    for (const net of activeNetworks) {
+      platformCounts[net.id] = 0;
+    }
 
     for (const v of personalVideos) {
-      if (v.status === 'published') published += 1;
+      const isPub = v.status === 'published';
+      if (isPub) published += 1;
       else unpublished += 1;
-      if (v.fileSize && Number.isFinite(v.fileSize) && v.fileSize > 0) {
-        totalBytes += v.fileSize;
+
+      const bytes = v.fileSize && Number.isFinite(v.fileSize) && v.fileSize > 0 ? v.fileSize : 0;
+      const dur = v.durationSec && Number.isFinite(v.durationSec) && v.durationSec > 0 ? v.durationSec : 0;
+      totalBytes += bytes;
+      totalDurationSec += dur;
+      if (!isPub) {
+        queueBytes += bytes;
+        queueDurationSec += dur;
       }
-      if (v.durationSec && Number.isFinite(v.durationSec) && v.durationSec > 0) {
-        totalDurationSec += v.durationSec;
-      }
+
       const createdMs = new Date(v.addedAt).getTime();
-      if (Number.isFinite(createdMs) && createdMs > latestMs) {
-        latestMs = createdMs;
-        latestVideo = v;
+      if (Number.isFinite(createdMs)) {
+        if (createdMs >= todayStartMs) addedToday += 1;
+        if (createdMs >= weekAgoMs) addedWeek += 1;
+        if (createdMs > latestMs) {
+          latestMs = createdMs;
+          latestVideo = v;
+        }
+        if (!isPub && createdMs < nextUpMs) {
+          nextUpMs = createdMs;
+          nextUpVideo = v;
+        }
+      }
+
+      if (v.publishedAt) {
+        const pubMs = new Date(v.publishedAt).getTime();
+        if (Number.isFinite(pubMs) && pubMs >= weekAgoMs) {
+          publishedWeek += 1;
+        }
+      }
+
+      const pubMap = getPublishedPlatforms(v);
+      for (const net of activeNetworks) {
+        if (pubMap[net.id]) {
+          platformCounts[net.id] = (platformCounts[net.id] ?? 0) + 1;
+        }
       }
     }
+
+    let topPlatformLabel = '';
+    let topPlatformCount = 0;
+    const summaryParts: string[] = [];
+    for (const net of activeNetworks) {
+      const cnt = platformCounts[net.id] ?? 0;
+      summaryParts.push(`${net.shortLabel}: ${cnt}`);
+      if (cnt > topPlatformCount) {
+        topPlatformCount = cnt;
+        topPlatformLabel = net.label;
+      }
+    }
+    const platformsSummary = summaryParts.join(' · ').slice(0, 140);
+
+    const ownerGroupsCount = groupRefs.filter((r) => r.role === 'owner').length;
+    const latestStatusLabel = latestVideo
+      ? latestVideo.status === 'published'
+        ? 'Выложено'
+        : 'В очереди'
+      : '';
 
     return {
       totalVideos: personalVideos.length,
       publishedVideos: published,
       unpublishedVideos: unpublished,
+      archivedVideos: publishedHistory.length,
+      addedTodayCount: addedToday,
+      addedWeekCount: addedWeek,
+      publishedWeekCount: publishedWeek,
+      recentOpenedCount: recentOpened.length,
       groupsCount: groupRefs.length,
+      ownerGroupsCount,
       invitesCount: incomingInvites.length,
       totalSizeLabel: totalBytes > 0 ? formatFileSize(totalBytes) : '0 КБ',
       totalDurationLabel: totalDurationSec > 0 ? formatDuration(totalDurationSec) : '0:00',
+      queueSizeLabel: queueBytes > 0 ? formatFileSize(queueBytes) : '0 КБ',
+      queueDurationLabel: queueDurationSec > 0 ? formatDuration(queueDurationSec) : '0:00',
+      topPlatformLabel,
+      topPlatformCount,
+      platformsSummary,
       latestTitle: latestVideo?.title ?? '',
+      latestStatusLabel,
+      nextUpTitle: nextUpVideo?.title ?? '',
     };
-  }, [personalVideos, groupRefs.length, incomingInvites.length]);
+  }, [
+    personalVideos,
+    publishedHistory.length,
+    recentOpened.length,
+    activeNetworks,
+    groupRefs,
+    incomingInvites.length,
+  ]);
 
   // Load owner's private KWGT widget feed config when authenticated
   useEffect(() => {
@@ -4722,6 +4807,7 @@ export default function App() {
         onStartTutorial={handleStartTutorial}
         onOpenNotificationPrompt={handleOpenNotificationPromptFromSettings}
         kwgtConfig={kwgtConfig}
+        kwgtSnapshot={kwgtSnapshot}
         kwgtLoading={kwgtLoading}
         kwgtBusy={kwgtBusy}
         kwgtError={kwgtError}

@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import type { SocialNetwork, VideoItem, VideoPlatform } from '../types/video';
 import { getNetworkLabel } from '../types/video';
-import { getVideoBlob } from '../utils/videoDb';
+import { getVideoBlob, isBlobReadable } from '../utils/videoDb';
 import {
   copyToClipboard,
   formatDateRu,
@@ -87,6 +87,9 @@ export function PublishModal({
     setDownloading(true);
     try {
       let blob = await getVideoBlob(storageKey || video.id);
+      if (blob && !(await isBlobReadable(blob))) {
+        blob = null;
+      }
       if (!blob && onDownloadGroupBlob) {
         blob = await onDownloadGroupBlob(video);
       }

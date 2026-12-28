@@ -617,11 +617,24 @@ service cloud.firestore {
           'totalVideos',
           'publishedVideos',
           'unpublishedVideos',
+          'archivedVideos',
+          'addedTodayCount',
+          'addedWeekCount',
+          'publishedWeekCount',
+          'recentOpenedCount',
           'groupsCount',
+          'ownerGroupsCount',
           'invitesCount',
           'totalSizeLabel',
           'totalDurationLabel',
+          'queueSizeLabel',
+          'queueDurationLabel',
+          'topPlatformLabel',
+          'topPlatformCount',
+          'platformsSummary',
           'latestTitle',
+          'latestStatusLabel',
+          'nextUpTitle',
           'updatedAt'
         ]) &&
         data.keys().hasOnly([
@@ -629,22 +642,48 @@ service cloud.firestore {
           'totalVideos',
           'publishedVideos',
           'unpublishedVideos',
+          'archivedVideos',
+          'addedTodayCount',
+          'addedWeekCount',
+          'publishedWeekCount',
+          'recentOpenedCount',
           'groupsCount',
+          'ownerGroupsCount',
           'invitesCount',
           'totalSizeLabel',
           'totalDurationLabel',
+          'queueSizeLabel',
+          'queueDurationLabel',
+          'topPlatformLabel',
+          'topPlatformCount',
+          'platformsSummary',
           'latestTitle',
+          'latestStatusLabel',
+          'nextUpTitle',
           'updatedAt'
         ]) &&
         isValidId(data.ownerUid) &&
         data.totalVideos is number && data.totalVideos >= 0 && data.totalVideos <= 100000 &&
         data.publishedVideos is number && data.publishedVideos >= 0 && data.publishedVideos <= 100000 &&
         data.unpublishedVideos is number && data.unpublishedVideos >= 0 && data.unpublishedVideos <= 100000 &&
+        data.archivedVideos is number && data.archivedVideos >= 0 && data.archivedVideos <= 100000 &&
+        data.addedTodayCount is number && data.addedTodayCount >= 0 && data.addedTodayCount <= 100000 &&
+        data.addedWeekCount is number && data.addedWeekCount >= 0 && data.addedWeekCount <= 100000 &&
+        data.publishedWeekCount is number && data.publishedWeekCount >= 0 && data.publishedWeekCount <= 100000 &&
+        data.recentOpenedCount is number && data.recentOpenedCount >= 0 && data.recentOpenedCount <= 10000 &&
         data.groupsCount is number && data.groupsCount >= 0 && data.groupsCount <= 10000 &&
+        data.ownerGroupsCount is number && data.ownerGroupsCount >= 0 && data.ownerGroupsCount <= 10000 &&
         data.invitesCount is number && data.invitesCount >= 0 && data.invitesCount <= 10000 &&
         data.totalSizeLabel is string && data.totalSizeLabel.size() <= 40 &&
         data.totalDurationLabel is string && data.totalDurationLabel.size() <= 40 &&
+        data.queueSizeLabel is string && data.queueSizeLabel.size() <= 40 &&
+        data.queueDurationLabel is string && data.queueDurationLabel.size() <= 40 &&
+        data.topPlatformLabel is string && data.topPlatformLabel.size() <= 40 &&
+        data.topPlatformCount is number && data.topPlatformCount >= 0 && data.topPlatformCount <= 100000 &&
+        data.platformsSummary is string && data.platformsSummary.size() <= 140 &&
         data.latestTitle is string && data.latestTitle.size() <= 140 &&
+        data.latestStatusLabel is string && data.latestStatusLabel.size() <= 40 &&
+        data.nextUpTitle is string && data.nextUpTitle.size() <= 140 &&
         data.updatedAt is timestamp && data.updatedAt == request.time;
     }
 
