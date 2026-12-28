@@ -78,17 +78,57 @@ function normalizeGlassEffect(
   return { transparency, blur };
 }
 
+const MAX_CUSTOM_BG_PHOTO_DATA_URL_LEN = 4_500_000;
+const SAFE_HEX_COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
+const SAFE_RGBA_COLOR_PATTERN =
+  /^rgba\(\s*(?:25[0-5]|2[0-4]\d|1?\d?\d)\s*,\s*(?:25[0-5]|2[0-4]\d|1?\d?\d)\s*,\s*(?:25[0-5]|2[0-4]\d|1?\d?\d)\s*,\s*(?:0(?:\.\d{1,3})?|1(?:\.0{1,3})?)\s*\)$/;
+const SAFE_RASTER_DATA_URL_PATTERN =
+  /^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+
+export function isSafeCustomPhotoDataUrl(val: unknown): val is string {
+  return (
+    typeof val === 'string' &&
+    val.length > 0 &&
+    val.length <= MAX_CUSTOM_BG_PHOTO_DATA_URL_LEN &&
+    SAFE_RASTER_DATA_URL_PATTERN.test(val)
+  );
+}
+
+function isSafeHexColor(val: unknown): val is string {
+  return typeof val === 'string' && SAFE_HEX_COLOR_PATTERN.test(val);
+}
+
+function isSafeRgbaColor(val: unknown): val is string {
+  return typeof val === 'string' && SAFE_RGBA_COLOR_PATTERN.test(val);
+}
+
 function isValidPalette(raw: unknown): raw is PhotoPalette {
   if (!raw || typeof raw !== 'object') return false;
   const p = raw as Partial<PhotoPalette>;
   return (
     typeof p.isDark === 'boolean' &&
-    typeof p.dominantHex === 'string' &&
-    typeof p.accentHex === 'string' &&
-    typeof p.bgHex === 'string' &&
-    typeof p.surfaceRgba === 'string' &&
-    typeof p.textHex === 'string' &&
-    Array.isArray(p.swatches)
+    isSafeHexColor(p.dominantHex) &&
+    isSafeHexColor(p.accentHex) &&
+    isSafeHexColor(p.accentHoverHex) &&
+    isSafeHexColor(p.accentSoftHex) &&
+    isSafeHexColor(p.accentTextHex) &&
+    isSafeHexColor(p.bgHex) &&
+    isSafeHexColor(p.textHex) &&
+    isSafeHexColor(p.mutedHex) &&
+    isSafeRgbaColor(p.surfaceRgba) &&
+    isSafeRgbaColor(p.surfaceAltRgba) &&
+    isSafeRgbaColor(p.surfaceTintRgba) &&
+    isSafeRgbaColor(p.modalBgRgba) &&
+    isSafeRgbaColor(p.controlBgRgba) &&
+    isSafeRgbaColor(p.controlHoverRgba) &&
+    isSafeRgbaColor(p.headerBgRgba) &&
+    isSafeRgbaColor(p.rowHoverRgba) &&
+    isSafeRgbaColor(p.selectedBgRgba) &&
+    isSafeRgbaColor(p.borderRgba) &&
+    isSafeRgbaColor(p.borderStrongRgba) &&
+    Array.isArray(p.swatches) &&
+    p.swatches.length <= 12 &&
+    p.swatches.every((swatch) => isSafeHexColor(swatch))
   );
 }
 
@@ -128,7 +168,7 @@ function normalizeCustomBackground(raw: unknown): CustomBackgroundSettings {
 export function loadCustomBackgroundPhoto(): string | null {
   try {
     const val = localStorage.getItem(CUSTOM_BG_PHOTO_KEY);
-    if (!val || !val.startsWith('data:image/')) return null;
+    if (!isSafeCustomPhotoDataUrl(val)) return null;
     return val;
   } catch {
     return null;
@@ -140,6 +180,9 @@ export function saveCustomBackgroundPhoto(dataUrl: string | null): boolean {
     if (!dataUrl) {
       localStorage.removeItem(CUSTOM_BG_PHOTO_KEY);
       return true;
+    }
+    if (!isSafeCustomPhotoDataUrl(dataUrl)) {
+      return false;
     }
     localStorage.setItem(CUSTOM_BG_PHOTO_KEY, dataUrl);
     return true;

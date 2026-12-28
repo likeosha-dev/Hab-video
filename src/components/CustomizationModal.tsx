@@ -41,6 +41,7 @@ import {
 } from '../types/customization';
 import type { HubTab, SocialNetwork } from '../types/video';
 import { TAB_LABELS } from '../types/video';
+import { isSafeCustomPhotoDataUrl } from '../utils/customizationStorage';
 import { buildPhotoPalette, processCustomBackgroundPhoto } from '../utils/photoTheme';
 
 interface CustomizationModalProps {
@@ -449,7 +450,7 @@ function PhotoBackgroundEditor({
         <div
           className="absolute inset-0 scale-105 bg-cover bg-center"
           style={{
-            backgroundImage: `url(${photoUrl})`,
+            backgroundImage: isSafeCustomPhotoDataUrl(photoUrl) ? `url("${photoUrl}")` : undefined,
             filter: value.photoBlur > 0 ? `blur(${value.photoBlur}px)` : undefined,
           }}
         />

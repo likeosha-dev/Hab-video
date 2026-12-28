@@ -12,6 +12,7 @@ import type { RecentOpenedVideo, VideoItem } from '../types/video';
 import { getVideoStorageKey } from '../types/video';
 import { getVideoThumbnail } from '../utils/videoDb';
 import { formatDateRu, formatDuration } from '../utils/videoHelpers';
+import { isSafeThumbSrc } from './VideoThumbnail';
 
 interface RecentOpenedListProps {
   items: RecentOpenedVideo[];
@@ -52,7 +53,8 @@ const RecentVideoThumb = memo(function RecentVideoThumb({
     };
   }, [directThumb, entry.videoId, entry.groupId]);
 
-  const src = directThumb || cachedThumb;
+  const rawSrc = directThumb || cachedThumb;
+  const src = rawSrc && isSafeThumbSrc(rawSrc) ? rawSrc : null;
   const durationLabel = formatDuration(entry.durationSec);
 
   return (

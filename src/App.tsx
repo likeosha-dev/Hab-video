@@ -135,6 +135,7 @@ import {
   getVideoStorageKey,
 } from './types/video';
 import {
+  isSafeCustomPhotoDataUrl,
   loadCustomBackgroundPhoto,
   loadCustomization,
   saveCustomBackgroundPhoto,
@@ -1236,6 +1237,7 @@ export default function App() {
     if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
     const idPattern = /^[a-zA-Z0-9_-]{1,128}$/;
     const onMessage = (event: MessageEvent) => {
+      if (event.origin && event.origin !== window.location.origin) return;
       const data = event.data as { type?: string; groupId?: string } | null;
       if (
         data?.type === 'KADR_OPEN_GROUP' &&
@@ -3853,24 +3855,32 @@ export default function App() {
   })();
 
   const handleSaveCustomBgPhoto = (dataUrl: string | null) => {
-    const ok = saveCustomBackgroundPhoto(dataUrl);
+    const safeUrl = dataUrl && isSafeCustomPhotoDataUrl(dataUrl) ? dataUrl : null;
+    if (dataUrl && !safeUrl) {
+      showToast('Некорректный формат изображения фона.');
+      return false;
+    }
+    const ok = saveCustomBackgroundPhoto(safeUrl);
     if (!ok) {
       showToast('Не удалось сохранить фото: недостаточно места в памяти браузера.');
       return false;
     }
-    setCustomBgPhoto(dataUrl);
+    setCustomBgPhoto(safeUrl);
     return true;
   };
 
+  const safeCustomBgPhoto =
+    customBgPhoto && isSafeCustomPhotoDataUrl(customBgPhoto) ? customBgPhoto : null;
+
   return (
     <div className="kadr-shell relative min-h-screen transition-colors duration-200">
-      {isCustomPhotoActive && customBgPhoto && (
+      {isCustomPhotoActive && safeCustomBgPhoto && (
         <div
           aria-hidden="true"
           className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
         >
           <img
-            src={customBgPhoto}
+            src={safeCustomBgPhoto}
             alt=""
             decoding="async"
             className="h-full w-full scale-105 object-cover transition-[filter] duration-200"

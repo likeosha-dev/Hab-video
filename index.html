@@ -131,6 +131,9 @@
             crimson: '#B91C1C',
           };
 
+          var safeHex = function (val) {
+            return typeof val === 'string' && /^#[0-9a-fA-F]{6}$/.test(val) ? val : null;
+          };
           var root = document.documentElement;
           if (isDark) {
             root.classList.add('dark');
@@ -139,22 +142,24 @@
           }
           root.style.setProperty(
             '--kadr-boot-bg',
-            (customPhotoPalette && customPhotoPalette.bgHex) ||
+            safeHex(customPhotoPalette && customPhotoPalette.bgHex) ||
               presetBg[preset] ||
               (isDark ? '#0b1120' : '#f6f7f9'),
           );
           root.style.setProperty(
             '--kadr-boot-text',
-            (customPhotoPalette && customPhotoPalette.textHex) || (isDark ? '#f1f5f9' : '#0f172a'),
+            safeHex(customPhotoPalette && customPhotoPalette.textHex) ||
+              (isDark ? '#f1f5f9' : '#0f172a'),
           );
           root.style.setProperty(
             '--kadr-boot-muted',
-            (customPhotoPalette && customPhotoPalette.mutedHex) || (isDark ? '#94a3b8' : '#64748b'),
+            safeHex(customPhotoPalette && customPhotoPalette.mutedHex) ||
+              (isDark ? '#94a3b8' : '#64748b'),
           );
           root.style.setProperty(
             '--kadr-boot-accent',
             (accentId && accentHexMap[accentId]) ||
-              (customPhotoPalette && customPhotoPalette.accentHex) ||
+              safeHex(customPhotoPalette && customPhotoPalette.accentHex) ||
               presetAccent[preset] ||
               '#3B82F6',
           );
