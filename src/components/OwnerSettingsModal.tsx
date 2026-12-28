@@ -5,6 +5,7 @@ import {
   Check,
   Cloud,
   Copy,
+  Download,
   GraduationCap,
   Link2,
   Lock,
@@ -17,6 +18,7 @@ import {
   Power,
   RefreshCw,
   RotateCcw,
+  Sparkles,
   Sun,
   Unlock,
   Vibrate,
@@ -30,8 +32,13 @@ import type { HubSettings, SocialNetwork, ThemeMode } from '../types/video';
 import { MAX_SOCIAL_NETWORKS, PRESET_SOCIAL_NETWORKS } from '../types/video';
 import type { BrowserNotificationPermission } from '../utils/notifications';
 import { hashPin, isLegacyPinHash, verifyPin } from '../utils/storage';
-import { deriveShortLabel, sanitizeNetworkId } from '../utils/videoHelpers';
+import { deriveShortLabel, sanitizeNetworkId, triggerBlobDownload } from '../utils/videoHelpers';
 import { isHapticsSupported, triggerFeedback } from '../utils/feedback';
+import {
+  buildKwgtArchiveBlob,
+  buildKwgtClipString,
+  getKwgtFileName,
+} from '../lib/kwgtTemplateBuilder';
 import {
   buildWidgetFeedUrl,
   KWGT_WIDGET_LIST,
@@ -1158,6 +1165,61 @@ export function OwnerSettingsModal({
                             </span>
                           </button>
 
+                          {/* Styled KWGT Preset Export (##KUSTOMCLIP## + .kwgt file) */}
+                          <div className="kadr-divider space-y-2 rounded-lg border p-2.5">
+                            <div>
+                              <span className="flex items-center gap-1.5 text-[11px] font-semibold text-[#0F172A] dark:text-slate-100">
+                                <Sparkles className="kadr-accent-text h-3.5 w-3.5 shrink-0" />
+                                Готовый стиль виджета для KWGT
+                              </span>
+                              <p className="kadr-muted-text mt-0.5 text-[10px] leading-snug text-[#64748B] dark:text-slate-400">
+                                Обычная формула в элементе «Текст» даёт только сырые строки. Нажмите ниже, чтобы перенести в KWGT карточку с фоном, рамкой, плитками и прогрессом как на предпросмотре:
+                              </p>
+                            </div>
+
+                            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  triggerFeedback('open');
+                                  const clip = buildKwgtClipString(kwgtKind, kwgtSize, kwgtStyle, feedUrl);
+                                  void copyKwgtText(clip, 'clip');
+                                }}
+                                className="kadr-btn-primary inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-md px-3 text-[11px] font-semibold"
+                              >
+                                {copiedKwgt === 'clip' ? (
+                                  <>
+                                    <Check className="h-3.5 w-3.5 shrink-0" />
+                                    Стиль скопирован!
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="h-3.5 w-3.5 shrink-0" />
+                                    Копировать дизайн
+                                  </>
+                                )}
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  triggerFeedback('open');
+                                  const blob = buildKwgtArchiveBlob(kwgtKind, kwgtSize, kwgtStyle, feedUrl);
+                                  triggerBlobDownload(blob, getKwgtFileName(kwgtKind, kwgtSize, kwgtStyle));
+                                }}
+                                className="kadr-control inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-md border px-3 text-[11px] font-semibold"
+                              >
+                                <Download className="h-3.5 w-3.5 shrink-0" />
+                                Скачать .kwgt
+                              </button>
+                            </div>
+
+                            <p className="kadr-muted-text text-[10px] leading-snug text-[#64748B] dark:text-slate-400">
+                              <strong className="font-semibold text-[#0F172A] dark:text-slate-200">Как вставить:</strong>{' '}
+                              в редакторе KWGT нажмите кнопку <em>Вставить</em> (иконка буфера сверху справа) после «Копировать дизайн» — либо импортируйте скачанный файл <code className="font-mono">.kwgt</code> через <em>Загрузить шаблон</em>.
+                            </p>
+                          </div>
+
                           {/* Widget-specific Feed URL */}
                           <div className="space-y-1">
                             <span className="kadr-muted-text block text-[10px] font-medium uppercase tracking-wide text-[#64748B] dark:text-slate-400">
@@ -1190,7 +1252,7 @@ export function OwnerSettingsModal({
                           <div className="space-y-1">
                             <div className="flex items-center justify-between gap-2">
                               <span className="kadr-muted-text block text-[10px] font-medium uppercase tracking-wide text-[#64748B] dark:text-slate-400">
-                                Формула KWGT ({KWGT_SIZE_LABELS[kwgtSize].label})
+                                Текстовая формула (если делаете стиль вручную)
                               </span>
                               <button
                                 type="button"
