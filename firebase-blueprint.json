@@ -868,6 +868,111 @@
         }
       },
       "required": ["uid", "groupId", "deviceId", "endpoint", "p256dh", "auth", "updatedAt"]
+    },
+    "WidgetFeed": {
+      "title": "WidgetFeed",
+      "description": "Summary-only snapshot keyed by an unguessable 256-bit base64url token for Android KWGT home-screen widgets. Never enumerable.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the feed owner (stripped by server API before returning)."
+        },
+        "totalVideos": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000,
+          "description": "Total videos in the personal hub."
+        },
+        "publishedVideos": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000,
+          "description": "Published videos count."
+        },
+        "unpublishedVideos": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000,
+          "description": "Unpublished videos count."
+        },
+        "groupsCount": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000,
+          "description": "Number of groups the user belongs to."
+        },
+        "invitesCount": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000,
+          "description": "Pending incoming group invitations count."
+        },
+        "totalSizeLabel": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Formatted total file size label (e.g. '148.5 МБ')."
+        },
+        "totalDurationLabel": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Formatted total duration label (e.g. '12:34')."
+        },
+        "latestTitle": {
+          "type": "string",
+          "maxLength": 140,
+          "description": "Optional latest video title when explicitly opted in by the owner; empty string by default."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last feed sync."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "totalVideos",
+        "publishedVideos",
+        "unpublishedVideos",
+        "groupsCount",
+        "invitesCount",
+        "totalSizeLabel",
+        "totalDurationLabel",
+        "latestTitle",
+        "updatedAt"
+      ]
+    },
+    "PrivateWidgetConfig": {
+      "title": "PrivateWidgetConfig",
+      "description": "Owner-only configuration storing the active KWGT feed token and privacy preference.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the owner."
+        },
+        "token": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_\\-]+$",
+          "minLength": 40,
+          "maxLength": 64,
+          "description": "Active unguessable 256-bit base64url widget feed token."
+        },
+        "includeLatestTitle": {
+          "type": "boolean",
+          "description": "Whether the latest video title is included in the widget JSON feed."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last configuration change."
+        }
+      },
+      "required": ["ownerUid", "token", "includeLatestTitle", "updatedAt"]
     }
   },
   "firestore": {
@@ -898,6 +1003,14 @@
     "/users/{userId}/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/UserNotification" },
       "description": "User inbox notifications for group video uploads and admin moderation actions."
+    },
+    "/users/{userId}/privateWidgetConfig/{docId}": {
+      "schema": { "$ref": "#/entities/PrivateWidgetConfig" },
+      "description": "Owner-only KWGT live widget feed configuration at document ID 'main'."
+    },
+    "/widgetFeeds/{feedToken}": {
+      "schema": { "$ref": "#/entities/WidgetFeed" },
+      "description": "Summary-only live widget snapshots keyed by unguessable 256-bit secret token."
     },
     "/handles/{handleId}": {
       "schema": { "$ref": "#/entities/UserHandle" },

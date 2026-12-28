@@ -604,6 +604,76 @@ service cloud.firestore {
         data.updatedAt is timestamp && data.updatedAt == request.time;
     }
 
+    function isValidWidgetToken(token) {
+      return token is string &&
+        token.size() >= 40 &&
+        token.size() <= 64 &&
+        token.matches('^[A-Za-z0-9_\\-]+$');
+    }
+
+    function isValidWidgetFeed(data) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'totalVideos',
+          'publishedVideos',
+          'unpublishedVideos',
+          'groupsCount',
+          'invitesCount',
+          'totalSizeLabel',
+          'totalDurationLabel',
+          'latestTitle',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid',
+          'totalVideos',
+          'publishedVideos',
+          'unpublishedVideos',
+          'groupsCount',
+          'invitesCount',
+          'totalSizeLabel',
+          'totalDurationLabel',
+          'latestTitle',
+          'updatedAt'
+        ]) &&
+        isValidId(data.ownerUid) &&
+        data.totalVideos is number && data.totalVideos >= 0 && data.totalVideos <= 100000 &&
+        data.publishedVideos is number && data.publishedVideos >= 0 && data.publishedVideos <= 100000 &&
+        data.unpublishedVideos is number && data.unpublishedVideos >= 0 && data.unpublishedVideos <= 100000 &&
+        data.groupsCount is number && data.groupsCount >= 0 && data.groupsCount <= 10000 &&
+        data.invitesCount is number && data.invitesCount >= 0 && data.invitesCount <= 10000 &&
+        data.totalSizeLabel is string && data.totalSizeLabel.size() <= 40 &&
+        data.totalDurationLabel is string && data.totalDurationLabel.size() <= 40 &&
+        data.latestTitle is string && data.latestTitle.size() <= 140 &&
+        data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidPrivateWidgetConfig(data, userId) {
+      return data.keys().hasAll(['ownerUid', 'token', 'includeLatestTitle', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerUid', 'token', 'includeLatestTitle', 'updatedAt']) &&
+        isValidId(data.ownerUid) && data.ownerUid == userId &&
+        isValidWidgetToken(data.token) &&
+        data.includeLatestTitle is bool &&
+        data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    // ===== Secret-Token KWGT Live Widget Feeds (never enumerable) =====
+    match /widgetFeeds/{feedToken} {
+      // Exact lookup by unguessable 256-bit token only; listing is strictly forbidden.
+      allow get: if isValidWidgetToken(feedToken);
+      allow list: if false;
+      allow create: if isVerifiedUser() &&
+        isValidWidgetToken(feedToken) &&
+        isValidWidgetFeed(incoming()) &&
+        incoming().ownerUid == request.auth.uid;
+      allow update: if isOwner(existing().ownerUid) &&
+        isValidWidgetToken(feedToken) &&
+        isValidWidgetFeed(incoming()) &&
+        incoming().ownerUid == existing().ownerUid;
+      allow delete: if isOwner(existing().ownerUid) &&
+        isValidWidgetToken(feedToken);
+    }
+
     // ===== Public Non-PII Кадр ID Directory =====
     match /handles/{handleId} {
       allow get: if isVerifiedUser() && isValidHandleId(handleId);
@@ -828,6 +898,26 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly(['read', 'acknowledgedAt']);
         allow delete: if isOwner(userId) && isValidId(notificationId);
+      }
+
+      // ===== Owner-Only KWGT Widget Feed Config =====
+      match /privateWidgetConfig/{docId} {
+        allow get: if isOwner(userId) && docId == 'main';
+        allow list: if false;
+        allow create: if isOwner(userId) &&
+          docId == 'main' &&
+          isValidPrivateWidgetConfig(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isOwner(userId) &&
+          docId == 'main' &&
+          isValidPrivateWidgetConfig(incoming(), userId) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'token',
+            'includeLatestTitle',
+            'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && docId == 'main';
       }
     }
 

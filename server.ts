@@ -24,17 +24,30 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 
 // Initialize Firebase Admin with projectId ONLY (no IAM required for verifyIdToken)
 let firebaseProjectId = '';
+let firebaseDatabaseId = '(default)';
 try {
   const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
   if (fs.existsSync(cfgPath)) {
-    const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as { projectId?: unknown };
+    const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as {
+      projectId?: unknown;
+      firestoreDatabaseId?: unknown;
+    };
     if (typeof parsed.projectId === 'string') {
       firebaseProjectId = parsed.projectId.trim();
+    }
+    if (typeof parsed.firestoreDatabaseId === 'string' && parsed.firestoreDatabaseId.trim()) {
+      firebaseDatabaseId = parsed.firestoreDatabaseId.trim();
     }
   }
 } catch {
   console.warn('Could not read firebase-applet-config.json for token verification.');
 }
+
+const SAFE_PROJECT_ID_PATTERN = /^[a-z0-9-]+$/i;
+const SAFE_DATABASE_ID_PATTERN = /^(\(default\)|[a-zA-Z0-9-]+)$/;
+const WIDGET_TOKEN_PATTERN = /^[A-Za-z0-9_-]{40,64}$/;
+const WIDGET_MAX_PER_MIN = 60;
+const widgetRateMap = new Map<string, number[]>();
 
 const adminApp = getApps().length
   ? getApp()
@@ -540,6 +553,108 @@ async function startServer() {
       }
     },
   );
+
+  // Secret-token JSON feed for Android KWGT home-screen widgets (zero-IAM Firestore REST lookup)
+  app.get('/api/widget/:token', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+
+    const ipKey = (req.ip || 'unknown').slice(0, 128);
+    if (!checkSlidingLimit(widgetRateMap, ipKey, WIDGET_MAX_PER_MIN)) {
+      res.status(429).json({ error: 'Слишком много запросов. Попробуйте позже.' });
+      return;
+    }
+
+    const token = typeof req.params.token === 'string' ? req.params.token : '';
+    if (!WIDGET_TOKEN_PATTERN.test(token)) {
+      res.status(400).json({ error: 'Некорректная ссылка виджета.' });
+      return;
+    }
+
+    if (
+      !SAFE_PROJECT_ID_PATTERN.test(firebaseProjectId) ||
+      !SAFE_DATABASE_ID_PATTERN.test(firebaseDatabaseId)
+    ) {
+      res.status(503).json({ error: 'Хранилище не настроено.' });
+      return;
+    }
+
+    const restUrl =
+      `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}` +
+      `/databases/${encodeURIComponent(firebaseDatabaseId)}` +
+      `/documents/widgetFeeds/${encodeURIComponent(token)}`;
+
+    try {
+      const upstream = await fetch(restUrl, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(8_000),
+      });
+
+      if (upstream.status === 404) {
+        res.status(404).json({ error: 'Виджет не найден или ссылка отключена.' });
+        return;
+      }
+
+      if (!upstream.ok) {
+        res.status(502).json({ error: 'Не удалось получить данные виджета.' });
+        return;
+      }
+
+      const payload = (await upstream.json()) as {
+        fields?: Record<
+          string,
+          {
+            integerValue?: string;
+            doubleValue?: number;
+            stringValue?: string;
+            timestampValue?: string;
+          }
+        >;
+      };
+
+      const fields = payload.fields;
+      if (!fields || typeof fields !== 'object') {
+        res.status(404).json({ error: 'Данные виджета пусты.' });
+        return;
+      }
+
+      const readNum = (name: string, max: number): number => {
+        const f = fields[name];
+        if (!f) return 0;
+        let raw = NaN;
+        if (typeof f.integerValue === 'string') raw = Number(f.integerValue);
+        else if (typeof f.doubleValue === 'number') raw = f.doubleValue;
+        if (!Number.isFinite(raw) || raw < 0) return 0;
+        return Math.min(max, Math.floor(raw));
+      };
+
+      const readStr = (name: string, maxLen: number): string => {
+        const f = fields[name];
+        if (!f || typeof f.stringValue !== 'string') return '';
+        return sanitizeInlineText(f.stringValue, maxLen);
+      };
+
+      const updatedAtRaw = fields.updatedAt?.timestampValue;
+      const updatedAt =
+        typeof updatedAtRaw === 'string' && updatedAtRaw.length <= 40 ? updatedAtRaw : '';
+
+      // Explicitly omit ownerUid and return flat KWGT-friendly JSON
+      res.status(200).json({
+        total: readNum('totalVideos', 100_000),
+        published: readNum('publishedVideos', 100_000),
+        unpublished: readNum('unpublishedVideos', 100_000),
+        groups: readNum('groupsCount', 10_000),
+        invites: readNum('invitesCount', 10_000),
+        size: readStr('totalSizeLabel', 40),
+        duration: readStr('totalDurationLabel', 40),
+        latestTitle: readStr('latestTitle', 140),
+        updatedAt,
+      });
+    } catch {
+      res.status(502).json({ error: 'Ошибка соединения при обновлении виджета.' });
+    }
+  });
 
   // Serve PWA manifest explicitly with the proper MIME type in both dev and prod
   app.get('/manifest.webmanifest', (_req: Request, res: Response) => {

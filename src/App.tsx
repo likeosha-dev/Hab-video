@@ -83,6 +83,16 @@ import {
   uploadPersonalVideoChunks,
 } from './lib/firestoreSync';
 import {
+  createOrRotateWidgetFeed,
+  disableWidgetFeed,
+  loadMyWidgetConfig,
+  serializeWidgetSnapshot,
+  updateWidgetFeedSnapshot,
+  updateWidgetFeedTitlePref,
+  type PrivateWidgetConfig,
+  type WidgetFeedSnapshot,
+} from './lib/widgetFeedSync';
+import {
   deleteGroupVideo,
   deriveUpdatedGroupPublishState,
   downloadGroupVideoBlob,
@@ -185,6 +195,8 @@ import {
 import {
   deriveStatusFromPlatforms,
   formatDateRu,
+  formatDuration,
+  formatFileSize,
   generateId,
   getPublishedCount,
   getPublishedPlatforms,
@@ -601,6 +613,12 @@ export default function App() {
   const seenNotifIdsRef = useRef<Set<string>>(new Set());
   const notifInitialSnapshotDoneRef = useRef(false);
   const notifPromptAutoShownRef = useRef(false);
+
+  const [kwgtConfig, setKwgtConfig] = useState<PrivateWidgetConfig | null>(null);
+  const [kwgtLoading, setKwgtLoading] = useState(false);
+  const [kwgtBusy, setKwgtBusy] = useState(false);
+  const [kwgtError, setKwgtError] = useState<string | null>(null);
+  const lastPushedKwgtSigRef = useRef<string>('');
 
   const [toast, setToast] = useState<string | null>(null);
   const [tutorialOpen, setTutorialOpen] = useState(false);
@@ -1725,6 +1743,171 @@ export default function App() {
       history: publishedHistory.length,
     };
   }, [stats, recentOpened.length, publishedHistory.length]);
+
+  const kwgtSnapshot = useMemo((): WidgetFeedSnapshot => {
+    let published = 0;
+    let unpublished = 0;
+    let totalBytes = 0;
+    let totalDurationSec = 0;
+    let latestVideo: VideoItem | null = null;
+    let latestMs = -1;
+
+    for (const v of personalVideos) {
+      if (v.status === 'published') published += 1;
+      else unpublished += 1;
+      if (v.fileSize && Number.isFinite(v.fileSize) && v.fileSize > 0) {
+        totalBytes += v.fileSize;
+      }
+      if (v.durationSec && Number.isFinite(v.durationSec) && v.durationSec > 0) {
+        totalDurationSec += v.durationSec;
+      }
+      const createdMs = new Date(v.addedAt).getTime();
+      if (Number.isFinite(createdMs) && createdMs > latestMs) {
+        latestMs = createdMs;
+        latestVideo = v;
+      }
+    }
+
+    return {
+      totalVideos: personalVideos.length,
+      publishedVideos: published,
+      unpublishedVideos: unpublished,
+      groupsCount: groupRefs.length,
+      invitesCount: incomingInvites.length,
+      totalSizeLabel: totalBytes > 0 ? formatFileSize(totalBytes) : '0 КБ',
+      totalDurationLabel: totalDurationSec > 0 ? formatDuration(totalDurationSec) : '0:00',
+      latestTitle: latestVideo?.title ?? '',
+    };
+  }, [personalVideos, groupRefs.length, incomingInvites.length]);
+
+  // Load owner's private KWGT widget feed config when authenticated
+  useEffect(() => {
+    if (!user || !authReady || !profileReady) {
+      setKwgtConfig(null);
+      setKwgtError(null);
+      setKwgtLoading(false);
+      lastPushedKwgtSigRef.current = '';
+      return;
+    }
+    let cancelled = false;
+    setKwgtLoading(true);
+    loadMyWidgetConfig(user.uid)
+      .then((cfg) => {
+        if (cancelled) return;
+        setKwgtConfig(cfg);
+        setKwgtError(null);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setKwgtError('Не удалось загрузить настройки ссылки.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setKwgtLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user, authReady, profileReady]);
+
+  // Push debounced summary-only updates whenever personal hub stats change
+  useEffect(() => {
+    if (
+      !user ||
+      !authReady ||
+      !profileReady ||
+      !isCloudActive ||
+      !cloudSynced ||
+      !kwgtConfig ||
+      kwgtBusy
+    ) {
+      return;
+    }
+    const sig = `${kwgtConfig.token}|${serializeWidgetSnapshot(kwgtSnapshot, kwgtConfig.includeLatestTitle)}`;
+    if (sig === lastPushedKwgtSigRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      lastPushedKwgtSigRef.current = sig;
+      updateWidgetFeedSnapshot(user.uid, kwgtConfig.token, kwgtSnapshot, kwgtConfig.includeLatestTitle).catch(
+        () => {
+          lastPushedKwgtSigRef.current = '';
+        },
+      );
+    }, 2500);
+
+    return () => window.clearTimeout(timer);
+  }, [user, authReady, profileReady, isCloudActive, cloudSynced, kwgtConfig, kwgtSnapshot, kwgtBusy]);
+
+  const handleKwgtEnable = useCallback(async () => {
+    if (!user || !authReady || !profileReady) return;
+    setKwgtBusy(true);
+    setKwgtError(null);
+    try {
+      const cfg = await createOrRotateWidgetFeed(user.uid, kwgtConfig?.token ?? null, kwgtSnapshot, false);
+      setKwgtConfig(cfg);
+      lastPushedKwgtSigRef.current = `${cfg.token}|${serializeWidgetSnapshot(kwgtSnapshot, cfg.includeLatestTitle)}`;
+      showToast('Ссылка для KWGT создана.', 'success');
+    } catch {
+      setKwgtError('Не удалось создать ссылку. Попробуйте ещё раз.');
+    } finally {
+      setKwgtBusy(false);
+    }
+  }, [user, authReady, profileReady, kwgtConfig, kwgtSnapshot, showToast]);
+
+  const handleKwgtRotate = useCallback(async () => {
+    if (!user || !authReady || !profileReady || !kwgtConfig) return;
+    setKwgtBusy(true);
+    setKwgtError(null);
+    try {
+      const cfg = await createOrRotateWidgetFeed(
+        user.uid,
+        kwgtConfig.token,
+        kwgtSnapshot,
+        kwgtConfig.includeLatestTitle,
+      );
+      setKwgtConfig(cfg);
+      lastPushedKwgtSigRef.current = `${cfg.token}|${serializeWidgetSnapshot(kwgtSnapshot, cfg.includeLatestTitle)}`;
+      showToast('Ссылка обновлена. Старый адрес больше не работает.', 'success');
+    } catch {
+      setKwgtError('Не удалось обновить ссылку.');
+    } finally {
+      setKwgtBusy(false);
+    }
+  }, [user, authReady, profileReady, kwgtConfig, kwgtSnapshot, showToast]);
+
+  const handleKwgtDisable = useCallback(async () => {
+    if (!user || !authReady || !profileReady || !kwgtConfig) return;
+    setKwgtBusy(true);
+    setKwgtError(null);
+    try {
+      await disableWidgetFeed(user.uid, kwgtConfig.token);
+      setKwgtConfig(null);
+      lastPushedKwgtSigRef.current = '';
+      showToast('Ссылка для KWGT отключена.', 'info');
+    } catch {
+      setKwgtError('Не удалось отключить ссылку.');
+    } finally {
+      setKwgtBusy(false);
+    }
+  }, [user, authReady, profileReady, kwgtConfig, showToast]);
+
+  const handleKwgtToggleTitle = useCallback(
+    async (include: boolean) => {
+      if (!user || !authReady || !profileReady || !kwgtConfig) return;
+      setKwgtBusy(true);
+      setKwgtError(null);
+      try {
+        await updateWidgetFeedTitlePref(user.uid, kwgtConfig.token, include, kwgtSnapshot);
+        setKwgtConfig((cur) => (cur ? { ...cur, includeLatestTitle: include } : cur));
+        lastPushedKwgtSigRef.current = `${kwgtConfig.token}|${serializeWidgetSnapshot(kwgtSnapshot, include)}`;
+      } catch {
+        setKwgtError('Не удалось сохранить настройку приватности.');
+      } finally {
+        setKwgtBusy(false);
+      }
+    },
+    [user, authReady, profileReady, kwgtConfig, kwgtSnapshot],
+  );
 
   const visibleNavTabs = useMemo(() => {
     const ordered = customization.tabOrder
@@ -4538,6 +4721,14 @@ export default function App() {
         tutorialTotalSteps={TUTORIAL_STEPS.length}
         onStartTutorial={handleStartTutorial}
         onOpenNotificationPrompt={handleOpenNotificationPromptFromSettings}
+        kwgtConfig={kwgtConfig}
+        kwgtLoading={kwgtLoading}
+        kwgtBusy={kwgtBusy}
+        kwgtError={kwgtError}
+        onKwgtEnable={handleKwgtEnable}
+        onKwgtRotate={handleKwgtRotate}
+        onKwgtDisable={handleKwgtDisable}
+        onKwgtToggleTitle={handleKwgtToggleTitle}
         onClose={() => setOwnerModal((prev) => ({ ...prev, open: false }))}
         onSaveSettings={(next) => {
           setSettings(next);

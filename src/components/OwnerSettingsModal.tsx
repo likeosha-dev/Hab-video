@@ -8,6 +8,7 @@ import {
   ExternalLink,
   GraduationCap,
   LayoutGrid,
+  Link2,
   Lock,
   LogIn,
   LogOut,
@@ -15,6 +16,8 @@ import {
   Moon,
   Play,
   Plus,
+  Power,
+  RefreshCw,
   RotateCcw,
   Sun,
   Unlock,
@@ -38,6 +41,7 @@ import type { BrowserNotificationPermission } from '../utils/notifications';
 import { hashPin, isLegacyPinHash, verifyPin } from '../utils/storage';
 import { deriveShortLabel, sanitizeNetworkId } from '../utils/videoHelpers';
 import { isHapticsSupported, triggerFeedback } from '../utils/feedback';
+import { buildWidgetFeedUrl, type PrivateWidgetConfig } from '../lib/widgetFeedSync';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface OwnerSettingsModalProps {
@@ -58,6 +62,14 @@ interface OwnerSettingsModalProps {
   tutorialResumeStep?: number | null;
   tutorialTotalSteps?: number;
   onStartTutorial?: (startStep?: number) => void;
+  kwgtConfig?: PrivateWidgetConfig | null;
+  kwgtLoading?: boolean;
+  kwgtBusy?: boolean;
+  kwgtError?: string | null;
+  onKwgtEnable?: () => void;
+  onKwgtRotate?: () => void;
+  onKwgtDisable?: () => void;
+  onKwgtToggleTitle?: (include: boolean) => void;
 }
 
 const THEME_OPTIONS: { id: ThemeMode; label: string; icon: typeof Sun }[] = [
@@ -103,6 +115,14 @@ export function OwnerSettingsModal({
   tutorialResumeStep = null,
   tutorialTotalSteps = 10,
   onStartTutorial,
+  kwgtConfig = null,
+  kwgtLoading = false,
+  kwgtBusy = false,
+  kwgtError = null,
+  onKwgtEnable,
+  onKwgtRotate,
+  onKwgtDisable,
+  onKwgtToggleTitle,
 }: OwnerSettingsModalProps) {
   const { user, signingIn, authError, signInWithGoogle, signOutUser } = useFirebase();
   const [networks, setNetworks] = useState<SocialNetwork[]>(settings.socialNetworks);
@@ -115,6 +135,7 @@ export function OwnerSettingsModal({
   const [error, setError] = useState<string | null>(null);
   const [widgetSize, setWidgetSize] = useState<HomeWidgetSize>('md');
   const [copiedWidget, setCopiedWidget] = useState<HomeWidgetKind | null>(null);
+  const [copiedKwgt, setCopiedKwgt] = useState<'url' | 'formula' | null>(null);
   const lastHapticPreviewAt = useRef(0);
   const lastSoundPreviewAt = useRef(0);
 
@@ -979,6 +1000,227 @@ export function OwnerSettingsModal({
                     })}
                   </div>
                 </div>
+
+                {/* Live Android Home-Screen Widget Feed (KWGT) */}
+                {onKwgtEnable && (() => {
+                  const feedUrl = kwgtConfig ? buildWidgetFeedUrl(kwgtConfig.token) : '';
+                  const formulaSnippet = feedUrl ? `$wg("${feedUrl}", json, .total)$` : '';
+                  const isPreviewHost =
+                    typeof window !== 'undefined' &&
+                    (window.location.hostname.includes('ais-dev-') ||
+                      window.location.hostname === 'localhost' ||
+                      window.location.hostname === '127.0.0.1');
+
+                  return (
+                    <div className="kadr-subsurface mt-3 space-y-2.5 rounded-xl border p-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="flex items-center gap-1.5 text-xs font-semibold text-[#0F172A] dark:text-slate-100">
+                            <Link2 className="kadr-accent-text h-3.5 w-3.5 shrink-0" />
+                            Живой виджет для KWGT (Android)
+                          </p>
+                          <p className="kadr-muted-text mt-0.5 text-[11px] leading-snug text-[#64748B] dark:text-slate-400">
+                            Личная ссылка с цифрами вашего хаба для настоящего виджета прямо поверх обоев.
+                          </p>
+                        </div>
+                      </div>
+
+                      {!user ? (
+                        <div className="space-y-2 pt-0.5">
+                          <p className="kadr-muted-text text-[11px] text-[#64748B] dark:text-slate-400">
+                            Войдите через Google, чтобы создать защищённую ссылку.
+                          </p>
+                          <button
+                            type="button"
+                            disabled={signingIn}
+                            onClick={() => {
+                              triggerFeedback('open');
+                              void signInWithGoogle();
+                            }}
+                            className="kadr-btn-primary inline-flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold disabled:opacity-60"
+                          >
+                            <LogIn className="h-3.5 w-3.5" />
+                            Войти через Google
+                          </button>
+                        </div>
+                      ) : kwgtLoading ? (
+                        <p className="kadr-muted-text text-[11px] text-[#64748B] dark:text-slate-400">
+                          Загрузка настроек ссылки…
+                        </p>
+                      ) : !kwgtConfig ? (
+                        <button
+                          type="button"
+                          disabled={kwgtBusy}
+                          onClick={() => {
+                            triggerFeedback('open');
+                            onKwgtEnable();
+                          }}
+                          className="kadr-btn-primary inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold disabled:opacity-60"
+                        >
+                          <Link2 className="h-3.5 w-3.5" />
+                          {kwgtBusy ? 'Создание…' : 'Создать ссылку для KWGT'}
+                        </button>
+                      ) : (
+                        <div className="space-y-2.5">
+                          {/* Privacy checkbox (button role="checkbox" for reliable Android Chrome toggle) */}
+                          <button
+                            type="button"
+                            role="checkbox"
+                            aria-checked={kwgtConfig.includeLatestTitle}
+                            data-no-feedback
+                            disabled={kwgtBusy}
+                            onClick={() => {
+                              triggerFeedback('toggle');
+                              onKwgtToggleTitle?.(!kwgtConfig.includeLatestTitle);
+                            }}
+                            className="kadr-divider flex w-full items-start gap-2.5 rounded-lg border px-2.5 py-2 text-left transition-colors disabled:opacity-60"
+                          >
+                            <span
+                              className={`mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
+                                kwgtConfig.includeLatestTitle
+                                  ? 'border-[#1D4ED8] bg-[#1D4ED8] text-white dark:border-blue-500 dark:bg-blue-500'
+                                  : 'border-[#94A3B8] bg-transparent dark:border-slate-500'
+                              }`}
+                            >
+                              {kwgtConfig.includeLatestTitle && <Check className="h-3 w-3 stroke-[3]" />}
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block text-[11px] font-semibold text-[#0F172A] dark:text-slate-100">
+                                Передавать название последнего видео
+                              </span>
+                              <span className="kadr-muted-text block text-[10px] leading-snug text-[#64748B] dark:text-slate-400">
+                                {kwgtConfig.includeLatestTitle
+                                  ? 'Включено: поле .latestTitle содержит заголовок последнего видео.'
+                                  : 'Выключено: передаются только счётчики, размер и длительность.'}
+                              </span>
+                            </span>
+                          </button>
+
+                          {/* Feed URL */}
+                          <div className="space-y-1">
+                            <span className="kadr-muted-text block text-[10px] font-medium uppercase tracking-wide text-[#64748B] dark:text-slate-400">
+                              Ссылка JSON для KWGT
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="text"
+                                readOnly
+                                value={feedUrl}
+                                aria-label="Ссылка JSON для KWGT"
+                                className="kadr-control min-w-0 flex-1 truncate rounded-md border px-2.5 py-1.5 font-mono text-[10px]"
+                              />
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await navigator.clipboard.writeText(feedUrl);
+                                    setCopiedKwgt('url');
+                                    setTimeout(() => setCopiedKwgt((cur) => (cur === 'url' ? null : cur)), 1600);
+                                  } catch {
+                                    // Ignore clipboard errors
+                                  }
+                                }}
+                                aria-label="Скопировать ссылку для KWGT"
+                                className="kadr-control inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border"
+                              >
+                                {copiedKwgt === 'url' ? (
+                                  <Check className="h-3.5 w-3.5 text-[#15803D]" />
+                                ) : (
+                                  <Copy className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Ready KWGT Formula */}
+                          <div className="space-y-1">
+                            <span className="kadr-muted-text block text-[10px] font-medium uppercase tracking-wide text-[#64748B] dark:text-slate-400">
+                              Готовая формула для текста в KWGT
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="text"
+                                readOnly
+                                value={formulaSnippet}
+                                aria-label="Формула для KWGT"
+                                className="kadr-control min-w-0 flex-1 truncate rounded-md border px-2.5 py-1.5 font-mono text-[10px]"
+                              />
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await navigator.clipboard.writeText(formulaSnippet);
+                                    setCopiedKwgt('formula');
+                                    setTimeout(
+                                      () => setCopiedKwgt((cur) => (cur === 'formula' ? null : cur)),
+                                      1600,
+                                    );
+                                  } catch {
+                                    // Ignore clipboard errors
+                                  }
+                                }}
+                                aria-label="Скопировать формулу для KWGT"
+                                className="kadr-control inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border"
+                              >
+                                {copiedKwgt === 'formula' ? (
+                                  <Check className="h-3.5 w-3.5 text-[#15803D]" />
+                                ) : (
+                                  <Copy className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                            </div>
+                            <p className="kadr-muted-text text-[10px] leading-snug text-[#64748B] dark:text-slate-400">
+                              Поля вместо <span className="font-mono">.total</span>:{' '}
+                              <span className="font-mono">
+                                .unpublished .published .groups .invites .size .duration .latestTitle
+                              </span>
+                            </p>
+                          </div>
+
+                          {isPreviewHost && (
+                            <p className="rounded-md border border-amber-300/60 bg-amber-50/70 px-2.5 py-1.5 text-[10px] leading-snug text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+                              Чтобы KWGT работал всегда, копируйте ссылку из настроек на основном адресе сайта (Render).
+                            </p>
+                          )}
+
+                          {/* Rotate & Disable */}
+                          <div className="flex items-center gap-1.5 pt-0.5">
+                            <button
+                              type="button"
+                              disabled={kwgtBusy}
+                              onClick={() => {
+                                triggerFeedback('open');
+                                onKwgtRotate?.();
+                              }}
+                              className="kadr-control inline-flex min-h-[34px] flex-1 items-center justify-center gap-1.5 rounded-md border px-2.5 text-[11px] font-semibold disabled:opacity-60"
+                            >
+                              <RefreshCw className="h-3 w-3" />
+                              Обновить ссылку
+                            </button>
+                            <button
+                              type="button"
+                              disabled={kwgtBusy}
+                              onClick={() => {
+                                triggerFeedback('open');
+                                onKwgtDisable?.();
+                              }}
+                              className="kadr-control inline-flex min-h-[34px] items-center justify-center gap-1 rounded-md border px-2.5 text-[11px] font-semibold text-[#DC2626] disabled:opacity-60 dark:text-red-400"
+                            >
+                              <Power className="h-3 w-3" />
+                              Отключить
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {kwgtError && (
+                        <p className="text-[11px] font-medium text-[#DC2626] dark:text-red-400">
+                          {kwgtError}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Notifications Permission Prompt */}
