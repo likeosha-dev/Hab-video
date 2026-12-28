@@ -23,6 +23,9 @@ try {
       localCache: persistentLocalCache({
         tabManager: persistentMultipleTabManager(),
       }),
+      // Automatically falls back to HTTP long-polling when WebChannel streaming
+      // is blocked or unstable (mobile networks, VPNs, proxies, embedded iframes).
+      experimentalAutoDetectLongPolling: true,
     },
     firebaseConfig.firestoreDatabaseId,
   );
@@ -93,11 +96,40 @@ export async function testConnection(): Promise<void> {
   if (connectionTested) return;
   connectionTested = true;
   if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-  try {
+
+  const attempt = async () => {
     await getDocFromServer(doc(db, 'test', 'connection'));
+  };
+
+  try {
+    await attempt();
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
+    // Reaching Firestore and getting permission-denied confirms backend connectivity.
+    if (code === 'permission-denied') return;
+
+    if (
+      (error instanceof Error && error.message.includes('the client is offline')) ||
+      code === 'unavailable'
+    ) {
+      // Retry once after allowing auto-detected long-polling to establish.
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      try {
+        await attempt();
+      } catch (retryError) {
+        const retryCode =
+          typeof retryError === 'object' && retryError !== null && 'code' in retryError
+            ? String((retryError as { code?: unknown }).code)
+            : '';
+        if (retryCode === 'permission-denied') return;
+        console.warn(
+          'Cloud Firestore backend is temporarily unreachable; continuing with offline cache.',
+        );
+      }
     }
   }
 }
