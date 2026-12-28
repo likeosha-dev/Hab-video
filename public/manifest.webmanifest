@@ -29,5 +29,31 @@
       "type": "image/png",
       "purpose": "maskable"
     }
+  ],
+  "shortcuts": [
+    {
+      "name": "Обзор видео",
+      "short_name": "Видео",
+      "url": "/?widget=video_overview&size=md",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Общие группы",
+      "short_name": "Группы",
+      "url": "/?widget=groups_overview&size=md",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Прогресс по соцсетям",
+      "short_name": "Прогресс",
+      "url": "/?widget=publish_progress&size=lg",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Последнее видео",
+      "short_name": "Последнее",
+      "url": "/?widget=latest_video&size=sm",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    }
   ]
 }

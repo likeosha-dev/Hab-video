@@ -37,8 +37,15 @@ import {
 } from './components/AppTutorialModal';
 import { ConfirmDeleteModal } from './components/ConfirmDeleteModal';
 import { CustomizationModal } from './components/CustomizationModal';
-import { DashboardWidgets } from './components/DashboardWidgets';
 import { GroupsModal } from './components/GroupsModal';
+import { StandaloneWidgetView } from './components/StandaloneWidgetView';
+import {
+  buildHomeWidgetUrl,
+  parseHomeWidgetKind,
+  parseHomeWidgetSize,
+  type HomeWidgetKind,
+  type HomeWidgetSize,
+} from './types/widgets';
 import { LaunchSplash, type SplashPhase } from './components/LaunchSplash';
 import { NotificationPermissionModal } from './components/NotificationPermissionModal';
 import { NotificationsModal } from './components/NotificationsModal';
@@ -521,6 +528,19 @@ export default function App() {
   const [customBgPhoto, setCustomBgPhoto] = useState<string | null>(() =>
     loadCustomBackgroundPhoto(),
   );
+  const [standaloneWidget, setStandaloneWidget] = useState<{
+    kind: HomeWidgetKind;
+    size: HomeWidgetSize;
+  } | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    const kind = parseHomeWidgetKind(params.get('widget'));
+    if (!kind) return null;
+    return {
+      kind,
+      size: parseHomeWidgetSize(params.get('size'), 'md'),
+    };
+  });
 
   const [activeTab, setActiveTab] = useState<HubTab>('unpublished');
   const [searchQuery, setSearchQuery] = useState('');
@@ -3385,49 +3405,6 @@ export default function App() {
       );
     }
 
-    if (blockId === 'widgets') {
-      return (
-        <DashboardWidgets
-          key="widgets"
-          widgets={customization.widgets}
-          videos={videos}
-          stats={stats}
-          networks={activeNetworks}
-          networkPublishedCounts={networkPublishedCounts}
-          publishFilter={publishFilter}
-          recentOpened={recentOpened}
-          publishedHistory={isGroupMode ? [] : publishedHistory}
-          localUnsyncedCount={localUnsyncedFileVideos.length}
-          isCloudActive={isCloudActive}
-          isGroupMode={isGroupMode}
-          isGroupLocked={isGroupLocked}
-          activeGroupId={activeGroupId}
-          activeGroupHeader={activeGroupHeader}
-          activeGroupKeyUnlocked={Boolean(activeGroupKey)}
-          activeGroupMembers={activeGroupMembers}
-          groupRefs={groupRefs}
-          groupKeys={groupKeys}
-          incomingInvites={incomingInvites}
-          myGroupPermissions={myGroupPermissions}
-          canUpload={canUploadVideos}
-          onChangeWidgets={(nextWidgets) =>
-            setCustomization((prev) => ({ ...prev, widgets: nextWidgets }))
-          }
-          onOpenCustomization={() => setIsCustomizationOpen(true)}
-          onSelectTab={handleSelectTab}
-          onSetPublishFilter={setPublishFilter}
-          onPlayVideo={(v) => setPlayingVideoId(v.id)}
-          onPublishVideo={(v) => setPublishingVideoId(v.id)}
-          onOpenRecentEntry={handleOpenRecentEntry}
-          onPickRandomUnpublished={handlePickRandomUnpublished}
-          onOpenAddVideo={handleOpenAdd}
-          onOpenGroupsModal={() => setIsGroupsModalOpen(true)}
-          onSelectWorkspace={(gid) => setActiveGroupId(gid)}
-          onLockGroup={handleLockGroup}
-        />
-      );
-    }
-
     if (blockId === 'network_tabs') {
       return (
         <div key="network_tabs" className="mt-4 flex items-center gap-1.5 overflow-x-auto pb-1">
@@ -3898,6 +3875,44 @@ export default function App() {
     setCustomBgPhoto(dataUrl);
     return true;
   };
+
+  if (standaloneWidget) {
+    return (
+      <StandaloneWidgetView
+        kind={standaloneWidget.kind}
+        size={standaloneWidget.size}
+        videos={videos}
+        networks={activeNetworks}
+        networkPublishedCounts={networkPublishedCounts}
+        recentOpened={recentOpened}
+        publishedHistory={isGroupMode ? [] : publishedHistory}
+        groupRefs={groupRefs}
+        groupKeys={groupKeys}
+        incomingInvites={incomingInvites}
+        isGroupMode={isGroupMode}
+        isGroupLocked={isGroupLocked}
+        activeGroupHeader={activeGroupHeader}
+        activeGroupMembersCount={activeGroupMembers.length}
+        isCloudActive={isCloudActive}
+        onChangeWidget={(kind, size) => {
+          setStandaloneWidget({ kind, size });
+          try {
+            window.history.replaceState(null, '', buildHomeWidgetUrl(kind, size));
+          } catch {
+            // Ignore history restrictions
+          }
+        }}
+        onOpenApp={() => {
+          setStandaloneWidget(null);
+          try {
+            window.history.replaceState(null, '', '/');
+          } catch {
+            // Ignore history restrictions
+          }
+        }}
+      />
+    );
+  }
 
   return (
     <div className="kadr-shell relative min-h-screen transition-colors duration-200">

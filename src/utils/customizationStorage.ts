@@ -6,9 +6,6 @@ import type {
   LayoutBlockId,
   PhotoPalette,
   StylePresetId,
-  WidgetConfig,
-  WidgetKind,
-  WidgetSize,
 } from '../types/customization';
 import {
   ACCENT_COLORS,
@@ -18,7 +15,6 @@ import {
   DEFAULT_GLASS_EFFECT,
   DEFAULT_MATTE_EFFECT,
   DEFAULT_TAB_ORDER,
-  DEFAULT_WIDGETS,
   STYLE_PRESETS,
 } from '../types/customization';
 import type { HubTab } from '../types/video';
@@ -30,41 +26,6 @@ const VALID_STYLES = new Set<string>(STYLE_PRESETS.map((s) => s.id));
 const VALID_ACCENTS = new Set<string>(ACCENT_COLORS.map((a) => a.id));
 const VALID_BLOCKS = new Set<string>(DEFAULT_BLOCK_ORDER);
 const VALID_TABS = new Set<string>(DEFAULT_TAB_ORDER);
-const VALID_WIDGET_KINDS = new Set<string>(DEFAULT_WIDGETS.map((w) => w.kind));
-const VALID_WIDGET_SIZES = new Set<string>(['sm', 'md', 'lg']);
-
-function normalizeWidgets(raw: unknown): WidgetConfig[] {
-  if (!Array.isArray(raw)) {
-    return DEFAULT_WIDGETS.map((w) => ({ ...w }));
-  }
-  const seen = new Set<string>();
-  const out: WidgetConfig[] = [];
-  for (const item of raw) {
-    if (!item || typeof item !== 'object') continue;
-    const obj = item as Partial<WidgetConfig>;
-    if (typeof obj.kind !== 'string' || !VALID_WIDGET_KINDS.has(obj.kind)) continue;
-    const kind = obj.kind as WidgetKind;
-    if (seen.has(kind)) continue;
-    seen.add(kind);
-    const fallback = DEFAULT_WIDGETS.find((w) => w.kind === kind)!;
-    const size: WidgetSize =
-      typeof obj.size === 'string' && VALID_WIDGET_SIZES.has(obj.size)
-        ? (obj.size as WidgetSize)
-        : fallback.size;
-    out.push({
-      id: typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : fallback.id,
-      kind,
-      size,
-      visible: typeof obj.visible === 'boolean' ? obj.visible : fallback.visible,
-    });
-  }
-  for (const def of DEFAULT_WIDGETS) {
-    if (!seen.has(def.kind)) {
-      out.push({ ...def });
-    }
-  }
-  return out;
-}
 
 function normalizeOrder<T extends string>(raw: unknown, validSet: Set<string>, fallback: T[]): T[] {
   if (!Array.isArray(raw)) return [...fallback];
@@ -229,13 +190,9 @@ export function loadCustomization(): CustomizationSettings {
       hiddenTabs,
       compactHeader: Boolean(parsed.compactHeader),
       showNetworkTabs: typeof parsed.showNetworkTabs === 'boolean' ? parsed.showNetworkTabs : true,
-      widgets: normalizeWidgets(parsed.widgets),
     };
   } catch {
-    return {
-      ...DEFAULT_CUSTOMIZATION,
-      widgets: DEFAULT_WIDGETS.map((w) => ({ ...w })),
-    };
+    return { ...DEFAULT_CUSTOMIZATION };
   }
 }
 

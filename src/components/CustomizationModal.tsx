@@ -24,7 +24,6 @@ import type {
   GlassEffectSettings,
   LayoutBlockId,
   StylePresetId,
-  WidgetSize,
 } from '../types/customization';
 import {
   ACCENT_COLORS,
@@ -32,7 +31,6 @@ import {
   DEFAULT_CUSTOMIZATION,
   DEFAULT_GLASS_EFFECT,
   DEFAULT_MATTE_EFFECT,
-  DEFAULT_WIDGETS,
   getCalendarSeason,
   getStylePresetMeta,
   isHalloweenPeriod,
@@ -40,8 +38,6 @@ import {
   LAYOUT_BLOCK_LABELS,
   resolveActiveStylePreset,
   STYLE_PRESETS,
-  WIDGET_META,
-  WIDGET_SIZE_LABELS,
 } from '../types/customization';
 import type { HubTab, SocialNetwork } from '../types/video';
 import { TAB_LABELS } from '../types/video';
@@ -1353,115 +1349,6 @@ export function CustomizationModal({
                               {isHidden ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                             </button>
                           )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Widgets size, order & visibility */}
-              <div className="kadr-divider border-t pt-5">
-                <h3 className="mb-1 text-xs font-semibold">
-                  Виджеты видео и групп
-                </h3>
-                <p className="kadr-muted-text mb-2.5 text-[11px] text-[#64748B] dark:text-slate-400">
-                  Выбирайте размер карточек (S — малый, M — средний, L — большой), порядок и видимость.
-                </p>
-                <div className="space-y-1.5">
-                  {(customization.widgets?.length ? customization.widgets : DEFAULT_WIDGETS).map((widget, idx, list) => {
-                    const meta = WIDGET_META[widget.kind];
-                    return (
-                      <div
-                        key={widget.id}
-                        className={`kadr-subsurface flex flex-col gap-2 rounded-lg border px-3 py-2 sm:flex-row sm:items-center sm:justify-between ${
-                          !widget.visible ? 'border-dashed opacity-60' : ''
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <p className="text-xs font-semibold">{meta.label}</p>
-                          <p className="kadr-muted-text truncate text-[11px] text-[#64748B] dark:text-slate-400">
-                            {meta.description}
-                          </p>
-                        </div>
-                        <div className="flex shrink-0 items-center justify-between gap-1.5 sm:justify-end">
-                          <div
-                            className="kadr-control inline-flex items-center rounded-md border p-0.5"
-                            role="group"
-                            aria-label={`Размер виджета «${meta.label}»`}
-                          >
-                            {(['sm', 'md', 'lg'] as WidgetSize[]).map((sz) => {
-                              const active = widget.size === sz;
-                              return (
-                                <button
-                                  key={sz}
-                                  type="button"
-                                  onClick={() =>
-                                    update({
-                                      widgets: list.map((item) =>
-                                        item.id === widget.id ? { ...item, size: sz } : item,
-                                      ),
-                                    })
-                                  }
-                                  title={WIDGET_SIZE_LABELS[sz].label}
-                                  aria-label={`${meta.label}: ${WIDGET_SIZE_LABELS[sz].label}`}
-                                  aria-pressed={active}
-                                  className={`h-6 w-6 rounded text-[10px] font-bold transition-colors ${
-                                    active
-                                      ? 'kadr-btn-primary bg-[#1D4ED8] text-white'
-                                      : 'text-[#64748B] hover:text-current dark:text-slate-400'
-                                  }`}
-                                >
-                                  {WIDGET_SIZE_LABELS[sz].short}
-                                </button>
-                              );
-                            })}
-                          </div>
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              disabled={idx === 0}
-                              onClick={() => update({ widgets: moveItem(list, idx, idx - 1) })}
-                              aria-label={`Поднять виджет «${meta.label}»`}
-                              className="kadr-control inline-flex h-7 w-7 items-center justify-center rounded border disabled:opacity-35"
-                            >
-                              <ArrowUp className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={idx === list.length - 1}
-                              onClick={() => update({ widgets: moveItem(list, idx, idx + 1) })}
-                              aria-label={`Опустить виджет «${meta.label}»`}
-                              className="kadr-control inline-flex h-7 w-7 items-center justify-center rounded border disabled:opacity-35"
-                            >
-                              <ArrowDown className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                update({
-                                  widgets: list.map((item) =>
-                                    item.id === widget.id
-                                      ? { ...item, visible: !item.visible }
-                                      : item,
-                                  ),
-                                })
-                              }
-                              title={widget.visible ? 'Скрыть виджет' : 'Показать виджет'}
-                              aria-label={
-                                widget.visible
-                                  ? `Скрыть виджет «${meta.label}»`
-                                  : `Показать виджет «${meta.label}»`
-                              }
-                              className="kadr-control inline-flex h-7 w-7 items-center justify-center rounded border"
-                            >
-                              {widget.visible ? (
-                                <Eye className="h-3.5 w-3.5" />
-                              ) : (
-                                <EyeOff className="h-3.5 w-3.5" />
-                              )}
-                            </button>
-                          </div>
                         </div>
                       </div>
                     );
