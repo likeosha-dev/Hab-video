@@ -868,6 +868,117 @@
         }
       },
       "required": ["uid", "groupId", "deviceId", "endpoint", "p256dh", "auth", "updatedAt"]
+    },
+    "MiniGameSummary": {
+      "title": "MiniGameSummary",
+      "description": "Per-user personal best statistics across the four built-in mini-games, synced across devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the owner."
+        },
+        "flappyBest": {
+          "type": "number",
+          "description": "Best Flappy Bird score (0..1000000)."
+        },
+        "tetrisBest": {
+          "type": "number",
+          "description": "Best Tetris score (0..10000000)."
+        },
+        "tetrisBestLines": {
+          "type": "number",
+          "description": "Best Tetris cleared lines count (0..100000)."
+        },
+        "doodleBest": {
+          "type": "number",
+          "description": "Best Doodle Jump score (0..10000000)."
+        },
+        "minesweeperWins": {
+          "type": "number",
+          "description": "Total Minesweeper wins (0..100000)."
+        },
+        "minesweeperBestEasy": {
+          "type": "number",
+          "description": "Fastest 9x9 Minesweeper clear time in seconds (1..99999) or null."
+        },
+        "minesweeperBestMedium": {
+          "type": "number",
+          "description": "Fastest 12x12 Minesweeper clear time in seconds (1..99999) or null."
+        },
+        "minesweeperBestHard": {
+          "type": "number",
+          "description": "Fastest 16x16 Minesweeper clear time in seconds (1..99999) or null."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last record update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "flappyBest",
+        "tetrisBest",
+        "tetrisBestLines",
+        "doodleBest",
+        "minesweeperWins",
+        "updatedAt"
+      ]
+    },
+    "SavedGameRecord": {
+      "title": "SavedGameRecord",
+      "description": "Individual mini-game record entry explicitly saved by the player with score, mode details, and optional note.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the owner."
+        },
+        "gameId": {
+          "type": "string",
+          "enum": ["flappy", "tetris", "minesweeper", "doodle"],
+          "description": "Identifier of the mini-game."
+        },
+        "score": {
+          "type": "number",
+          "description": "Primary numeric score (or win count/time metric)."
+        },
+        "lines": {
+          "type": "number",
+          "description": "Optional cleared lines count for Tetris."
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["easy", "medium", "hard"],
+          "description": "Optional difficulty level for Minesweeper."
+        },
+        "elapsedSec": {
+          "type": "number",
+          "description": "Optional clear duration in seconds for Minesweeper."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Optional short label or player note."
+        },
+        "recordedAt": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40,
+          "description": "ISO timestamp when the record was saved."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when written."
+        }
+      },
+      "required": ["ownerId", "gameId", "score", "note", "recordedAt", "createdAt"]
     }
   },
   "firestore": {
@@ -878,6 +989,14 @@
     "/users/{userId}/settings/{settingId}": {
       "schema": { "$ref": "#/entities/UserSettings" },
       "description": "Per-user hub preferences stored at document ID 'preferences'."
+    },
+    "/users/{userId}/gameStats/{statId}": {
+      "schema": { "$ref": "#/entities/MiniGameSummary" },
+      "description": "Per-user mini-game personal best summary stored at document ID 'summary'."
+    },
+    "/users/{userId}/gameRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/SavedGameRecord" },
+      "description": "Per-user saved mini-game record entries."
     },
     "/users/{userId}/videos/{videoId}": {
       "schema": { "$ref": "#/entities/VideoRecord" },

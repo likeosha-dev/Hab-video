@@ -604,6 +604,73 @@ service cloud.firestore {
         data.updatedAt is timestamp && data.updatedAt == request.time;
     }
 
+    function isValidMiniGameSummary(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'flappyBest',
+          'tetrisBest',
+          'tetrisBestLines',
+          'doodleBest',
+          'minesweeperWins',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'flappyBest',
+          'tetrisBest',
+          'tetrisBestLines',
+          'doodleBest',
+          'minesweeperWins',
+          'minesweeperBestEasy',
+          'minesweeperBestMedium',
+          'minesweeperBestHard',
+          'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) && data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.flappyBest is int && data.flappyBest >= 0 && data.flappyBest <= 1000000 &&
+        data.tetrisBest is int && data.tetrisBest >= 0 && data.tetrisBest <= 10000000 &&
+        data.tetrisBestLines is int && data.tetrisBestLines >= 0 && data.tetrisBestLines <= 100000 &&
+        data.doodleBest is int && data.doodleBest >= 0 && data.doodleBest <= 10000000 &&
+        data.minesweeperWins is int && data.minesweeperWins >= 0 && data.minesweeperWins <= 100000 &&
+        (!('minesweeperBestEasy' in data) || data.minesweeperBestEasy == null || (data.minesweeperBestEasy is int && data.minesweeperBestEasy >= 1 && data.minesweeperBestEasy <= 99999)) &&
+        (!('minesweeperBestMedium' in data) || data.minesweeperBestMedium == null || (data.minesweeperBestMedium is int && data.minesweeperBestMedium >= 1 && data.minesweeperBestMedium <= 99999)) &&
+        (!('minesweeperBestHard' in data) || data.minesweeperBestHard == null || (data.minesweeperBestHard is int && data.minesweeperBestHard >= 1 && data.minesweeperBestHard <= 99999)) &&
+        data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidSavedGameRecord(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'gameId',
+          'score',
+          'note',
+          'recordedAt',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'gameId',
+          'score',
+          'lines',
+          'difficulty',
+          'elapsedSec',
+          'note',
+          'recordedAt',
+          'createdAt'
+        ]) &&
+        isValidId(data.ownerId) && data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.gameId is string && data.gameId in ['flappy', 'tetris', 'minesweeper', 'doodle'] &&
+        data.score is int && data.score >= 0 && data.score <= 10000000 &&
+        (!('lines' in data) || data.lines == null || (data.lines is int && data.lines >= 0 && data.lines <= 100000)) &&
+        (!('difficulty' in data) || data.difficulty == null || (data.difficulty is string && data.difficulty in ['easy', 'medium', 'hard'])) &&
+        (!('elapsedSec' in data) || data.elapsedSec == null || (data.elapsedSec is int && data.elapsedSec >= 1 && data.elapsedSec <= 99999)) &&
+        data.note is string && data.note.size() <= 80 &&
+        data.recordedAt is string && data.recordedAt.size() >= 10 && data.recordedAt.size() <= 40 &&
+        data.createdAt is timestamp;
+    }
+
     // ===== Public Non-PII Кадр ID Directory =====
     match /handles/{handleId} {
       allow get: if isVerifiedUser() && isValidHandleId(handleId);
@@ -658,6 +725,45 @@ service cloud.firestore {
             'updatedAt'
           ]);
         allow delete: if isOwner(userId) && settingId == 'preferences';
+      }
+
+      // ===== User Mini-Game Best Records Summary =====
+      match /gameStats/{statId} {
+        allow get: if isOwner(userId) && statId == 'summary';
+        allow list: if false;
+        allow create: if isOwner(userId) &&
+          statId == 'summary' &&
+          isValidMiniGameSummary(incoming(), userId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isOwner(userId) &&
+          statId == 'summary' &&
+          isValidMiniGameSummary(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'flappyBest',
+            'tetrisBest',
+            'tetrisBestLines',
+            'doodleBest',
+            'minesweeperWins',
+            'minesweeperBestEasy',
+            'minesweeperBestMedium',
+            'minesweeperBestHard',
+            'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && statId == 'summary';
+      }
+
+      // ===== User Saved Mini-Game Record Entries =====
+      match /gameRecords/{recordId} {
+        allow get: if isOwner(userId) && isValidId(recordId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(recordId) &&
+          isValidSavedGameRecord(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(recordId);
       }
 
       // ===== User Videos Queue =====

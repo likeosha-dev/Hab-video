@@ -11,6 +11,7 @@ import {
   Crown,
   Film,
   FolderInput,
+  Gamepad2,
   Grid2x2,
   KeyRound,
   LayoutGrid,
@@ -38,6 +39,7 @@ import {
 import { ConfirmDeleteModal } from './components/ConfirmDeleteModal';
 import { CustomizationModal } from './components/CustomizationModal';
 import { GroupsModal } from './components/GroupsModal';
+import { MiniGamesModal } from './components/games/MiniGamesModal';
 import { LaunchSplash, type SplashPhase } from './components/LaunchSplash';
 import { NotificationPermissionModal } from './components/NotificationPermissionModal';
 import { NotificationsModal } from './components/NotificationsModal';
@@ -568,6 +570,7 @@ export default function App() {
 
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [isGamesOpen, setIsGamesOpen] = useState(false);
   const [isNotifPromptOpen, setIsNotifPromptOpen] = useState(false);
   const [splashPhase, setSplashPhase] = useState<SplashPhase>('enter');
   const [introAnimDone, setIntroAnimDone] = useState(false);
@@ -1351,6 +1354,7 @@ export default function App() {
     if (
       isNotifPromptOpen ||
       isNotificationsOpen ||
+      isGamesOpen ||
       ownerModal.open ||
       isGroupsModalOpen ||
       isFormOpen ||
@@ -1380,6 +1384,7 @@ export default function App() {
     notificationPermission,
     isNotifPromptOpen,
     isNotificationsOpen,
+    isGamesOpen,
     ownerModal.open,
     isGroupsModalOpen,
     isFormOpen,
@@ -3960,6 +3965,16 @@ export default function App() {
           </nav>
 
           <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsGamesOpen(true)}
+              aria-label="Мини-игры"
+              title="Мини-игры"
+              className="kadr-surface-control relative inline-flex h-10 w-10 items-center justify-center rounded-md border border-[#E4E7EC] bg-white text-[#334155] transition-colors hover:opacity-90 shrink-0 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
+            >
+              <Gamepad2 className="h-4 w-4" />
+            </button>
+
             {user && (
               <button
                 type="button"
@@ -4544,6 +4559,8 @@ export default function App() {
           setActiveGroupId(gid);
         }}
       />
+
+      <MiniGamesModal isOpen={isGamesOpen} onClose={() => setIsGamesOpen(false)} />
 
       <NotificationPermissionModal
         isOpen={isNotifPromptOpen}
