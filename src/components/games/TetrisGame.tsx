@@ -20,7 +20,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { TetrisGarland, type TetrisGarlandHandle } from './TetrisGarland';
+import { NewYearGarland, type NewYearGarlandHandle } from '../NewYearGarland';
 import {
   playGameSfx,
   updateTetrisBest,
@@ -392,7 +392,7 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
   const rightBoardGlowRef = useRef<HTMLDivElement | null>(null);
   const boardFrameRef = useRef<HTMLDivElement | null>(null);
   const musicRef = useRef<TetrisChiptunePlayer | null>(null);
-  const garlandRef = useRef<TetrisGarlandHandle | null>(null);
+  const garlandRef = useRef<NewYearGarlandHandle | null>(null);
 
   const [boardSize, setBoardSize] = useState<{ w: number; h: number }>({ w: 200, h: 400 });
   const [phase, setPhase] = useState<GamePhase>('TITLE_MENU');
@@ -1765,7 +1765,7 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
 
   return (
     <div className="relative -mx-2 flex h-full min-h-0 flex-col items-center gap-1.5 overflow-hidden px-2 sm:-mx-4 sm:gap-2 sm:px-4">
-      {garlandEnabled && <TetrisGarland ref={garlandRef} />}
+      {garlandEnabled && <NewYearGarland ref={garlandRef} zIndexClass="z-[60]" />}
       {/* GPU-composited audio-reactive neon side strips & ambient glow */}
       <div
         ref={leftNeonHaloRef}

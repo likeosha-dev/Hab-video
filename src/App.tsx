@@ -42,6 +42,7 @@ import { CustomizationModal } from './components/CustomizationModal';
 import { GroupsModal } from './components/GroupsModal';
 import { MiniGamesModal } from './components/games/MiniGamesModal';
 import { LaunchSplash, type SplashPhase } from './components/LaunchSplash';
+import { NewYearGarland } from './components/NewYearGarland';
 import { NotificationPermissionModal } from './components/NotificationPermissionModal';
 import { NotificationsModal } from './components/NotificationsModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -3918,6 +3919,7 @@ export default function App() {
       customBgPhoto,
   );
   const isMarblePresetActive = !isCustomPhotoActive && activeStylePresetId === 'marble';
+  const isNewYearPresetActive = !isCustomPhotoActive && activeStylePresetId === 'newyear';
   const customPhotoScrimRgba = (() => {
     const opacity = ((customization.customBackground?.scrimOpacity ?? 28) / 100).toFixed(2);
     const isDarkPhoto = customization.customBackground?.palette
@@ -4000,6 +4002,10 @@ export default function App() {
       )}
 
       <LaunchSplash onPhaseChange={setSplashPhase} />
+
+      {isNewYearPresetActive && splashPhase !== 'enter' && (
+        <NewYearGarland autoAnimate paused={isGamesOpen} zIndexClass="z-40" />
+      )}
 
       {/* Strict 3-zone Top Bar */}
       <header
