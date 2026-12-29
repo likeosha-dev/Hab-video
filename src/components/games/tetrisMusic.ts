@@ -321,7 +321,8 @@ export class TetrisChiptunePlayer {
   private neonDriveHigh = 0.5;
   private neonKickAvg = 0.16;
   private neonSnareAvg = 0.12;
-  private neonHatAvg = 0.08;
+  private neonNoiseAvg = 0.05;
+  private neonPrevNoise = 0;
   private neonEnergy = 0;
   private neonBass = 0;
   private neonDrum = 0;
@@ -344,7 +345,7 @@ export class TetrisChiptunePlayer {
         this.masterGain = this.ctx.createGain();
         this.analyser = this.ctx.createAnalyser();
         this.analyser.fftSize = 512;
-        this.analyser.smoothingTimeConstant = 0.4;
+        this.analyser.smoothingTimeConstant = 0.32;
         this.freqData = new Uint8Array(this.analyser.frequencyBinCount) as Uint8Array<ArrayBuffer>;
         this.masterGain.connect(this.analyser);
         this.analyser.connect(this.ctx.destination);
@@ -468,6 +469,8 @@ export class TetrisChiptunePlayer {
       this.neonDriveFast = 0;
       this.neonDriveLow = 0.18;
       this.neonDriveHigh = 0.5;
+      this.neonNoiseAvg = 0.05;
+      this.neonPrevNoise = 0;
       this.neonDrum = 0;
       this.neonMood = 0;
     }
@@ -575,6 +578,7 @@ export class TetrisChiptunePlayer {
       this.neonMood *= decaySlow;
       this.neonPrevBass = 0;
       this.neonPrevFull = 0;
+      this.neonPrevNoise = 0;
       return {
         energy: this.neonEnergy,
         bass: this.neonBass,
@@ -589,7 +593,7 @@ export class TetrisChiptunePlayer {
     let midRaw = 0;
     let highRaw = 0;
     let snareBandRaw = 0;
-    let hatBandRaw = 0;
+    let noiseBandRaw = 0;
     let densityRaw = 0;
     let gotSpectrum = false;
 
@@ -637,16 +641,16 @@ export class TetrisChiptunePlayer {
         }
         snareBandRaw = snareEnd > snareStart ? snareSum / ((snareEnd - snareStart) * 255) : 0;
 
-        // Hi-hat / crash noise transient band: bins 44..96 ≈ 3780..8260Hz
-        const hatStart = Math.min(44, len);
-        const hatEnd = Math.min(96, len);
-        let hatSum = 0;
-        for (let i = hatStart; i < hatEnd; i++) {
-          hatSum += this.freqData[i];
+        // Upper broadband 8-bit noise drum ("пшык") band: bins 52..165 ≈ 4.5..14.2kHz
+        const noiseStart = Math.min(52, len);
+        const noiseEnd = Math.min(165, len);
+        let noiseSum = 0;
+        for (let i = noiseStart; i < noiseEnd; i++) {
+          noiseSum += this.freqData[i];
         }
-        hatBandRaw = hatEnd > hatStart ? hatSum / ((hatEnd - hatStart) * 255) : 0;
+        noiseBandRaw = noiseEnd > noiseStart ? noiseSum / ((noiseEnd - noiseStart) * 255) : 0;
 
-        gotSpectrum = bassRaw > 0.004 || midRaw > 0.004 || highRaw > 0.004;
+        gotSpectrum = bassRaw > 0.004 || midRaw > 0.004 || highRaw > 0.004 || noiseBandRaw > 0.004;
       } catch {
         gotSpectrum = false;
       }
@@ -660,15 +664,27 @@ export class TetrisChiptunePlayer {
         : 1 / Math.max(0.32, (this.musicVolume / 100) * 1.25);
       const clampedComp = Math.min(2.6, gainComp);
 
-      // Compute spectral density scaled to current volume so quiet listening levels detect "шквал" identically
+      // Compute broadband spectral density (wall of sound) AND upper-spectrum noise spread (8-bit "пшык" drums)
+      let noiseSpread = 0;
       if (this.freqData) {
-        const densEnd = Math.min(68, this.freqData.length);
-        const binThresh = Math.max(18, Math.round(56 / clampedComp));
+        const len = this.freqData.length;
+        const densEnd = Math.min(68, len);
+        // Stricter threshold so soft melodies in calm verses don't look like a "wall of sound"
+        const binThresh = Math.max(24, Math.round(84 / clampedComp));
         let activeBins = 0;
         for (let i = 2; i < densEnd; i++) {
           if (this.freqData[i] >= binThresh) activeBins += 1;
         }
         densityRaw = densEnd > 2 ? activeBins / (densEnd - 2) : 0;
+
+        const nStart = Math.min(52, len);
+        const nEnd = Math.min(165, len);
+        const nThresh = Math.max(8, Math.round(24 / clampedComp));
+        let nActive = 0;
+        for (let i = nStart; i < nEnd; i++) {
+          if (this.freqData[i] >= nThresh) nActive += 1;
+        }
+        noiseSpread = nEnd > nStart ? nActive / (nEnd - nStart) : 0;
       }
 
       const bNorm = Math.min(1, bassRaw * clampedComp);
@@ -712,24 +728,34 @@ export class TetrisChiptunePlayer {
       );
 
       // Responsive sustained "wall of sound" / "шквал" power (never self-cancels over time!)
-      const densityBoost = Math.min(1, densityRaw * 1.28);
-      const rawHeavy = fullNorm * 0.5 + densityBoost * 0.34 + bNorm * 0.16;
-      const driveTau = rawHeavy > this.neonDriveFast ? 0.16 : 0.38;
+      const densityBoost = Math.min(1, densityRaw * 1.32);
+      const rawHeavy = fullNorm * 0.52 + densityBoost * 0.34 + bNorm * 0.14;
+      const driveTau = rawHeavy > this.neonDriveFast ? 0.16 : 0.36;
       this.neonDriveFast += (rawHeavy - this.neonDriveFast) * lerpRate(driveTau);
 
-      // Anchor Drive low/high bounds firmly so long choruses stay bright & red without fading out after 3s
-      const lowRate = this.neonDriveFast < this.neonDriveLow ? lerpRate(1.2) : lerpRate(45.0);
-      const highRate = this.neonDriveFast > this.neonDriveHigh ? lerpRate(0.5) : lerpRate(28.0);
-      this.neonDriveLow = Math.min(0.26, this.neonDriveLow + (this.neonDriveFast - this.neonDriveLow) * lowRate);
-      this.neonDriveHigh = Math.max(0.48, this.neonDriveHigh + (this.neonDriveFast - this.neonDriveHigh) * highRate);
+      // Update song peak quickly on new louder sections; decay very slowly so quiet verses stay accurately low
+      const highRate = this.neonDriveFast > this.neonDriveHigh ? lerpRate(0.45) : lerpRate(32.0);
+      this.neonDriveHigh = Math.max(0.46, this.neonDriveHigh + (this.neonDriveFast - this.neonDriveHigh) * highRate);
 
-      const driveSpan = Math.max(0.22, this.neonDriveHigh - this.neonDriveLow);
+      // Update calm baseline whenever the track drops down to a quieter section,
+      // AND freeze it while near peak loudness so a long loud "шквал" NEVER fades out after a few seconds!
+      if (this.neonDriveFast < this.neonDriveLow) {
+        this.neonDriveLow += (this.neonDriveFast - this.neonDriveLow) * lerpRate(0.8);
+      } else if (this.neonDriveFast < this.neonDriveHigh * 0.72) {
+        this.neonDriveLow = Math.min(
+          0.44,
+          this.neonDriveLow + (this.neonDriveFast - this.neonDriveLow) * lerpRate(6.5),
+        );
+      }
+
+      const driveSpan = Math.max(0.2, this.neonDriveHigh - this.neonDriveLow);
       const relDrive = Math.max(0, Math.min(1, (this.neonDriveFast - this.neonDriveLow) / driveSpan));
-      // Absolute floor gate prevents quiet/sparse parts from drifting up into red
-      const absGate = Math.max(0, Math.min(1, (this.neonDriveFast - 0.18) / 0.3));
+      // Mild absolute floor gate + power curve so calm/moderate verses stay cleanly BLUE,
+      // energetic riffs glow ORANGE, and full loud choruses blaze RED
+      const absGate = Math.max(0, Math.min(1, (this.neonDriveFast - 0.22) / 0.3));
       const sustainedMood = Math.max(
         0,
-        Math.min(1, Math.pow(relDrive, 1.08) * absGate * 0.92 + Math.max(0, this.neonDriveFast - 0.48) * 0.95),
+        Math.min(1, Math.pow(relDrive, 1.38) * absGate * 0.96 + Math.max(0, this.neonDriveFast - 0.64) * 0.9),
       );
       this.neonMood = sustainedMood;
 
@@ -742,22 +768,36 @@ export class TetrisChiptunePlayer {
       this.neonEnergy += (energyRaw - this.neonEnergy) * (energyRaw > this.neonEnergy ? lerpRate(0.035) : lerpRate(0.18));
       this.neonSurge += (surgeRaw - this.neonSurge) * (surgeRaw > this.neonSurge ? lerpRate(0.09) : lerpRate(0.28));
 
-      // Dedicated multi-band drum transient detector (kick + snare crack + hi-hat/crash)
-      // Uses short-term moving average so sharp hits pop crisply even inside a loud rock chorus
+      // Dedicated drum detector tuned for 8-bit white-noise drums ("пшыки") + kick/snare punch:
+      // 8-bit noise bursts flood 4.5–14.2kHz uniformly (high noiseSpread + sudden noise jump),
+      // clearly separating them from tonal square-wave guitar/melody lines.
       const sNorm = Math.min(1, snareBandRaw * clampedComp * 1.35);
-      const hatNorm = Math.min(1, hatBandRaw * clampedComp * 1.9);
-      this.neonKickAvg += (bNorm - this.neonKickAvg) * lerpRate(0.12);
-      this.neonSnareAvg += (sNorm - this.neonSnareAvg) * lerpRate(0.11);
-      this.neonHatAvg += (hatNorm - this.neonHatAvg) * lerpRate(0.1);
+      const noiseNorm = Math.min(1, noiseBandRaw * clampedComp * 2.4);
+      const pshhScore = Math.min(1, noiseNorm * (0.42 + noiseSpread * 1.05));
+      const pshhFlux = Math.max(0, pshhScore - this.neonPrevNoise);
+      this.neonPrevNoise = pshhScore;
+
+      // Track baseline slowly downward / moderately upward so every "пшык" burst stands out cleanly
+      this.neonKickAvg += (bNorm - this.neonKickAvg) * lerpRate(0.14);
+      this.neonSnareAvg += (sNorm - this.neonSnareAvg) * lerpRate(0.13);
+      const noiseAvgTau = pshhScore < this.neonNoiseAvg ? 0.14 : 0.32;
+      this.neonNoiseAvg += (pshhScore - this.neonNoiseAvg) * lerpRate(noiseAvgTau);
+
+      const pshhSpike = Math.max(
+        0,
+        (pshhScore - this.neonNoiseAvg * 1.03) / Math.max(0.06, this.neonNoiseAvg + 0.045),
+      );
+      const pshhBurst = Math.max(0, (pshhScore - 0.065) * 3.1);
+      const pshhHit = Math.max(pshhSpike * 1.35, pshhFlux * 5.2, pshhBurst * 0.85);
 
       const kickSpike = Math.max(0, (bNorm - this.neonKickAvg * 1.06) / Math.max(0.14, this.neonKickAvg + 0.08));
       const snareSpike = Math.max(0, (sNorm - this.neonSnareAvg * 1.08) / Math.max(0.14, this.neonSnareAvg + 0.08));
-      const hatSpike = Math.max(0, (hatNorm - this.neonHatAvg * 1.12) / Math.max(0.12, this.neonHatAvg + 0.08));
       const drumRaw = Math.max(
         0,
-        Math.min(1, Math.max(kickSpike * 1.35, snareSpike * 1.25, hatSpike * 0.95) + bassFlux * 2.8),
+        Math.min(1, Math.max(pshhHit, kickSpike * 1.25, snareSpike * 1.15) + bassFlux * 2.2),
       );
-      this.neonDrum += (drumRaw - this.neonDrum) * (drumRaw > this.neonDrum ? lerpRate(0.012) : lerpRate(0.11));
+      // Ultra-snappy attack (~8ms) and crisp ~95ms decay so every individual "пшык" hits cleanly
+      this.neonDrum += (drumRaw - this.neonDrum) * (drumRaw > this.neonDrum ? lerpRate(0.008) : lerpRate(0.095));
     } else {
       // Punchy fallback beat pulse when browser blocks spectrum capture; keep Drive cool blue instead of fake red
       const t = performance.now() / 1000;
