@@ -149,11 +149,11 @@ function hueToNeonRgb(hueDeg: number): { r: number; g: number; b: number } {
 function dynamicRockColor(heat: number): { r: number; g: number; b: number } {
   const h = Math.max(0, Math.min(1, heat));
   // Smooth, accurate rock progression:
-  // 0.00..0.38: calm electric blue (stays blue on quiet/moderate parts)
-  // 0.38..0.68: gradual warm shift blue -> amber -> vivid orange
+  // 0.00..0.48: calm electric blue (stays blue on quiet/moderate parts)
+  // 0.48..0.68: gradual warm shift blue -> amber -> vivid orange
   // 0.68..1.00: fiery orange -> deep rock crimson red
-  if (h <= 0.38) {
-    const s = h / 0.38;
+  if (h <= 0.48) {
+    const s = h / 0.48;
     return {
       r: Math.round(38 + 24 * s),
       g: Math.round(126 + 50 * s),
@@ -161,7 +161,7 @@ function dynamicRockColor(heat: number): { r: number; g: number; b: number } {
     };
   }
   if (h < 0.68) {
-    const raw = (h - 0.38) / 0.3;
+    const raw = (h - 0.48) / 0.2;
     const s = raw * raw * (3 - 2 * raw);
     // Gentle warm coral bridge avoids muddy gray in the middle of blue -> orange
     const warmBridge = Math.sin(s * Math.PI);
