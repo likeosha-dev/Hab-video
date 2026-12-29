@@ -679,15 +679,16 @@ export class TetrisChiptunePlayer {
 
     if (gotAudio) {
       // --- 1. Sustained multi-instrument power ("шквал" & Drive color: Blue -> Orange -> Red) ---
-      // Based on REAL measured linear values across SOAD / Linkin Park / Megadeth 8-bit MP3s.
+      // Calibrated to exact Web Audio Blackman-windowed FFT + time-domain RMS measurements across MP3 tracks.
       // Never uses a rising floor that would cancel out long choruses after 3 seconds!
-      const powerScore = Math.max(0, Math.min(1, (rmsLin - 9.0) / 13.0)); // <=9 blue, 15.5 mid, >=22 full red
-      const richnessScore = Math.max(0, Math.min(1, (midLin - 8.5) / 9.5)); // <=8.5 sparse, >=18 dense wall of sound
-      const rawHeavy = Math.max(0, Math.min(1, powerScore * 0.65 + richnessScore * 0.35));
+      const powerScore = Math.max(0, Math.min(1, (rmsLin - 8.0) / 10.5)); // <=8 quiet/blue, 13.2 mid, >=18.5 full
+      const richnessScore = Math.max(0, Math.min(1, (midLin - 3.6) / 3.4)); // <=3.6 sparse intro, >=7.0 dense wall of sound
+      const bassDrive = Math.max(0, Math.min(1, (bassLin - 11.0) / 15.0)); // <=11 light, >=26 heavy low-end
+      const rawHeavy = Math.max(0, Math.min(1, powerScore * 0.45 + richnessScore * 0.4 + bassDrive * 0.15));
 
       const driveTau = rawHeavy > this.neonDriveFast ? 0.14 : 0.28;
       this.neonDriveFast += (rawHeavy - this.neonDriveFast) * lerpRate(driveTau);
-      this.neonMood = Math.max(0, Math.min(1, Math.pow(this.neonDriveFast, 1.05)));
+      this.neonMood = Math.max(0, Math.min(1, this.neonDriveFast));
 
       // --- 2. Crisp 8-bit "пшык" noise drum + kick transient detector (with short cooldown) ---
       this.neonDrumCooldownSec = Math.max(0, this.neonDrumCooldownSec - dt);
@@ -706,11 +707,11 @@ export class TetrisChiptunePlayer {
       );
       const kickJump = Math.max(
         0,
-        (bassLin - this.neonKickAvg * 1.18) / Math.max(20, this.neonKickAvg * 0.55),
+        (bassLin - this.neonKickAvg * 1.18) / Math.max(12, this.neonKickAvg * 0.55),
       );
       const kickFlux = Math.max(
         0,
-        (bassLin - this.neonPrevBass) / Math.max(26, this.neonPrevBass * 0.5),
+        (bassLin - this.neonPrevBass) / Math.max(16, this.neonPrevBass * 0.5),
       );
       this.neonPrevPshh = pshhLin;
       this.neonPrevBass = bassLin;
@@ -727,7 +728,7 @@ export class TetrisChiptunePlayer {
       }
 
       // --- 3. Bass pulse & sustained surge (holds bright for the ENTIRE duration of a heavy section!) ---
-      const bassRaw = Math.max(0, Math.min(1, (bassLin - 20) / 80 + kickJump * 0.45));
+      const bassRaw = Math.max(0, Math.min(1, (bassLin - 6) / 26 + kickJump * 0.55));
       const energyRaw = Math.max(0, Math.min(1, this.neonMood * 0.62 + bassRaw * 0.38));
       const surgeRaw = Math.max(0, Math.min(1, this.neonMood * 0.95 + Math.max(0, rawHeavy - this.neonMood) * 0.35));
 
