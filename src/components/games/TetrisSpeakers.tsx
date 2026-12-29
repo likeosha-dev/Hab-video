@@ -39,13 +39,13 @@ export interface TetrisSpeakersProps {
   onVolumeChange?: (nextVol: number) => void;
 }
 
-interface VinylDiscData {
+export interface VinylDiscData {
   trackId: TetrisTrackId;
   shortLabel: string;
   theme: VinylTheme;
 }
 
-function makeVinylData(trackId: TetrisTrackId, shortLabel: string): VinylDiscData {
+export function makeVinylData(trackId: TetrisTrackId, shortLabel: string): VinylDiscData {
   return {
     trackId,
     shortLabel,
@@ -85,7 +85,7 @@ function createEmptyTowerRefs(): TowerDomRefs {
 
 type SwapStage = 'idle' | 'lifting' | 'inserting' | 'settling';
 
-function VinylRecordArtwork({ disc }: { disc: VinylDiscData }) {
+export function VinylRecordArtwork({ disc }: { disc: VinylDiscData }) {
   return (
     <div
       className="relative flex h-full w-full items-center justify-center rounded-full shadow-[0_6px_18px_rgba(0,0,0,0.75)]"
