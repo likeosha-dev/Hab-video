@@ -187,6 +187,30 @@ export function VideoPlayerModal({
       return null;
     };
 
+    const formatPlayerErrorMessage = (err: unknown, fallback: string): string => {
+      const raw = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+      if (!raw) return fallback;
+      const trimmed = raw.trim();
+      if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+        try {
+          const parsed = JSON.parse(trimmed) as { error?: unknown };
+          if (typeof parsed.error === 'string' && parsed.error.trim()) {
+            const inner = parsed.error.trim();
+            if (/permission[- ]denied|missing or insufficient permissions/i.test(inner)) {
+              return 'Нет доступа к файлу в облаке. Проверьте вход в Google-аккаунт.';
+            }
+            if (/offline|unavailable|network|deadline/i.test(inner)) {
+              return 'Не удалось загрузить видео из облака из-за слабого соединения. Попробуйте ещё раз или выберите файл с устройства.';
+            }
+            return inner;
+          }
+        } catch {
+          return fallback;
+        }
+      }
+      return raw;
+    };
+
     loadMedia()
       .then((blob) => {
         if (!active) return;
@@ -194,7 +218,7 @@ export function VideoPlayerModal({
           setBlobError(
             groupId
               ? 'Файл видео не найден в этой группе.'
-              : 'Этот файл ещё не был загружен в облако и хранится только на устройстве или сайте, где его добавили. Откройте тот же сайт и нажмите «Загрузить в облако» — либо выберите файл заново через «Изменить».',
+              : 'Этот файл ещё не загружен в облако и не найден на этом устройстве. Нажмите «Открыть файл с устройства», чтобы посмотреть его сейчас и загрузить в облако.',
           );
           return;
         }
@@ -204,11 +228,7 @@ export function VideoPlayerModal({
       })
       .catch((err) => {
         if (active) {
-          setBlobError(
-            err instanceof Error
-              ? err.message
-              : 'Не удалось загрузить видеофайл.',
-          );
+          setBlobError(formatPlayerErrorMessage(err, 'Не удалось загрузить видеофайл.'));
         }
       })
       .finally(() => {
@@ -299,7 +319,21 @@ export function VideoPlayerModal({
           onProgress: setDownloadProgress,
         });
       } catch (err) {
-        setBlobError(err instanceof Error ? err.message : 'Не удалось скачать видео из группы.');
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.trim().startsWith('{')) {
+          try {
+            const parsedErr = JSON.parse(msg) as { error?: unknown };
+            setBlobError(
+              typeof parsedErr.error === 'string' && parsedErr.error.trim()
+                ? parsedErr.error.trim()
+                : 'Не удалось скачать видео из группы.',
+            );
+          } catch {
+            setBlobError('Не удалось скачать видео из группы.');
+          }
+        } else {
+          setBlobError(msg || 'Не удалось скачать видео из группы.');
+        }
         return;
       } finally {
         setIsLoadingBlob(false);
@@ -316,7 +350,21 @@ export function VideoPlayerModal({
           onProgress: setDownloadProgress,
         });
       } catch (err) {
-        setBlobError(err instanceof Error ? err.message : 'Не удалось скачать видео из облака.');
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.trim().startsWith('{')) {
+          try {
+            const parsedErr = JSON.parse(msg) as { error?: unknown };
+            setBlobError(
+              typeof parsedErr.error === 'string' && parsedErr.error.trim()
+                ? parsedErr.error.trim()
+                : 'Не удалось скачать видео из облака.',
+            );
+          } catch {
+            setBlobError('Не удалось скачать видео из облака.');
+          }
+        } else {
+          setBlobError(msg || 'Не удалось скачать видео из облака.');
+        }
         return;
       } finally {
         setIsLoadingBlob(false);

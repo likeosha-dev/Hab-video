@@ -5,6 +5,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  getDocsFromServer,
   limit,
   onSnapshot,
   query,
@@ -1161,7 +1162,7 @@ export function subscribeToGroupVideos(
   const q = query(
     collection(db, 'groups', groupId, 'videos'),
     where('groupId', '==', groupId),
-    limit(200),
+    limit(1000),
   );
 
   let latestSnapshotToken = 0;
@@ -1352,34 +1353,58 @@ export async function uploadEncryptedGroupVideo(params: {
 
   if (item.sourceType === 'file' && fileBlob && chunkCount > 0) {
     const uploadedChunkIndices: number[] = [];
-    try {
-      const BATCH_LIMIT = 4; // 4 chunks * ~680 KB < 3 MB (< 10 MiB Firestore batch limit)
-      let batch = writeBatch(db);
-      let opsInBatch = 0;
+    let completed = 0;
+    let firstError: unknown = null;
+    let nextIdx = 0;
+    const concurrency = Math.min(4, chunkCount);
 
-      for (let idx = 0; idx < chunkCount; idx++) {
+    const uploadWorker = async () => {
+      while (firstError === null) {
+        const idx = nextIdx++;
+        if (idx >= chunkCount) return;
+
         const start = idx * GROUP_CHUNK_SIZE;
         const end = Math.min(fileBlob.size, start + GROUP_CHUNK_SIZE);
         const sliceBuffer = await fileBlob.slice(start, end).arrayBuffer();
         const cipher = await encryptBytesWithKey(key, sliceBuffer);
 
-        batch.set(doc(db, 'groups', groupId, 'videos', item.id, 'chunks', String(idx)), {
-          groupId,
-          videoId: item.id,
-          chunkIndex: idx,
-          uploaderId: uid,
-          cipher,
-          createdAt: serverTimestamp(),
-        });
-        uploadedChunkIndices.push(idx);
-        opsInBatch += 1;
-
-        if (opsInBatch >= BATCH_LIMIT || idx === chunkCount - 1) {
-          await batch.commit();
-          batch = writeBatch(db);
-          opsInBatch = 0;
-          onProgress?.(Math.min(100, Math.round(((idx + 1) / chunkCount) * 95) + 5));
+        let lastErr: unknown = null;
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          try {
+            const batch = writeBatch(db);
+            batch.set(doc(db, 'groups', groupId, 'videos', item.id, 'chunks', String(idx)), {
+              groupId,
+              videoId: item.id,
+              chunkIndex: idx,
+              uploaderId: uid,
+              cipher,
+              createdAt: serverTimestamp(),
+            });
+            await batch.commit();
+            lastErr = null;
+            break;
+          } catch (err) {
+            lastErr = err;
+            if (attempt < 3) {
+              await new Promise((resolve) => window.setTimeout(resolve, 500 * attempt));
+            }
+          }
         }
+        if (lastErr !== null) {
+          if (firstError === null) firstError = lastErr;
+          return;
+        }
+
+        uploadedChunkIndices.push(idx);
+        completed += 1;
+        onProgress?.(Math.min(100, Math.round((completed / chunkCount) * 95) + 5));
+      }
+    };
+
+    try {
+      await Promise.all(Array.from({ length: concurrency }, () => uploadWorker()));
+      if (firstError !== null) {
+        throw firstError;
       }
 
       // Cache locally immediately so the uploader doesn't need to re-download when permitted
@@ -1438,30 +1463,57 @@ export async function updateEncryptedGroupVideoMeta(params: {
     chunkCount = Math.max(1, Math.ceil(replacementBlob.size / GROUP_CHUNK_SIZE));
     await deleteGroupVideoChunks(groupId, item.id, oldChunkCount);
 
-    const BATCH_LIMIT = 4;
-    let batch = writeBatch(db);
-    let ops = 0;
-    for (let idx = 0; idx < chunkCount; idx++) {
-      const start = idx * GROUP_CHUNK_SIZE;
-      const end = Math.min(replacementBlob.size, start + GROUP_CHUNK_SIZE);
-      const buf = await replacementBlob.slice(start, end).arrayBuffer();
-      const cipher = await encryptBytesWithKey(key, buf);
-      batch.set(doc(db, 'groups', groupId, 'videos', item.id, 'chunks', String(idx)), {
-        groupId,
-        videoId: item.id,
-        chunkIndex: idx,
-        uploaderId: uid,
-        cipher,
-        createdAt: serverTimestamp(),
-      });
-      ops += 1;
-      if (ops >= BATCH_LIMIT || idx === chunkCount - 1) {
-        await batch.commit();
-        batch = writeBatch(db);
-        ops = 0;
-        onProgress?.(Math.min(95, Math.round(((idx + 1) / chunkCount) * 90)));
+    let completed = 0;
+    let firstError: unknown = null;
+    let nextIdx = 0;
+    const concurrency = Math.min(4, chunkCount);
+
+    const uploadWorker = async () => {
+      while (firstError === null) {
+        const idx = nextIdx++;
+        if (idx >= chunkCount) return;
+
+        const start = idx * GROUP_CHUNK_SIZE;
+        const end = Math.min(replacementBlob.size, start + GROUP_CHUNK_SIZE);
+        const buf = await replacementBlob.slice(start, end).arrayBuffer();
+        const cipher = await encryptBytesWithKey(key, buf);
+
+        let lastErr: unknown = null;
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          try {
+            const batch = writeBatch(db);
+            batch.set(doc(db, 'groups', groupId, 'videos', item.id, 'chunks', String(idx)), {
+              groupId,
+              videoId: item.id,
+              chunkIndex: idx,
+              uploaderId: uid,
+              cipher,
+              createdAt: serverTimestamp(),
+            });
+            await batch.commit();
+            lastErr = null;
+            break;
+          } catch (err) {
+            lastErr = err;
+            if (attempt < 3) {
+              await new Promise((resolve) => window.setTimeout(resolve, 500 * attempt));
+            }
+          }
+        }
+        if (lastErr !== null) {
+          if (firstError === null) firstError = lastErr;
+          return;
+        }
+        completed += 1;
+        onProgress?.(Math.min(95, Math.round((completed / chunkCount) * 90)));
       }
+    };
+
+    await Promise.all(Array.from({ length: concurrency }, () => uploadWorker()));
+    if (firstError !== null) {
+      throw firstError;
     }
+
     if (cacheLocally) {
       await saveVideoBlob(getVideoStorageKey(item.id, groupId), replacementBlob).catch(() => {});
     }
@@ -1644,24 +1696,20 @@ export async function downloadGroupVideoBlob(params: {
   }
 
   const path = `groups/${groupId}/videos/${videoId}/chunks`;
+  const q = query(
+    collection(db, 'groups', groupId, 'videos', videoId, 'chunks'),
+    where('groupId', '==', groupId),
+    where('videoId', '==', videoId),
+    limit(GROUP_MAX_CHUNKS),
+  );
   let snap;
   try {
-    const q = query(
-      collection(db, 'groups', groupId, 'videos', videoId, 'chunks'),
-      where('groupId', '==', groupId),
-      where('videoId', '==', videoId),
-      limit(GROUP_MAX_CHUNKS),
-    );
     snap = await getDocs(q);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
 
-  if (snap.empty) {
-    throw new Error('Зашифрованные фрагменты видео не найдены в группе.');
-  }
-
-  const ordered = snap.docs
+  let ordered = snap.docs
     .map((d) => {
       const data = d.data();
       return {
@@ -1671,8 +1719,37 @@ export async function downloadGroupVideoBlob(params: {
     })
     .sort((a, b) => a.chunkIndex - b.chunkIndex);
 
+  if (
+    snap.metadata.fromCache &&
+    (ordered.length === 0 ||
+      (typeof expectedChunkCount === 'number' &&
+        expectedChunkCount > 0 &&
+        ordered.length !== expectedChunkCount))
+  ) {
+    try {
+      const serverSnap = await getDocsFromServer(q);
+      ordered = serverSnap.docs
+        .map((d) => {
+          const data = d.data();
+          return {
+            chunkIndex: typeof data.chunkIndex === 'number' ? data.chunkIndex : Number(d.id) || 0,
+            cipher: typeof data.cipher === 'string' ? data.cipher : '',
+          };
+        })
+        .sort((a, b) => a.chunkIndex - b.chunkIndex);
+    } catch {
+      // Keep cached result for error check below
+    }
+  }
+
+  if (ordered.length === 0) {
+    throw new Error('Зашифрованные фрагменты видео не найдены в группе.');
+  }
+
   if (typeof expectedChunkCount === 'number' && expectedChunkCount > 0 && ordered.length !== expectedChunkCount) {
-    throw new Error('Часть зашифрованных фрагментов видео отсутствует или ещё загружается.');
+    throw new Error(
+      `В облаке группы есть только часть видео (${ordered.length} из ${expectedChunkCount} фрагментов).`,
+    );
   }
 
   const buffers: ArrayBuffer[] = [];

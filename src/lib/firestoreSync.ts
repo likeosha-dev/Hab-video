@@ -6,6 +6,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  getDocsFromServer,
   limit,
   onSnapshot,
   query,
@@ -330,7 +331,7 @@ export function subscribeToCloudVideos(
   const q = query(
     collection(db, 'users', uid, 'videos'),
     where('ownerId', '==', uid),
-    limit(200),
+    limit(1000),
   );
 
   return onSnapshot(
@@ -618,36 +619,57 @@ export async function uploadPersonalVideoChunks(params: {
   }
 
   const uploadedIndices: number[] = [];
+  let completedCount = 0;
+  let firstError: unknown = null;
+  let nextIdx = 0;
+  const UPLOAD_CONCURRENCY = Math.min(4, chunkCount);
+
   try {
-    // Commit one chunk (~680 KB base64) at a time so slow/unstable mobile connections
-    // do not drop large multi-megabyte Firestore batches.
-    for (let idx = 0; idx < chunkCount; idx++) {
-      const start = idx * PERSONAL_CHUNK_SIZE;
-      const end = Math.min(fileBlob.size, start + PERSONAL_CHUNK_SIZE);
-      const buffer = await fileBlob.slice(start, end).arrayBuffer();
-      const data = bytesToBase64Chunk(new Uint8Array(buffer));
+    // Upload up to 4 single chunks (~680 KB base64 each) in parallel:
+    // stays small enough for mobile networks while cutting total upload time ~3-4x.
+    const uploadWorker = async () => {
+      while (firstError === null) {
+        const idx = nextIdx++;
+        if (idx >= chunkCount) return;
 
-      await commitWithRetry(async () => {
-        const batch = writeBatch(db);
-        batch.set(doc(db, 'users', uid, 'videos', videoId, 'chunks', String(idx)), {
-          ownerId: uid,
-          videoId,
-          chunkIndex: idx,
-          data,
-          createdAt: serverTimestamp(),
-        });
-        await batch.commit();
-      }, 3);
+        const start = idx * PERSONAL_CHUNK_SIZE;
+        const end = Math.min(fileBlob.size, start + PERSONAL_CHUNK_SIZE);
+        const buffer = await fileBlob.slice(start, end).arrayBuffer();
+        const data = bytesToBase64Chunk(new Uint8Array(buffer));
 
-      uploadedIndices.push(idx);
-      onProgress?.(Math.min(100, Math.round(((idx + 1) / chunkCount) * 95) + 5));
+        try {
+          await commitWithRetry(async () => {
+            const batch = writeBatch(db);
+            batch.set(doc(db, 'users', uid, 'videos', videoId, 'chunks', String(idx)), {
+              ownerId: uid,
+              videoId,
+              chunkIndex: idx,
+              data,
+              createdAt: serverTimestamp(),
+            });
+            await batch.commit();
+          }, 3);
+        } catch (err) {
+          if (firstError === null) firstError = err;
+          return;
+        }
+
+        uploadedIndices.push(idx);
+        completedCount += 1;
+        onProgress?.(Math.min(100, Math.round((completedCount / chunkCount) * 95) + 5));
+      }
+    };
+
+    await Promise.all(Array.from({ length: UPLOAD_CONCURRENCY }, () => uploadWorker()));
+    if (firstError !== null) {
+      throw firstError;
     }
 
     return chunkCount;
   } catch (error) {
     // Roll back partial chunks and reset chunkCount so video never looks half-uploaded
     try {
-      const ROLLBACK_BATCH = 20;
+      const ROLLBACK_BATCH = 40;
       for (let i = 0; i < uploadedIndices.length; i += ROLLBACK_BATCH) {
         const rollback = writeBatch(db);
         for (const idx of uploadedIndices.slice(i, i + ROLLBACK_BATCH)) {
@@ -666,6 +688,21 @@ export async function uploadPersonalVideoChunks(params: {
   }
 }
 
+function parseSortedPersonalChunks(
+  docs: Array<{ data: () => Record<string, unknown> }>,
+): Array<{ chunkIndex: number; data: string }> {
+  return docs
+    .map((d) => {
+      const docData = d.data();
+      return {
+        chunkIndex: typeof docData.chunkIndex === 'number' ? docData.chunkIndex : -1,
+        data: typeof docData.data === 'string' ? docData.data : '',
+      };
+    })
+    .filter((c) => c.chunkIndex >= 0 && c.data.length > 0)
+    .sort((a, b) => a.chunkIndex - b.chunkIndex);
+}
+
 export async function downloadPersonalVideoBlob(params: {
   uid: string;
   videoId: string;
@@ -677,47 +714,60 @@ export async function downloadPersonalVideoBlob(params: {
   if (!isValidDocId(uid) || !isValidDocId(videoId)) return null;
 
   const chunksPath = `users/${uid}/videos/${videoId}/chunks`;
+  const q = query(
+    collection(db, 'users', uid, 'videos', videoId, 'chunks'),
+    where('ownerId', '==', uid),
+    where('videoId', '==', videoId),
+    limit(MAX_CHUNKS),
+  );
+
+  let snap;
   try {
     onProgress?.(5);
-    const q = query(
-      collection(db, 'users', uid, 'videos', videoId, 'chunks'),
-      where('ownerId', '==', uid),
-      where('videoId', '==', videoId),
-      limit(MAX_CHUNKS),
-    );
-    const snap = await getDocs(q);
-    if (snap.empty) return null;
-
-    const sorted = snap.docs
-      .map((d) => {
-        const docData = d.data();
-        return {
-          chunkIndex: typeof docData.chunkIndex === 'number' ? docData.chunkIndex : -1,
-          data: typeof docData.data === 'string' ? docData.data : '',
-        };
-      })
-      .filter((c) => c.chunkIndex >= 0 && c.data.length > 0)
-      .sort((a, b) => a.chunkIndex - b.chunkIndex);
-
-    if (sorted.length === 0) return null;
-    if (expectedChunkCount && expectedChunkCount > 0 && sorted.length < expectedChunkCount) {
-      throw new Error('Загружены не все части видеофайла из облака.');
-    }
-
-    const parts: BlobPart[] = [];
-    for (let i = 0; i < sorted.length; i++) {
-      const bytes = base64ChunkToBytes(sorted[i].data);
-      parts.push(bytes as unknown as BlobPart);
-      onProgress?.(Math.min(100, Math.round(((i + 1) / sorted.length) * 90) + 10));
-    }
-
-    const safeMime = sanitizeMimeType(mimeType) || 'video/mp4';
-    const blob = new Blob(parts, { type: safeMime });
-    await saveVideoBlob(videoId, blob).catch(() => {});
-    return blob;
+    snap = await getDocs(q);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, chunksPath);
   }
+
+  let sorted = parseSortedPersonalChunks(snap.docs as Array<{ data: () => Record<string, unknown> }>);
+
+  // If Firestore returned an empty or partial offline cache snapshot, re-fetch directly from server
+  const needsServerRefetch =
+    snap.metadata.fromCache &&
+    (sorted.length === 0 ||
+      (expectedChunkCount !== undefined && expectedChunkCount > 0 && sorted.length < expectedChunkCount));
+
+  if (needsServerRefetch) {
+    try {
+      const serverSnap = await getDocsFromServer(q);
+      sorted = parseSortedPersonalChunks(
+        serverSnap.docs as Array<{ data: () => Record<string, unknown> }>,
+      );
+    } catch {
+      // Fall back to the cached result check below
+    }
+  }
+
+  if (sorted.length === 0) return null;
+
+  // Throw clean Russian domain error OUTSIDE handleFirestoreError so raw JSON never leaks to UI
+  if (expectedChunkCount && expectedChunkCount > 0 && sorted.length < expectedChunkCount) {
+    throw new Error(
+      `В облаке сохранена только часть видео (${sorted.length} из ${expectedChunkCount} частей). Нажмите «Открыть файл с устройства», чтобы посмотреть и дозагрузить его.`,
+    );
+  }
+
+  const parts: BlobPart[] = [];
+  for (let i = 0; i < sorted.length; i++) {
+    const bytes = base64ChunkToBytes(sorted[i].data);
+    parts.push(bytes as unknown as BlobPart);
+    onProgress?.(Math.min(100, Math.round(((i + 1) / sorted.length) * 90) + 10));
+  }
+
+  const safeMime = sanitizeMimeType(mimeType) || 'video/mp4';
+  const blob = new Blob(parts, { type: safeMime });
+  await saveVideoBlob(videoId, blob).catch(() => {});
+  return blob;
 }
 
 export async function deleteCloudVideo(

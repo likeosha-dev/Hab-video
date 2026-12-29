@@ -4230,7 +4230,11 @@ export default function App() {
         {isCloudActive && !isGroupMode && localUnsyncedFileVideos.length > 0 && (
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-4 py-2.5 text-xs text-[#1E3A8A] dark:border-blue-900/60 dark:bg-blue-950/35 dark:text-blue-200">
             <span>
-              Локальные видео ({localUnsyncedFileVideos.length}) ещё не загружены в облако и не откроются на других устройствах или сайтах.
+              Локальные видео (
+              {isSyncingFiles && fileSyncProgress
+                ? fileSyncProgress.total
+                : localUnsyncedFileVideos.length}
+              ) ещё не загружены в облако и не откроются на других устройствах или сайтах.
             </span>
             <button
               type="button"
