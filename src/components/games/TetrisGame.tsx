@@ -23,11 +23,6 @@ import {
   X,
 } from 'lucide-react';
 import { NewYearGarland, type NewYearGarlandHandle } from '../NewYearGarland';
-import {
-  TetrisBottomHiFiDeck,
-  TetrisTopSpeaker,
-  type TetrisInlineHiFiHandle,
-} from './TetrisInlineHiFi';
 import { TetrisSpeakers, type SpeakerRgbColor, type TetrisSpeakersHandle } from './TetrisSpeakers';
 import {
   playGameSfx,
@@ -414,8 +409,6 @@ export function TetrisGame({
   const boardFrameRef = useRef<HTMLDivElement | null>(null);
   const garlandRef = useRef<NewYearGarlandHandle | null>(null);
   const speakersRef = useRef<TetrisSpeakersHandle | null>(null);
-  const topSpeakerRef = useRef<TetrisInlineHiFiHandle | null>(null);
-  const bottomHiFiDeckRef = useRef<TetrisInlineHiFiHandle | null>(null);
 
   const musicStore = useTetrisMusicStore();
   const { trackId, musicVolume, musicPaused, speakersMode } = musicStore;
@@ -547,7 +540,7 @@ export function TetrisGame({
       const sideW = rect.width < 360 ? 84 : rect.width < 430 ? 96 : 118;
       const gap = rect.width < 360 ? 6 : 10;
       const availW = Math.max(80, rect.width - sideW - gap - 4);
-      const availH = Math.max(120, rect.height - 4);
+      const availH = Math.max(160, rect.height - 4);
       const w = Math.floor(Math.min(availW, availH / 2));
       const h = w * 2;
       setBoardSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
@@ -1745,33 +1738,28 @@ export function TetrisGame({
         }
       }
 
-      const hifiMode = neonModeRef.current;
-      let speakerLeftRgb: SpeakerRgbColor = neonRgbRef.current;
-      let speakerRightRgb: SpeakerRgbColor = neonRgbRef.current;
-      if (!neonEnabledRef.current || s <= 0.01) {
-        speakerLeftRgb = { r: 148, g: 163, b: 184 };
-        speakerRightRgb = { r: 148, g: 163, b: 184 };
-      } else if (hifiMode === 'rgb') {
-        const hue = neonRgbHueRef.current;
-        speakerLeftRgb = hueToNeonRgb(hue + 72);
-        speakerRightRgb = hueToNeonRgb(hue + 112);
-      } else if (hifiMode === 'dynamic') {
-        const dyn = dynamicRockColor(neonHeatRef.current);
-        speakerLeftRgb = dyn;
-        speakerRightRgb = dyn;
-      }
-      const speakerNeonStrength = !neonEnabledRef.current || s <= 0.01 ? 0 : 0.28 + 0.72 * s;
-      const hifiVisual = {
-        leftColor: speakerLeftRgb,
-        rightColor: speakerRightRgb,
-        neonStrength: speakerNeonStrength,
-      };
-
       if (speakersModeRef.current) {
-        speakersRef.current?.update(sample, dtSec, now, hifiVisual);
-      } else {
-        topSpeakerRef.current?.update(sample, dtSec, now, hifiVisual);
-        bottomHiFiDeckRef.current?.update(sample, dtSec, now, hifiVisual);
+        const mode = neonModeRef.current;
+        let speakerLeftRgb: SpeakerRgbColor = neonRgbRef.current;
+        let speakerRightRgb: SpeakerRgbColor = neonRgbRef.current;
+        if (!neonEnabledRef.current || s <= 0.01) {
+          speakerLeftRgb = { r: 148, g: 163, b: 184 };
+          speakerRightRgb = { r: 148, g: 163, b: 184 };
+        } else if (mode === 'rgb') {
+          const hue = neonRgbHueRef.current;
+          speakerLeftRgb = hueToNeonRgb(hue + 72);
+          speakerRightRgb = hueToNeonRgb(hue + 112);
+        } else if (mode === 'dynamic') {
+          const dyn = dynamicRockColor(neonHeatRef.current);
+          speakerLeftRgb = dyn;
+          speakerRightRgb = dyn;
+        }
+        const speakerNeonStrength = !neonEnabledRef.current || s <= 0.01 ? 0 : 0.28 + 0.72 * s;
+        speakersRef.current?.update(sample, dtSec, now, {
+          leftColor: speakerLeftRgb,
+          rightColor: speakerRightRgb,
+          neonStrength: speakerNeonStrength,
+        });
       }
 
       rafId = requestAnimationFrame(tick);
@@ -2256,9 +2244,6 @@ export function TetrisGame({
         </div>
       )}
 
-      {/* Single Top Hi-Fi Speaker in Main Tetris Game Mode */}
-      {!speakersMode && <TetrisTopSpeaker ref={topSpeakerRef} />}
-
       {/* Main Area: Auto-Maximized Board (exact 10×20 grid) + Compact Side Telemetry */}
       <div
         ref={mainRowRef}
@@ -2430,24 +2415,6 @@ export function TetrisGame({
           )}
         </div>
       </div>
-
-      {/* Bottom Hi-Fi Deck (Amplifier + Vinyl Turntable) in Main Tetris Game Mode */}
-      {!speakersMode && (
-        <TetrisBottomHiFiDeck
-          ref={bottomHiFiDeckRef}
-          trackId={trackId}
-          trackLabel={TETRIS_TRACKS.find((t) => t.id === trackId)?.label ?? 'Музыка'}
-          trackShortLabel={TETRIS_TRACKS.find((t) => t.id === trackId)?.shortLabel ?? 'Трек'}
-          isPlaying={!musicPaused && trackId !== 'off' && musicVolume > 0}
-          musicVolume={trackId === 'off' ? 0 : musicVolume}
-          onTogglePlayPause={handleToggleMusicPause}
-          onStepTrack={handleStepTrack}
-          onVolumeChange={(nextVol) => {
-            if (trackId === 'off' && nextVol > 0) handleSelectTrack('theme_a');
-            handleVolumeChange(nextVol);
-          }}
-        />
-      )}
 
       {/* Bottom Bar in Speakers Mode OR Main Tetris Keypad */}
       {speakersMode ? (
