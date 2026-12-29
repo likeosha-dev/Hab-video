@@ -1,9 +1,10 @@
 import { registerSW } from 'virtual:pwa-register';
 
 const LAST_BUILD_KEY = 'kadr_last_build_id_v1';
+const LAST_SERVER_BUILD_KEY = 'kadr_last_server_build_id_v1';
 const JUST_UPDATED_SESSION_KEY = 'kadr_just_updated_v1';
-const VERSION_POLL_INTERVAL_MS = 2 * 60_000;
-const VERSION_CHECK_MIN_GAP_MS = 20_000;
+const VERSION_POLL_INTERVAL_MS = 15_000;
+const VERSION_CHECK_MIN_GAP_MS = 4_000;
 
 export interface AppUpdateState {
   updateAvailable: boolean;
@@ -120,6 +121,7 @@ async function checkServerVersion(force = false): Promise<void> {
     if (!remoteBuildId) return;
 
     if (import.meta.env.PROD) {
+      safeLocalSet(LAST_SERVER_BUILD_KEY, remoteBuildId);
       const currentBuildId =
         typeof __APP_BUILD_ID__ === 'string' ? __APP_BUILD_ID__.trim() : '';
       if (currentBuildId && remoteBuildId !== currentBuildId) {
@@ -127,7 +129,14 @@ async function checkServerVersion(force = false): Promise<void> {
       }
     } else {
       if (!devBaselineBuildId) {
+        const prevServerBuild = safeLocalGet(LAST_SERVER_BUILD_KEY);
         devBaselineBuildId = remoteBuildId;
+        safeLocalSet(LAST_SERVER_BUILD_KEY, remoteBuildId);
+        // If a new server/source build was already loaded compared to the user's previous visit,
+        // notify them right away that the site has updated.
+        if (prevServerBuild && prevServerBuild !== remoteBuildId && !state.justUpdated) {
+          setState({ justUpdated: true });
+        }
       } else if (remoteBuildId !== devBaselineBuildId) {
         markUpdateAvailable(remoteBuildId);
       }
@@ -135,6 +144,39 @@ async function checkServerVersion(force = false): Promise<void> {
   } catch {
     // Ignore transient network errors during background version checks
   }
+}
+
+async function waitForInstallingWorker(
+  registration: ServiceWorkerRegistration,
+  timeoutMs = 3500,
+): Promise<ServiceWorker | null> {
+  if (registration.waiting) return registration.waiting;
+  const installing = registration.installing;
+  if (!installing) return null;
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (worker: ServiceWorker | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      installing.removeEventListener('statechange', onStateChange);
+      resolve(worker);
+    };
+    const onStateChange = () => {
+      if (registration.waiting) {
+        finish(registration.waiting);
+      } else if (installing.state === 'installed') {
+        finish(registration.waiting ?? installing);
+      } else if (installing.state === 'redundant') {
+        finish(null);
+      }
+    };
+    const timer = window.setTimeout(() => {
+      finish(registration.waiting);
+    }, timeoutMs);
+    installing.addEventListener('statechange', onStateChange);
+  });
 }
 
 export function initAppUpdateMonitor(): void {
@@ -193,10 +235,12 @@ export function initAppUpdateMonitor(): void {
 
   window.setTimeout(() => {
     void checkServerVersion(true);
-  }, 3000);
+  }, 1500);
 
   window.setInterval(() => {
-    void checkServerVersion();
+    if (document.visibilityState === 'visible') {
+      void checkServerVersion();
+    }
   }, VERSION_POLL_INTERVAL_MS);
 
   document.addEventListener('visibilitychange', () => {
@@ -234,22 +278,27 @@ export async function applyAppUpdate(): Promise<void> {
     try {
       await swRegistration.update();
     } catch {
-      // Ignore update errors and proceed to reload
+      // Ignore update errors and proceed
     }
-  }
 
-  if (updateSWFn && swRegistration?.waiting) {
-    window.setTimeout(() => {
-      if (!refreshing) {
-        refreshing = true;
-        window.location.reload();
+    const waitingWorker = await waitForInstallingWorker(swRegistration);
+    if (waitingWorker) {
+      window.setTimeout(() => {
+        if (!refreshing) {
+          refreshing = true;
+          window.location.reload();
+        }
+      }, 1800);
+      try {
+        if (updateSWFn) {
+          await updateSWFn(true);
+        } else {
+          waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+        }
+        return;
+      } catch {
+        // Fallback to direct reload below
       }
-    }, 1800);
-    try {
-      await updateSWFn(true);
-      return;
-    } catch {
-      // Fallback to direct reload below
     }
   }
 

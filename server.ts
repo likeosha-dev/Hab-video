@@ -386,6 +386,40 @@ async function startServer() {
   const devBootId = `dev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   const serverStartedAt = new Date().toISOString();
   let cachedProdVersion: { buildId: string; builtAt: string } | null = null;
+  let lastDevScanAt = 0;
+  let cachedDevVersionId = devBootId;
+
+  const getDevVersionId = (): string => {
+    const now = Date.now();
+    if (now - lastDevScanAt < 1500) return cachedDevVersionId;
+    lastDevScanAt = now;
+    let latestMtime = 0;
+    const scanDir = (dir: string, depth: number) => {
+      if (depth > 4) return;
+      try {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            scanDir(full, depth + 1);
+          } else if (entry.isFile()) {
+            const st = fs.statSync(full);
+            if (st.mtimeMs > latestMtime) latestMtime = st.mtimeMs;
+          }
+        }
+      } catch {
+        // Ignore transient fs errors during writes
+      }
+    };
+    scanDir(path.resolve(__dirname, 'src'), 0);
+    try {
+      const idxStat = fs.statSync(path.resolve(__dirname, 'index.html'));
+      if (idxStat.mtimeMs > latestMtime) latestMtime = idxStat.mtimeMs;
+    } catch {
+      // Ignore missing index.html
+    }
+    cachedDevVersionId = `${devBootId}-${Math.floor(latestMtime).toString(36)}`;
+    return cachedDevVersionId;
+  };
 
   app.get('/api/version', (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
@@ -412,7 +446,7 @@ async function startServer() {
       res.json(cachedProdVersion ?? { buildId: devBootId, builtAt: serverStartedAt });
       return;
     }
-    res.json({ buildId: devBootId, builtAt: serverStartedAt });
+    res.json({ buildId: getDevVersionId(), builtAt: serverStartedAt });
   });
 
   // Web Push API endpoints
