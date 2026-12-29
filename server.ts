@@ -383,6 +383,38 @@ async function startServer() {
     next();
   });
 
+  const devBootId = `dev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const serverStartedAt = new Date().toISOString();
+  let cachedProdVersion: { buildId: string; builtAt: string } | null = null;
+
+  app.get('/api/version', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    if (IS_PROD) {
+      if (!cachedProdVersion) {
+        try {
+          const versionPath = path.resolve(__dirname, 'dist', 'version.json');
+          if (fs.existsSync(versionPath)) {
+            const parsed = JSON.parse(fs.readFileSync(versionPath, 'utf-8')) as {
+              buildId?: unknown;
+              builtAt?: unknown;
+            };
+            if (typeof parsed.buildId === 'string' && parsed.buildId.trim()) {
+              cachedProdVersion = {
+                buildId: parsed.buildId.trim(),
+                builtAt: typeof parsed.builtAt === 'string' ? parsed.builtAt : serverStartedAt,
+              };
+            }
+          }
+        } catch {
+          // Fallback to server boot ID if version file cannot be read
+        }
+      }
+      res.json(cachedProdVersion ?? { buildId: devBootId, builtAt: serverStartedAt });
+      return;
+    }
+    res.json({ buildId: devBootId, builtAt: serverStartedAt });
+  });
+
   // Web Push API endpoints
   app.get('/api/push/public-key', (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');

@@ -36,6 +36,7 @@ import {
   TUTORIAL_STEPS,
   type TutorialAspectAction,
 } from './components/AppTutorialModal';
+import { AppUpdateBanner } from './components/AppUpdateBanner';
 import { ConfirmDeleteModal } from './components/ConfirmDeleteModal';
 import { CustomizationModal } from './components/CustomizationModal';
 import { GroupsModal } from './components/GroupsModal';
@@ -4732,6 +4733,8 @@ export default function App() {
         onRunAction={handleTutorialAction}
         onStopTutorial={handleStopTutorial}
       />
+
+      <AppUpdateBanner splashPhase={splashPhase} />
 
       <OfflineIndicator />
 

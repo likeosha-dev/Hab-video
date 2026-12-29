@@ -6,18 +6,25 @@ import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const buildNow = new Date();
+  const appBuildId = `${buildNow.getTime().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  const appBuiltAt = buildNow.toISOString();
+
   return {
+    define: {
+      __APP_BUILD_ID__: JSON.stringify(appBuildId),
+      __APP_BUILT_AT__: JSON.stringify(appBuiltAt),
+    },
     plugins: [
       react(),
       tailwindcss(),
       VitePWA({
-        registerType: 'autoUpdate',
+        registerType: 'prompt',
         manifest: false,
         includeAssets: ['manifest.webmanifest'],
         workbox: {
           importScripts: ['/sw-notifications.js'],
           cleanupOutdatedCaches: true,
-          skipWaiting: true,
           clientsClaim: true,
           navigateFallbackDenylist: [/^\/api\//],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
@@ -59,7 +66,7 @@ export default defineConfig(() => {
       }),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
+      // in production builds, and writes dist/version.json for live update checks.
       {
         name: 'copy-unbundled-src-assets',
         apply: 'build',
@@ -72,6 +79,13 @@ export default defineConfig(() => {
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
+          }
+          if (fs.existsSync(distDir)) {
+            fs.writeFileSync(
+              path.resolve(distDir, 'version.json'),
+              JSON.stringify({ buildId: appBuildId, builtAt: appBuiltAt }),
+              'utf-8',
+            );
           }
         },
       },
