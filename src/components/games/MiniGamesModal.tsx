@@ -57,9 +57,9 @@ const GAME_TITLES: Record<MiniGameId, string> = {
 };
 
 const MINESWEEPER_DIFF_LABELS: Record<MinesweeperDifficulty, string> = {
-  easy: '9×9',
-  medium: '12×12',
-  hard: '16×16',
+  easy: 'Лёгкая',
+  medium: 'Средняя',
+  hard: 'Сложная',
 };
 
 function formatRecordDate(iso: string): string {
@@ -345,7 +345,9 @@ export function MiniGamesModal({ isOpen, onClose }: MiniGamesModalProps) {
         className={`kadr-modal flex w-full flex-col overflow-hidden rounded-xl border shadow-2xl ${
           activeGame === 'tetris'
             ? 'h-[calc(100dvh-0.5rem)] max-h-[calc(100dvh-0.5rem)] max-w-lg sm:h-[min(calc(100dvh-1.5rem),820px)]'
-            : 'max-h-[calc(100dvh-1.5rem)] max-w-2xl'
+            : activeGame === 'minesweeper'
+              ? 'max-h-[calc(100dvh-1.5rem)] max-w-3xl'
+              : 'max-h-[calc(100dvh-1.5rem)] max-w-2xl'
         }`}
         onClick={(e) => e.stopPropagation()}
       >
@@ -508,7 +510,7 @@ export function MiniGamesModal({ isOpen, onClose }: MiniGamesModalProps) {
                     </div>
                     <div className="mt-1.5 flex flex-wrap gap-2 text-xs tabular-nums">
                       <span className="kadr-subsurface rounded border px-2 py-0.5">
-                        9×9:{' '}
+                        Лёгкая:{' '}
                         <strong>
                           {stats.minesweeperBestTime.easy !== undefined
                             ? `${stats.minesweeperBestTime.easy}с`
@@ -516,7 +518,7 @@ export function MiniGamesModal({ isOpen, onClose }: MiniGamesModalProps) {
                         </strong>
                       </span>
                       <span className="kadr-subsurface rounded border px-2 py-0.5">
-                        12×12:{' '}
+                        Средняя:{' '}
                         <strong>
                           {stats.minesweeperBestTime.medium !== undefined
                             ? `${stats.minesweeperBestTime.medium}с`
@@ -524,7 +526,7 @@ export function MiniGamesModal({ isOpen, onClose }: MiniGamesModalProps) {
                         </strong>
                       </span>
                       <span className="kadr-subsurface rounded border px-2 py-0.5">
-                        16×16:{' '}
+                        Сложная:{' '}
                         <strong>
                           {stats.minesweeperBestTime.hard !== undefined
                             ? `${stats.minesweeperBestTime.hard}с`
@@ -581,9 +583,9 @@ export function MiniGamesModal({ isOpen, onClose }: MiniGamesModalProps) {
                                 · {rec.lines} линий
                               </span>
                             )}
-                            {rec.gameId === 'minesweeper' && rec.difficulty && (
+                            {rec.gameId === 'minesweeper' && (rec.note || rec.difficulty) && (
                               <span className="kadr-muted-text text-xs">
-                                · {MINESWEEPER_DIFF_LABELS[rec.difficulty]}
+                                · {rec.note || (rec.difficulty ? MINESWEEPER_DIFF_LABELS[rec.difficulty] : '')}
                               </span>
                             )}
                           </div>

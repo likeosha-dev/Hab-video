@@ -177,16 +177,16 @@ export function updateDoodleBest(score: number): MiniGameStats {
 }
 
 export function recordMinesweeperWin(
-  difficulty: MinesweeperDifficulty,
+  difficulty: MinesweeperDifficulty | 'custom',
   elapsedSec: number,
 ): MiniGameStats {
   const cur = loadMiniGameStats();
-  const prevBest = cur.minesweeperBestTime[difficulty];
   const sec = Math.min(99999, Math.max(1, Math.floor(elapsedSec)));
-  const nextTimes = {
-    ...cur.minesweeperBestTime,
-    [difficulty]: prevBest === undefined ? sec : Math.min(prevBest, sec),
-  };
+  const nextTimes = { ...cur.minesweeperBestTime };
+  if (difficulty !== 'custom') {
+    const prevBest = cur.minesweeperBestTime[difficulty];
+    nextTimes[difficulty] = prevBest === undefined ? sec : Math.min(prevBest, sec);
+  }
   const next: MiniGameStats = {
     ...cur,
     minesweeperWins: Math.min(100_000, cur.minesweeperWins + 1),

@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Flame,
+  Lightbulb,
   Music,
   Pause,
   Play,
@@ -19,6 +20,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { TetrisGarland, type TetrisGarlandHandle } from './TetrisGarland';
 import {
   playGameSfx,
   updateTetrisBest,
@@ -60,6 +62,27 @@ const BOARD_W = COLS * CELL; // 280
 const BOARD_H = ROWS * CELL; // 560
 const CLEAR_ANIM_TOTAL_MS = 280;
 const NEON_STORAGE_KEY = 'kadr_tetris_neon_v1';
+const GARLAND_STORAGE_KEY = 'kadr_tetris_garland_v1';
+
+function loadGarlandEnabled(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const raw = window.localStorage.getItem(GARLAND_STORAGE_KEY);
+    if (raw === '0' || raw === 'false') return false;
+  } catch {
+    // Ignore storage errors
+  }
+  return true;
+}
+
+function saveGarlandEnabled(enabled: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(GARLAND_STORAGE_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 type NeonMode = 'theme' | 'custom' | 'dynamic' | 'rgb';
 
@@ -369,6 +392,7 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
   const rightBoardGlowRef = useRef<HTMLDivElement | null>(null);
   const boardFrameRef = useRef<HTMLDivElement | null>(null);
   const musicRef = useRef<TetrisChiptunePlayer | null>(null);
+  const garlandRef = useRef<TetrisGarlandHandle | null>(null);
 
   const [boardSize, setBoardSize] = useState<{ w: number; h: number }>({ w: 200, h: 400 });
   const [phase, setPhase] = useState<GamePhase>('TITLE_MENU');
@@ -379,6 +403,7 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
   const [musicVolume, setMusicVolume] = useState<number>(() => loadSavedTetrisVolume());
   const [musicPaused, setMusicPaused] = useState(false);
   const [neonPrefs, setNeonPrefs] = useState<NeonPrefs>(() => loadNeonPrefs());
+  const [garlandEnabled, setGarlandEnabled] = useState<boolean>(() => loadGarlandEnabled());
   const [neonSettingsOpen, setNeonSettingsOpen] = useState(false);
   const [themeAccentHex, setThemeAccentHex] = useState<string>(() => resolveThemeAccentHex());
   const [localBest, setLocalBest] = useState(bestScore);
@@ -1084,6 +1109,14 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
     updateNeonPrefs({ enabled: val > 0, intensity: val });
   };
 
+  const handleToggleGarland = () => {
+    setGarlandEnabled((prev) => {
+      const next = !prev;
+      saveGarlandEnabled(next);
+      return next;
+    });
+  };
+
   useEffect(() => {
     drawPreview(gameRef.current.nextKey);
   }, [drawPreview]);
@@ -1505,8 +1538,9 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
       ctx.restore(); // shake transform
       ctx.restore();
 
-      // GPU-composited audio-reactive neon side lighting (zero layout reflow, zero box-shadow repaint)
+      // GPU-composited audio-reactive neon side lighting & top New Year garland (zero layout reflow)
       const sample = musicRef.current?.sampleAudioEnergy(dtSec);
+      garlandRef.current?.update(sample, dtSec, now);
       const targetHeat = sample?.active ? sample.mood : 0;
       const heatTau = targetHeat > neonHeatRef.current ? 0.22 : 0.45;
       neonHeatRef.current += (targetHeat - neonHeatRef.current) * (1 - Math.exp(-dtSec / heatTau));
@@ -1731,6 +1765,7 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
 
   return (
     <div className="relative -mx-2 flex h-full min-h-0 flex-col items-center gap-1.5 overflow-hidden px-2 sm:-mx-4 sm:gap-2 sm:px-4">
+      {garlandEnabled && <TetrisGarland ref={garlandRef} />}
       {/* GPU-composited audio-reactive neon side strips & ambient glow */}
       <div
         ref={leftNeonHaloRef}
@@ -1820,10 +1855,24 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
           </button>
           <button
             type="button"
+            onClick={handleToggleGarland}
+            aria-label={garlandEnabled ? 'Убрать гирлянду' : 'Включить гирлянду'}
+            aria-pressed={garlandEnabled}
+            title={garlandEnabled ? 'Новогодняя гирлянда вкл (убрать)' : 'Включить новогоднюю гирлянду'}
+            className={`relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors ${
+              garlandEnabled
+                ? 'border-amber-500/70 bg-amber-500/15 text-amber-600 dark:border-amber-400/70 dark:text-amber-300'
+                : 'kadr-control kadr-muted-text hover:border-[#1D4ED8]/50 dark:hover:border-blue-400/50'
+            }`}
+          >
+            <Lightbulb className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
             onClick={() => setNeonSettingsOpen((v) => !v)}
             aria-label="Настройки подсветки"
             aria-expanded={neonSettingsOpen}
-            title="Настройки неоновой подсветки"
+            title="Настройки подсветки и гирлянды"
             className={`relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors ${
               neonSettingsOpen
                 ? 'border-blue-500/70 bg-blue-500/15 text-blue-600 dark:border-blue-400/70 dark:text-blue-300'
@@ -2090,6 +2139,41 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
                   className="h-1.5 w-full cursor-pointer accent-blue-600 dark:accent-blue-400"
                 />
               </div>
+            </div>
+
+            {/* Independent New Year Garland Toggle */}
+            <div className="kadr-divider flex items-center justify-between gap-2 border-t pt-2.5">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <Lightbulb
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      garlandEnabled ? 'text-amber-500 dark:text-amber-400' : 'kadr-muted-text'
+                    }`}
+                  />
+                  <span className="text-xs font-semibold">Новогодняя гирлянда</span>
+                </div>
+                <p className="kadr-muted-text mt-0.5 text-[10px] leading-snug">
+                  Лампочки сверху экрана в такт музыке
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={garlandEnabled}
+                aria-label={garlandEnabled ? 'Убрать гирлянду' : 'Включить гирлянду'}
+                onClick={handleToggleGarland}
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors ${
+                  garlandEnabled
+                    ? 'border-amber-500 bg-amber-500 dark:border-amber-400 dark:bg-amber-500'
+                    : 'border-slate-300 bg-slate-200 dark:border-slate-600 dark:bg-slate-700'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                    garlandEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
             </div>
           </div>
         )}

@@ -1,5 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Bomb, Bookmark, BookmarkCheck, Flag, MousePointerClick, RotateCcw, Trophy } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Bomb,
+  Bookmark,
+  BookmarkCheck,
+  Clock,
+  Flag,
+  Minus,
+  MousePointerClick,
+  Plus,
+  RotateCcw,
+  SlidersHorizontal,
+  Trophy,
+  X,
+} from 'lucide-react';
 import {
   playGameSfx,
   recordMinesweeperWin,
@@ -9,6 +22,7 @@ import {
 } from './gameScores';
 
 type GamePhase = 'TITLE_MENU' | 'PLAYING' | 'WON' | 'GAME_OVER';
+type DifficultySelection = MinesweeperDifficulty | 'custom';
 
 interface MinesweeperGameProps {
   bestTimes: Partial<Record<MinesweeperDifficulty, number>>;
@@ -27,25 +41,113 @@ interface Cell {
   adjacent: number;
 }
 
-const DIFF_CONFIG: Record<
+interface BoardPreset {
+  id: string;
+  label: string;
+  hint: string;
+  rows: number;
+  cols: number;
+}
+
+const BOARD_PRESETS: BoardPreset[] = [
+  { id: '7x7', label: '7×7', hint: 'Мини', rows: 7, cols: 7 },
+  { id: '9x9', label: '9×9', hint: 'Классика', rows: 9, cols: 9 },
+  { id: '12x12', label: '12×12', hint: 'Стандарт', rows: 12, cols: 12 },
+  { id: '14x10', label: '10×14', hint: 'Удобное', rows: 14, cols: 10 },
+  { id: '16x16', label: '16×16', hint: 'Большое', rows: 16, cols: 16 },
+  { id: '14x20', label: '20×14', hint: 'Широкое', rows: 14, cols: 20 },
+  { id: '16x24', label: '24×16', hint: 'Марафон', rows: 16, cols: 24 },
+];
+
+const DIFFICULTY_META: Record<
   MinesweeperDifficulty,
-  { label: string; rows: number; cols: number; mines: number }
+  { label: string; density: number }
 > = {
-  easy: { label: '9×9 · 10 мин', rows: 9, cols: 9, mines: 10 },
-  medium: { label: '12×12 · 22 мины', rows: 12, cols: 12, mines: 22 },
-  hard: { label: '16×16 · 40 мин', rows: 16, cols: 16, mines: 40 },
+  easy: { label: 'Лёгкая', density: 0.123 },
+  medium: { label: 'Средняя', density: 0.162 },
+  hard: { label: 'Сложная', density: 0.215 },
 };
 
 const NUMBER_TEXT_CLASS: Record<number, string> = {
-  1: 'text-blue-600 dark:text-blue-400',
-  2: 'text-emerald-600 dark:text-emerald-400',
-  3: 'text-red-600 dark:text-red-400',
-  4: 'text-indigo-700 dark:text-indigo-300',
-  5: 'text-amber-700 dark:text-amber-400',
-  6: 'text-teal-600 dark:text-teal-400',
-  7: 'text-slate-800 dark:text-slate-200',
-  8: 'text-slate-600 dark:text-slate-400',
+  1: 'text-[#2563EB] dark:text-sky-400',
+  2: 'text-[#15803D] dark:text-emerald-400',
+  3: 'text-[#DC2626] dark:text-rose-400',
+  4: 'text-[#4338CA] dark:text-indigo-300',
+  5: 'text-[#B45309] dark:text-amber-400',
+  6: 'text-[#0F766E] dark:text-teal-300',
+  7: 'text-[#1E293B] dark:text-slate-200',
+  8: 'text-[#64748B] dark:text-slate-400',
 };
+
+const MIN_GRID_DIM = 5;
+const MAX_GRID_DIM = 30;
+const CUSTOM_PREFS_KEY = 'kadr_minesweeper_prefs_v1';
+
+interface SavedMinesweeperPrefs {
+  difficulty: DifficultySelection;
+  presetId: string;
+  customRows: number;
+  customCols: number;
+  customMines: number;
+}
+
+function clampDim(value: number): number {
+  if (!Number.isFinite(value)) return 12;
+  return Math.max(MIN_GRID_DIM, Math.min(MAX_GRID_DIM, Math.round(value)));
+}
+
+function maxMinesFor(rows: number, cols: number): number {
+  return Math.max(1, rows * cols - 9);
+}
+
+function computePresetMines(rows: number, cols: number, diff: MinesweeperDifficulty): number {
+  const raw = Math.round(rows * cols * DIFFICULTY_META[diff].density);
+  return Math.max(1, Math.min(maxMinesFor(rows, cols), raw));
+}
+
+function loadSavedPrefs(): SavedMinesweeperPrefs {
+  const fallback: SavedMinesweeperPrefs = {
+    difficulty: 'easy',
+    presetId: '9x9',
+    customRows: 14,
+    customCols: 16,
+    customMines: 36,
+  };
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_PREFS_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<SavedMinesweeperPrefs>;
+    const diff: DifficultySelection =
+      parsed.difficulty === 'easy' ||
+      parsed.difficulty === 'medium' ||
+      parsed.difficulty === 'hard' ||
+      parsed.difficulty === 'custom'
+        ? parsed.difficulty
+        : fallback.difficulty;
+    const presetId = BOARD_PRESETS.some((p) => p.id === parsed.presetId)
+      ? (parsed.presetId as string)
+      : fallback.presetId;
+    const customRows = clampDim(Number(parsed.customRows ?? fallback.customRows));
+    const customCols = clampDim(Number(parsed.customCols ?? fallback.customCols));
+    const customMines = Math.max(
+      1,
+      Math.min(maxMinesFor(customRows, customCols), Math.round(Number(parsed.customMines ?? fallback.customMines))),
+    );
+    return { difficulty: diff, presetId, customRows, customCols, customMines };
+  } catch {
+    return fallback;
+  }
+}
+
+function savePrefs(prefs: SavedMinesweeperPrefs): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(CUSTOM_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function createEmptyGrid(rows: number, cols: number): Cell[][] {
   return Array.from({ length: rows }, (_, row) =>
@@ -121,8 +223,32 @@ export function MinesweeperGame({
   onStatsUpdated,
   onSaveRecord,
 }: MinesweeperGameProps) {
-  const [difficulty, setDifficulty] = useState<MinesweeperDifficulty>('easy');
-  const cfg = DIFF_CONFIG[difficulty];
+  const initialPrefs = useMemo(() => loadSavedPrefs(), []);
+  const [difficulty, setDifficulty] = useState<DifficultySelection>(initialPrefs.difficulty);
+  const [presetId, setPresetId] = useState<string>(initialPrefs.presetId);
+  const [customRows, setCustomRows] = useState<number>(initialPrefs.customRows);
+  const [customCols, setCustomCols] = useState<number>(initialPrefs.customCols);
+  const [customMines, setCustomMines] = useState<number>(initialPrefs.customMines);
+
+  const activePreset = useMemo(
+    () => BOARD_PRESETS.find((p) => p.id === presetId) ?? BOARD_PRESETS[1],
+    [presetId],
+  );
+
+  const cfg = useMemo(() => {
+    if (difficulty === 'custom') {
+      const r = clampDim(customRows);
+      const c = clampDim(customCols);
+      const m = Math.max(1, Math.min(maxMinesFor(r, c), customMines));
+      return { rows: r, cols: c, mines: m };
+    }
+    return {
+      rows: activePreset.rows,
+      cols: activePreset.cols,
+      mines: computePresetMines(activePreset.rows, activePreset.cols, difficulty),
+    };
+  }, [difficulty, activePreset, customRows, customCols, customMines]);
+
   const [board, setBoard] = useState<Cell[][]>(() => createEmptyGrid(cfg.rows, cfg.cols));
   const [phase, setPhase] = useState<GamePhase>('TITLE_MENU');
   const [minesPlanted, setMinesPlanted] = useState(false);
@@ -137,9 +263,22 @@ export function MinesweeperGame({
   const elapsedSecRef = useRef(0);
   const savedThisWinRef = useRef(false);
 
-  const resetBoard = useCallback((nextDiff: MinesweeperDifficulty) => {
-    const nextCfg = DIFF_CONFIG[nextDiff];
-    setBoard(createEmptyGrid(nextCfg.rows, nextCfg.cols));
+  useEffect(() => {
+    savePrefs({
+      difficulty,
+      presetId,
+      customRows,
+      customCols,
+      customMines,
+    });
+  }, [difficulty, presetId, customRows, customCols, customMines]);
+
+  const resetWithSize = useCallback((rows: number, cols: number) => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    setBoard(createEmptyGrid(rows, cols));
     setMinesPlanted(false);
     setElapsedSec(0);
     elapsedSecRef.current = 0;
@@ -149,16 +288,38 @@ export function MinesweeperGame({
     setPhase('TITLE_MENU');
   }, []);
 
-  const handleSelectDifficulty = (nextDiff: MinesweeperDifficulty) => {
+  const handleSelectDifficulty = (nextDiff: DifficultySelection) => {
     setDifficulty(nextDiff);
-    resetBoard(nextDiff);
+    if (nextDiff === 'custom') {
+      resetWithSize(clampDim(customRows), clampDim(customCols));
+    } else {
+      resetWithSize(activePreset.rows, activePreset.cols);
+    }
+  };
+
+  const handleSelectPreset = (nextPreset: BoardPreset) => {
+    setPresetId(nextPreset.id);
+    if (difficulty === 'custom') {
+      setDifficulty('medium');
+    }
+    resetWithSize(nextPreset.rows, nextPreset.cols);
+  };
+
+  const applyCustomChange = (nextRows: number, nextCols: number, nextMines: number) => {
+    const r = clampDim(nextRows);
+    const c = clampDim(nextCols);
+    const m = Math.max(1, Math.min(maxMinesFor(r, c), Math.round(nextMines)));
+    setCustomRows(r);
+    setCustomCols(c);
+    setCustomMines(m);
+    resetWithSize(r, c);
   };
 
   useEffect(() => {
     if (phase !== 'PLAYING') return;
     const id = window.setInterval(() => {
       setElapsedSec((prev) => {
-        const next = Math.min(999, prev + 1);
+        const next = Math.min(9999, prev + 1);
         elapsedSecRef.current = next;
         return next;
       });
@@ -189,6 +350,35 @@ export function MinesweeperGame({
     return true;
   };
 
+  const handleWinComplete = () => {
+    playGameSfx('win');
+    setPhase('WON');
+    const finalSec = Math.max(1, elapsedSecRef.current);
+    const prevBest = difficulty === 'custom' ? undefined : bestTimes[difficulty];
+    onStatsUpdated(recordMinesweeperWin(difficulty, finalSec));
+
+    const recordNote =
+      difficulty === 'custom'
+        ? `Своё · ${cfg.cols}×${cfg.rows} (${cfg.mines} мин)`
+        : `${DIFFICULTY_META[difficulty].label} · ${cfg.cols}×${cfg.rows} (${cfg.mines} мин)`;
+
+    if (
+      difficulty !== 'custom' &&
+      (prevBest === undefined || finalSec < prevBest) &&
+      !savedThisWinRef.current
+    ) {
+      savedThisWinRef.current = true;
+      setSavedThisWin(true);
+      void onSaveRecord?.({
+        gameId: 'minesweeper',
+        score: finalSec,
+        difficulty,
+        elapsedSec: finalSec,
+        note: recordNote,
+      });
+    }
+  };
+
   const revealFlood = (startGrid: Cell[][], startR: number, startC: number): {
     next: Cell[][];
     hitMine: boolean;
@@ -202,15 +392,16 @@ export function MinesweeperGame({
       target.exploded = true;
       for (const row of next) {
         for (const c of row) {
-          if (c.isMine) c.isOpen = true;
+          if (c.isMine && !c.isFlagged) c.isOpen = true;
         }
       }
       return { next, hitMine: true };
     }
 
     const queue: [number, number][] = [[startR, startC]];
-    while (queue.length > 0) {
-      const [r, c] = queue.shift()!;
+    let head = 0;
+    while (head < queue.length) {
+      const [r, c] = queue[head++];
       const cur = next[r][c];
       if (cur.isOpen || cur.isFlagged || cur.isMine) continue;
       cur.isOpen = true;
@@ -267,21 +458,7 @@ export function MinesweeperGame({
         playGameSfx('gameover');
         setPhase('GAME_OVER');
       } else if (checkWin(working)) {
-        playGameSfx('win');
-        setPhase('WON');
-        const finalSec = Math.max(1, elapsedSecRef.current);
-        const prevBest = bestTimes[difficulty];
-        onStatsUpdated(recordMinesweeperWin(difficulty, finalSec));
-        if ((prevBest === undefined || finalSec < prevBest) && !savedThisWinRef.current) {
-          savedThisWinRef.current = true;
-          setSavedThisWin(true);
-          void onSaveRecord?.({
-            gameId: 'minesweeper',
-            score: finalSec,
-            difficulty,
-            elapsedSec: finalSec,
-          });
-        }
+        handleWinComplete();
       } else {
         playGameSfx('reveal');
       }
@@ -304,65 +481,237 @@ export function MinesweeperGame({
       playGameSfx('gameover');
       setPhase('GAME_OVER');
     } else if (checkWin(next)) {
-      playGameSfx('win');
-      setPhase('WON');
-      const finalSec = Math.max(1, elapsedSecRef.current);
-      const prevBest = bestTimes[difficulty];
-      onStatsUpdated(recordMinesweeperWin(difficulty, finalSec));
-      if ((prevBest === undefined || finalSec < prevBest) && !savedThisWinRef.current) {
-        savedThisWinRef.current = true;
-        setSavedThisWin(true);
-        void onSaveRecord?.({
-          gameId: 'minesweeper',
-          score: finalSec,
-          difficulty,
-          elapsedSec: finalSec,
-        });
-      }
+      handleWinComplete();
     } else {
       playGameSfx('reveal');
     }
   };
 
-  const bestForDiff = bestTimes[difficulty];
-  const cellSizeClass =
-    difficulty === 'easy'
-      ? 'h-9 w-9 text-sm sm:h-10 sm:w-10'
-      : difficulty === 'medium'
-        ? 'h-8 w-8 text-xs sm:h-9 sm:w-9 sm:text-sm'
-        : 'h-7 w-7 text-[11px] sm:h-8 sm:w-8 sm:text-xs';
+  const bestForDiff = difficulty === 'custom' ? undefined : bestTimes[difficulty];
+  const customMaxMines = maxMinesFor(customRows, customCols);
+  const customDensityPct = Math.round((cfg.mines / (cfg.rows * cfg.cols)) * 100);
+
+  // Clean proportional cell sizing: compact boards stay chunky (~38-42px),
+  // 16×16 and larger boards look crisp and balanced with proportional fonts & spacing.
+  const gapPx = cfg.cols >= 16 ? 2 : 3;
+  const maxCellPx = cfg.cols <= 9 ? 42 : cfg.cols <= 12 ? 36 : cfg.cols <= 16 ? 32 : 28;
+  const minCellPx = cfg.cols <= 16 ? 20 : 22;
+  const targetBoardWidth = cfg.cols * maxCellPx + (cfg.cols - 1) * gapPx;
+  const minBoardWidth = cfg.cols * minCellPx + (cfg.cols - 1) * gapPx;
+  const numberSizeClass =
+    cfg.cols <= 9
+      ? 'text-sm sm:text-base'
+      : cfg.cols <= 12
+        ? 'text-xs sm:text-sm'
+        : cfg.cols <= 16
+          ? 'text-[11px] sm:text-xs'
+          : 'text-[10px] sm:text-[11px]';
+
+  const currentRecordNote =
+    difficulty === 'custom'
+      ? `Своё · ${cfg.cols}×${cfg.rows} (${cfg.mines} мин)`
+      : `${DIFFICULTY_META[difficulty].label} · ${cfg.cols}×${cfg.rows} (${cfg.mines} мин)`;
 
   return (
     <div className="flex flex-col items-center gap-3">
-      {/* Difficulty Segmented Bar with glowing active highlight */}
-      <div className="kadr-segmented inline-flex flex-wrap justify-center gap-1 rounded-lg border p-1">
-        {(['easy', 'medium', 'hard'] as MinesweeperDifficulty[]).map((diff) => {
-          const active = difficulty === diff;
-          return (
-            <button
-              key={diff}
-              type="button"
-              onClick={() => handleSelectDifficulty(diff)}
-              className={`rounded-md px-2.5 py-1.5 text-xs font-semibold transition-all whitespace-nowrap ${
-                active
-                  ? 'bg-[#1D4ED8] text-white shadow-[0_0_12px_rgba(37,99,235,0.45)] dark:bg-blue-600 dark:shadow-[0_0_14px_rgba(59,130,246,0.5)]'
-                  : 'kadr-muted-text hover:bg-white/60 hover:text-[#0F172A] dark:hover:bg-slate-800/80 dark:hover:text-white'
-              }`}
-            >
-              {DIFF_CONFIG[diff].label}
-            </button>
-          );
-        })}
+      {/* 1. Difficulty selector (Mine Density / Custom) */}
+      <div className="flex w-full max-w-[640px] flex-col items-center gap-2">
+        <div className="kadr-segmented inline-flex flex-wrap justify-center gap-1 rounded-lg border p-1">
+          {(['easy', 'medium', 'hard'] as MinesweeperDifficulty[]).map((diff) => {
+            const active = difficulty === diff;
+            return (
+              <button
+                key={diff}
+                type="button"
+                onClick={() => handleSelectDifficulty(diff)}
+                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
+                  active
+                    ? 'kadr-btn-primary shadow-sm'
+                    : 'kadr-muted-text hover:bg-white/60 hover:text-[#0F172A] dark:hover:bg-slate-800/80 dark:hover:text-white'
+                }`}
+              >
+                {DIFFICULTY_META[diff].label}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => handleSelectDifficulty('custom')}
+            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
+              difficulty === 'custom'
+                ? 'kadr-btn-primary shadow-sm'
+                : 'kadr-muted-text hover:bg-white/60 hover:text-[#0F172A] dark:hover:bg-slate-800/80 dark:hover:text-white'
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span>Свой</span>
+          </button>
+        </div>
+
+        {/* 2. Board Size Presets (when not in Custom mode) OR Custom Board Builder */}
+        {difficulty !== 'custom' ? (
+          <div className="flex w-full flex-wrap items-center justify-center gap-1.5">
+            {BOARD_PRESETS.map((preset) => {
+              const active = preset.id === activePreset.id;
+              const minesForPreset = computePresetMines(preset.rows, preset.cols, difficulty);
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => handleSelectPreset(preset)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-all whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'kadr-selected bg-[var(--kadr-accent-soft)] font-semibold text-[#0F172A] dark:text-white'
+                      : 'kadr-control kadr-muted-text hover:text-[#0F172A] dark:hover:text-white'
+                  }`}
+                >
+                  <span className="font-mono font-semibold tabular-nums">{preset.label}</span>
+                  <span aria-hidden="true" className="opacity-45">
+                    ·
+                  </span>
+                  <span className="tabular-nums opacity-80">{minesForPreset}м</span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="kadr-subsurface w-full max-w-[540px] rounded-xl border p-3 sm:p-3.5">
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-[#0F172A] dark:text-slate-100">
+                Настройка своего поля
+              </span>
+              <span className="kadr-muted-text font-mono tabular-nums">
+                {cfg.cols}×{cfg.rows} ({cfg.rows * cfg.cols} кл.) · {cfg.mines} мин ({customDensityPct}%)
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              {/* Columns (Width) */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="kadr-muted-text">Ширина</span>
+                  <span className="font-mono font-semibold tabular-nums">{customCols}</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-label="Уменьшить ширину"
+                    disabled={customCols <= MIN_GRID_DIM}
+                    onClick={() => applyCustomChange(customRows, customCols - 1, customMines)}
+                    className="kadr-control inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border disabled:opacity-40"
+                  >
+                    <Minus className="h-3.5 w-3.5" />
+                  </button>
+                  <input
+                    type="range"
+                    min={MIN_GRID_DIM}
+                    max={MAX_GRID_DIM}
+                    value={customCols}
+                    aria-label="Ширина поля"
+                    onChange={(e) => applyCustomChange(customRows, Number(e.target.value), customMines)}
+                    className="kadr-range w-full min-w-0 bg-black/10 rounded-full h-2 dark:bg-white/10"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Увеличить ширину"
+                    disabled={customCols >= MAX_GRID_DIM}
+                    onClick={() => applyCustomChange(customRows, customCols + 1, customMines)}
+                    className="kadr-control inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border disabled:opacity-40"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Rows (Height) */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="kadr-muted-text">Высота</span>
+                  <span className="font-mono font-semibold tabular-nums">{customRows}</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-label="Уменьшить высоту"
+                    disabled={customRows <= MIN_GRID_DIM}
+                    onClick={() => applyCustomChange(customRows - 1, customCols, customMines)}
+                    className="kadr-control inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border disabled:opacity-40"
+                  >
+                    <Minus className="h-3.5 w-3.5" />
+                  </button>
+                  <input
+                    type="range"
+                    min={MIN_GRID_DIM}
+                    max={MAX_GRID_DIM}
+                    value={customRows}
+                    aria-label="Высота поля"
+                    onChange={(e) => applyCustomChange(Number(e.target.value), customCols, customMines)}
+                    className="kadr-range w-full min-w-0 bg-black/10 rounded-full h-2 dark:bg-white/10"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Увеличить высоту"
+                    disabled={customRows >= MAX_GRID_DIM}
+                    onClick={() => applyCustomChange(customRows + 1, customCols, customMines)}
+                    className="kadr-control inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border disabled:opacity-40"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Mines */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="kadr-muted-text">Мины</span>
+                  <span className="font-mono font-semibold tabular-nums">{cfg.mines}</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-label="Уменьшить количество мин"
+                    disabled={cfg.mines <= 1}
+                    onClick={() => applyCustomChange(customRows, customCols, cfg.mines - 1)}
+                    className="kadr-control inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border disabled:opacity-40"
+                  >
+                    <Minus className="h-3.5 w-3.5" />
+                  </button>
+                  <input
+                    type="range"
+                    min={1}
+                    max={customMaxMines}
+                    value={cfg.mines}
+                    aria-label="Количество мин"
+                    onChange={(e) => applyCustomChange(customRows, customCols, Number(e.target.value))}
+                    className="kadr-range w-full min-w-0 bg-black/10 rounded-full h-2 dark:bg-white/10"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Увеличить количество мин"
+                    disabled={cfg.mines >= customMaxMines}
+                    onClick={() => applyCustomChange(customRows, customCols, cfg.mines + 1)}
+                    className="kadr-control inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border disabled:opacity-40"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* HUD + Luminous Mode Switch */}
-      <div className="flex w-full max-w-[440px] flex-wrap items-center justify-between gap-2 px-1">
+      {/* 3. HUD & Mode Switch */}
+      <div className="flex w-full max-w-[540px] flex-wrap items-center justify-between gap-2 px-1">
         <div className="flex items-center gap-3 text-xs font-semibold">
-          <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+          <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
             <Bomb className="h-3.5 w-3.5 text-[#DC2626] dark:text-red-400" />
             {remainingMines}
           </span>
-          <span className="kadr-muted-text font-mono tabular-nums">{elapsedSec}с</span>
+          <span className="kadr-muted-text inline-flex items-center gap-1 font-mono tabular-nums">
+            <Clock className="h-3.5 w-3.5" />
+            {elapsedSec}с
+          </span>
           {bestForDiff !== undefined && (
             <span className="kadr-muted-text text-[11px] tabular-nums">
               Рекорд: <strong className="font-mono">{bestForDiff}с</strong>
@@ -375,9 +724,9 @@ export function MinesweeperGame({
             <button
               type="button"
               onClick={() => setFlagMode(false)}
-              className={`inline-flex h-8 items-center gap-1 rounded px-2.5 text-xs font-semibold transition-all ${
+              className={`inline-flex h-8 items-center gap-1 rounded px-2.5 text-xs font-semibold transition-all whitespace-nowrap ${
                 !flagMode
-                  ? 'bg-[#1D4ED8] text-white shadow-[0_0_12px_rgba(37,99,235,0.45)] dark:bg-blue-600 dark:shadow-[0_0_14px_rgba(59,130,246,0.5)]'
+                  ? 'kadr-btn-primary shadow-sm'
                   : 'kadr-muted-text hover:bg-white/60 hover:text-[#0F172A] dark:hover:bg-slate-800/80 dark:hover:text-white'
               }`}
             >
@@ -387,9 +736,9 @@ export function MinesweeperGame({
             <button
               type="button"
               onClick={() => setFlagMode(true)}
-              className={`inline-flex h-8 items-center gap-1 rounded px-2.5 text-xs font-semibold transition-all ${
+              className={`inline-flex h-8 items-center gap-1 rounded px-2.5 text-xs font-semibold transition-all whitespace-nowrap ${
                 flagMode
-                  ? 'bg-[#DC2626] text-white shadow-[0_0_12px_rgba(220,38,38,0.45)] dark:bg-red-600 dark:shadow-[0_0_14px_rgba(239,68,68,0.5)]'
+                  ? 'bg-[#DC2626] text-white shadow-sm dark:bg-red-600'
                   : 'kadr-muted-text hover:bg-white/60 hover:text-[#0F172A] dark:hover:bg-slate-800/80 dark:hover:text-white'
               }`}
             >
@@ -400,19 +749,19 @@ export function MinesweeperGame({
 
           <button
             type="button"
-            onClick={() => resetBoard(difficulty)}
+            onClick={() => resetWithSize(cfg.rows, cfg.cols)}
             aria-label="Новая игра"
-            className="kadr-control inline-flex h-9 w-9 items-center justify-center rounded-md border transition-all hover:border-blue-400 hover:shadow-[0_0_10px_rgba(59,130,246,0.35)] active:scale-95"
+            className="kadr-control inline-flex h-9 w-9 items-center justify-center rounded-md border transition-transform active:scale-95"
           >
             <RotateCcw className="h-4 w-4" />
           </button>
         </div>
       </div>
 
-      {/* End-state summary banner */}
+      {/* 4. End-state summary banner */}
       {(phase === 'WON' || phase === 'GAME_OVER') && (
         <div
-          className={`flex w-full max-w-[440px] items-center justify-between rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
+          className={`flex w-full max-w-[540px] flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
             phase === 'WON'
               ? 'border-emerald-500/40 bg-emerald-50 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-950/40 dark:text-emerald-200'
               : 'border-red-500/40 bg-red-50 text-red-900 dark:border-red-500/30 dark:bg-red-950/40 dark:text-red-200'
@@ -422,7 +771,7 @@ export function MinesweeperGame({
             {phase === 'WON' ? (
               <>
                 <Trophy className="h-4 w-4 shrink-0" />
-                Поле разминировано за {elapsedSec}с! (Побед: {totalWins})
+                Поле {cfg.cols}×{cfg.rows} разминировано за {elapsedSec}с! (Побед: {totalWins})
               </>
             ) : (
               <>
@@ -431,7 +780,7 @@ export function MinesweeperGame({
               </>
             )}
           </span>
-          <div className="ml-2 flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5">
             {phase === 'WON' && onSaveRecord && (
               <button
                 type="button"
@@ -442,8 +791,9 @@ export function MinesweeperGame({
                   void onSaveRecord({
                     gameId: 'minesweeper',
                     score: finalSec,
-                    difficulty,
+                    difficulty: difficulty === 'custom' ? undefined : difficulty,
                     elapsedSec: finalSec,
+                    note: currentRecordNote,
                   });
                   setSavedThisWin(true);
                   playGameSfx('score');
@@ -457,8 +807,8 @@ export function MinesweeperGame({
             )}
             <button
               type="button"
-              onClick={() => resetBoard(difficulty)}
-              className="kadr-btn-primary inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-3 text-xs font-semibold shadow-[0_0_12px_rgba(37,99,235,0.4)]"
+              onClick={() => resetWithSize(cfg.rows, cfg.cols)}
+              className="kadr-btn-primary inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-3 text-xs font-semibold"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               Заново
@@ -467,125 +817,146 @@ export function MinesweeperGame({
         </div>
       )}
 
-      {/* Minefield Grid with luminous hover / press / chord-neighbor highlights */}
-      <div className="max-w-full overflow-x-auto rounded-xl border border-[#CBD5E1] bg-slate-200/70 p-2 shadow-inner dark:border-slate-700 dark:bg-slate-900/80">
+      {/* 5. Redesigned Responsive Tactile Minefield */}
+      <div className="w-full max-w-full overflow-x-auto pb-1">
         <div
-          className="grid gap-1"
-          style={{ gridTemplateColumns: `repeat(${cfg.cols}, minmax(0, 1fr))` }}
-          onMouseLeave={() => setActiveChordCenter(null)}
+          className="mx-auto rounded-2xl border border-[#CBD5E1] bg-slate-200/80 p-2 shadow-sm dark:border-slate-700/90 dark:bg-slate-900/90 sm:p-2.5"
+          style={{
+            width: '100%',
+            maxWidth: `${targetBoardWidth + 22}px`,
+            minWidth: `${Math.min(targetBoardWidth + 22, minBoardWidth + 18)}px`,
+          }}
         >
-          {board.map((row, rIdx) =>
-            row.map((cell, cIdx) => {
-              const isChordNeighbor =
-                activeChordCenter !== null &&
-                !cell.isOpen &&
-                !cell.isFlagged &&
-                Math.abs(activeChordCenter.row - rIdx) <= 1 &&
-                Math.abs(activeChordCenter.col - cIdx) <= 1;
+          <div
+            className="grid"
+            style={{
+              gridTemplateColumns: `repeat(${cfg.cols}, minmax(0, 1fr))`,
+              gap: `${gapPx}px`,
+            }}
+            onMouseLeave={() => setActiveChordCenter(null)}
+          >
+            {board.map((row, rIdx) =>
+              row.map((cell, cIdx) => {
+                const isChordNeighbor =
+                  activeChordCenter !== null &&
+                  !cell.isOpen &&
+                  !cell.isFlagged &&
+                  Math.abs(activeChordCenter.row - rIdx) <= 1 &&
+                  Math.abs(activeChordCenter.col - cIdx) <= 1;
 
-              let cls = flagMode
-                ? 'bg-white border-[#CBD5E1] shadow-xs hover:border-red-400 hover:bg-red-50 hover:shadow-[0_0_10px_rgba(239,68,68,0.45)] active:scale-95 active:bg-red-100 dark:bg-slate-800 dark:border-slate-600 dark:hover:border-red-400 dark:hover:bg-red-950/50 dark:hover:shadow-[0_0_10px_rgba(248,113,113,0.45)]'
-                : 'bg-white border-[#CBD5E1] shadow-xs hover:border-blue-400 hover:bg-blue-50 hover:shadow-[0_0_10px_rgba(59,130,246,0.45)] active:scale-95 active:bg-blue-100 dark:bg-slate-800 dark:border-slate-600 dark:hover:border-blue-400 dark:hover:bg-blue-950/50 dark:hover:shadow-[0_0_10px_rgba(96,165,250,0.45)]';
+                const isWrongFlag = phase === 'GAME_OVER' && cell.isFlagged && !cell.isMine;
 
-              if (isChordNeighbor) {
-                cls =
-                  'bg-blue-100 border-blue-500 shadow-[0_0_12px_rgba(59,130,246,0.65)] ring-1 ring-blue-400 dark:bg-blue-900/60 dark:border-blue-400 dark:shadow-[0_0_12px_rgba(96,165,250,0.6)]';
-              } else if (cell.isOpen) {
-                if (cell.exploded) {
-                  cls = 'bg-red-500 text-white border-red-600 shadow-[0_0_12px_rgba(239,68,68,0.6)]';
-                } else if (cell.isMine) {
+                let cls = flagMode
+                  ? 'border-[#CBD5E1] bg-gradient-to-b from-white to-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),inset_0_-2px_0_rgba(15,23,42,0.12)] hover:border-red-400 hover:to-red-50 active:scale-95 dark:border-slate-600/90 dark:from-slate-700 dark:to-slate-800 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.12),inset_0_-2px_0_rgba(0,0,0,0.35)] dark:hover:border-red-400'
+                  : 'border-[#CBD5E1] bg-gradient-to-b from-white to-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),inset_0_-2px_0_rgba(15,23,42,0.12)] hover:border-blue-400 hover:to-blue-50 active:scale-95 dark:border-slate-600/90 dark:from-slate-700 dark:to-slate-800 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.12),inset_0_-2px_0_rgba(0,0,0,0.35)] dark:hover:border-blue-400';
+
+                if (isWrongFlag) {
                   cls =
-                    'bg-red-100 text-red-700 border-red-300 dark:bg-red-950/60 dark:text-red-300 dark:border-red-800';
-                } else if (cell.adjacent > 0) {
+                    'border-rose-400 bg-rose-100 text-rose-700 dark:border-rose-500/60 dark:bg-rose-950/60 dark:text-rose-300';
+                } else if (isChordNeighbor) {
                   cls =
-                    'bg-slate-100/90 border-slate-300/70 hover:bg-blue-50/70 hover:border-blue-300 dark:bg-slate-950/75 dark:border-slate-800 dark:hover:border-blue-500/60 dark:hover:bg-slate-900';
-                } else {
+                    'border-blue-500 bg-blue-100 ring-1 ring-blue-400/70 dark:border-blue-400 dark:bg-blue-900/60';
+                } else if (cell.isOpen) {
+                  if (cell.exploded) {
+                    cls = 'border-red-600 bg-red-500 text-white shadow-inner';
+                  } else if (cell.isMine) {
+                    cls =
+                      'border-red-300 bg-red-100 text-red-700 dark:border-red-800/80 dark:bg-red-950/65 dark:text-red-300';
+                  } else if (cell.adjacent > 0) {
+                    cls =
+                      'border-slate-300/60 bg-slate-50/90 hover:border-blue-300 hover:bg-blue-50/70 dark:border-slate-800/90 dark:bg-slate-950/75 dark:hover:border-blue-500/50 dark:hover:bg-slate-900';
+                  } else {
+                    cls =
+                      'border-slate-300/45 bg-slate-100/70 dark:border-slate-800/65 dark:bg-slate-950/55';
+                  }
+                } else if (cell.isFlagged) {
                   cls =
-                    'bg-slate-100/90 border-slate-300/70 dark:bg-slate-950/75 dark:border-slate-800';
+                    'border-amber-400 bg-gradient-to-b from-amber-50 to-amber-100/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.7),inset_0_-2px_0_rgba(180,83,9,0.16)] dark:border-amber-500/70 dark:from-amber-900/45 dark:to-amber-950/70';
                 }
-              } else if (cell.isFlagged) {
-                cls =
-                  'bg-amber-50 border-amber-400 shadow-[0_0_8px_rgba(245,158,11,0.3)] hover:bg-amber-100 dark:bg-amber-950/40 dark:border-amber-500/70 dark:hover:bg-amber-900/50';
-              }
 
-              return (
-                <button
-                  key={`${rIdx}-${cIdx}`}
-                  type="button"
-                  data-no-feedback
-                  onMouseEnter={() => {
-                    if (cell.isOpen && cell.adjacent > 0 && phase === 'PLAYING') {
-                      setActiveChordCenter({ row: rIdx, col: cIdx });
-                    } else {
-                      setActiveChordCenter(null);
-                    }
-                  }}
-                  onPointerDown={() => {
-                    if (cell.isOpen && cell.adjacent > 0 && phase === 'PLAYING') {
-                      setActiveChordCenter({ row: rIdx, col: cIdx });
-                    }
-                  }}
-                  onPointerUp={() => setActiveChordCenter(null)}
-                  onPointerCancel={() => setActiveChordCenter(null)}
-                  onClick={() => {
-                    if (longPressTriggeredRef.current) {
-                      longPressTriggeredRef.current = false;
-                      return;
-                    }
-                    handleCellActivate(rIdx, cIdx);
-                  }}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    toggleFlag(rIdx, cIdx);
-                  }}
-                  onTouchStart={() => {
-                    longPressTriggeredRef.current = false;
-                    if (cell.isOpen) {
-                      if (cell.adjacent > 0 && phase === 'PLAYING') {
+                const radiusClass = cfg.cols >= 16 ? 'rounded-[4px]' : 'rounded-md';
+
+                return (
+                  <button
+                    key={`${rIdx}-${cIdx}`}
+                    type="button"
+                    data-no-feedback
+                    onMouseEnter={() => {
+                      if (cell.isOpen && cell.adjacent > 0 && phase === 'PLAYING') {
+                        setActiveChordCenter({ row: rIdx, col: cIdx });
+                      } else {
+                        setActiveChordCenter(null);
+                      }
+                    }}
+                    onPointerDown={() => {
+                      if (cell.isOpen && cell.adjacent > 0 && phase === 'PLAYING') {
                         setActiveChordCenter({ row: rIdx, col: cIdx });
                       }
-                      return;
-                    }
-                    longPressTimerRef.current = window.setTimeout(() => {
-                      longPressTriggeredRef.current = true;
+                    }}
+                    onPointerUp={() => setActiveChordCenter(null)}
+                    onPointerCancel={() => setActiveChordCenter(null)}
+                    onClick={() => {
+                      if (longPressTriggeredRef.current) {
+                        longPressTriggeredRef.current = false;
+                        return;
+                      }
+                      handleCellActivate(rIdx, cIdx);
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
                       toggleFlag(rIdx, cIdx);
-                    }, 380);
-                  }}
-                  onTouchEnd={() => {
-                    setActiveChordCenter(null);
-                    if (longPressTimerRef.current !== null) {
-                      window.clearTimeout(longPressTimerRef.current);
-                      longPressTimerRef.current = null;
-                    }
-                  }}
-                  onTouchMove={() => {
-                    setActiveChordCenter(null);
-                    if (longPressTimerRef.current !== null) {
-                      window.clearTimeout(longPressTimerRef.current);
-                      longPressTimerRef.current = null;
-                    }
-                  }}
-                  aria-label={`Клетка ${rIdx + 1}:${cIdx + 1}`}
-                  className={`${cellSizeClass} inline-flex touch-manipulation items-center justify-center rounded border font-mono font-bold transition-all duration-100 select-none ${cls}`}
-                >
-                  {cell.isOpen ? (
-                    cell.isMine ? (
-                      <Bomb className="h-4 w-4" />
-                    ) : cell.adjacent > 0 ? (
-                      <span className={NUMBER_TEXT_CLASS[cell.adjacent]}>{cell.adjacent}</span>
-                    ) : null
-                  ) : cell.isFlagged ? (
-                    <Flag className="h-3.5 w-3.5 text-[#DC2626] dark:text-red-400" />
-                  ) : null}
-                </button>
-              );
-            }),
-          )}
+                    }}
+                    onTouchStart={() => {
+                      longPressTriggeredRef.current = false;
+                      if (cell.isOpen) {
+                        if (cell.adjacent > 0 && phase === 'PLAYING') {
+                          setActiveChordCenter({ row: rIdx, col: cIdx });
+                        }
+                        return;
+                      }
+                      longPressTimerRef.current = window.setTimeout(() => {
+                        longPressTriggeredRef.current = true;
+                        toggleFlag(rIdx, cIdx);
+                      }, 380);
+                    }}
+                    onTouchEnd={() => {
+                      setActiveChordCenter(null);
+                      if (longPressTimerRef.current !== null) {
+                        window.clearTimeout(longPressTimerRef.current);
+                        longPressTimerRef.current = null;
+                      }
+                    }}
+                    onTouchMove={() => {
+                      setActiveChordCenter(null);
+                      if (longPressTimerRef.current !== null) {
+                        window.clearTimeout(longPressTimerRef.current);
+                        longPressTimerRef.current = null;
+                      }
+                    }}
+                    aria-label={`Клетка ${rIdx + 1}:${cIdx + 1}`}
+                    className={`aspect-square w-full ${radiusClass} ${numberSizeClass} inline-flex touch-manipulation items-center justify-center border font-mono font-bold leading-none transition-transform duration-100 select-none ${cls}`}
+                  >
+                    {isWrongFlag ? (
+                      <X className="h-[58%] w-[58%]" strokeWidth={2.75} />
+                    ) : cell.isOpen ? (
+                      cell.isMine ? (
+                        <Bomb className="h-[56%] w-[56%]" />
+                      ) : cell.adjacent > 0 ? (
+                        <span className={NUMBER_TEXT_CLASS[cell.adjacent]}>{cell.adjacent}</span>
+                      ) : null
+                    ) : cell.isFlagged ? (
+                      <Flag className="h-[52%] w-[52%] text-[#DC2626] dark:text-red-400" />
+                    ) : null}
+                  </button>
+                );
+              }),
+            )}
+          </div>
         </div>
       </div>
 
       <p className="kadr-muted-text text-center text-xs">
-        Первый ход всегда безопасный · ПК: ПКМ — флаг · Телефон: удержание или кнопка «Флаг»
+        {cfg.cols}×{cfg.rows} ({cfg.mines} мин) · Первый ход безопасный · ПК: ПКМ — флаг · Телефон: удержание или «Флаг»
       </p>
     </div>
   );
