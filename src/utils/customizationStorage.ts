@@ -106,11 +106,12 @@ function isValidPalette(raw: unknown): raw is PhotoPalette {
   if (!raw || typeof raw !== 'object') return false;
   const p = raw as Partial<PhotoPalette>;
   return (
+    (p.version === undefined || (typeof p.version === 'number' && Number.isFinite(p.version))) &&
     typeof p.isDark === 'boolean' &&
     isSafeHexColor(p.dominantHex) &&
     isSafeHexColor(p.accentHex) &&
     isSafeHexColor(p.accentHoverHex) &&
-    isSafeHexColor(p.accentSoftHex) &&
+    (isSafeHexColor(p.accentSoftHex) || isSafeRgbaColor(p.accentSoftHex)) &&
     isSafeHexColor(p.accentTextHex) &&
     isSafeHexColor(p.bgHex) &&
     isSafeHexColor(p.textHex) &&

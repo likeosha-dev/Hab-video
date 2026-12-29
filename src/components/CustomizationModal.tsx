@@ -42,7 +42,12 @@ import {
 import type { HubTab, SocialNetwork } from '../types/video';
 import { TAB_LABELS } from '../types/video';
 import { isSafeCustomPhotoDataUrl } from '../utils/customizationStorage';
-import { buildPhotoPalette, processCustomBackgroundPhoto } from '../utils/photoTheme';
+import {
+  buildPhotoPalette,
+  extractPaletteFromPhotoUrl,
+  PHOTO_PALETTE_VERSION,
+  processCustomBackgroundPhoto,
+} from '../utils/photoTheme';
 
 interface CustomizationModalProps {
   isOpen: boolean;
@@ -397,6 +402,31 @@ function PhotoBackgroundEditor({
     ? `rgba(6, 10, 20, ${(value.scrimOpacity / 100).toFixed(2)})`
     : `rgba(248, 250, 252, ${(value.scrimOpacity / 100).toFixed(2)})`;
 
+  const latestValueRef = useRef(value);
+  latestValueRef.current = value;
+  const latestOnCommitRef = useRef(onCommit);
+  latestOnCommitRef.current = onCommit;
+  const hasCurrentPalette = Boolean(palette && palette.version === PHOTO_PALETTE_VERSION);
+
+  useEffect(() => {
+    if (!photoUrl || !isSafeCustomPhotoDataUrl(photoUrl) || hasCurrentPalette) return;
+    let cancelled = false;
+    const current = latestValueRef.current;
+    void extractPaletteFromPhotoUrl(
+      photoUrl,
+      current.cardTransparency,
+      current.selectedSwatchIndex,
+    )
+      .then((nextPalette) => {
+        if (cancelled) return;
+        latestOnCommitRef.current({ ...latestValueRef.current, palette: nextPalette }, false);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [photoUrl, hasCurrentPalette]);
+
   const updatePhotoSetting = (patch: Partial<CustomBackgroundSettings>, resetAccent = false) => {
     const next: CustomBackgroundSettings = { ...value, ...patch };
     if (next.palette && (patch.cardTransparency !== undefined || patch.selectedSwatchIndex !== undefined)) {
@@ -464,7 +494,19 @@ function PhotoBackgroundEditor({
           }}
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold">Предпросмотр темы по фото</span>
+            <div>
+              <span className="block text-xs font-semibold">Предпросмотр темы по фото</span>
+              <span
+                className="block text-[10px]"
+                style={{ color: palette?.mutedHex ?? '#CBD5E1' }}
+              >
+                {value.adaptPalette
+                  ? isDarkPhoto
+                    ? 'Тёмная адаптивная палитра'
+                    : 'Светлая адаптивная палитра'
+                  : 'Без адаптации к оттенкам фото'}
+              </span>
+            </div>
             <span
               className="rounded px-2 py-0.5 text-[10px] font-semibold"
               style={{
@@ -499,7 +541,10 @@ function PhotoBackgroundEditor({
           type="button"
           role="switch"
           aria-checked={value.adaptPalette}
-          onClick={() => updatePhotoSetting({ adaptPalette: !value.adaptPalette })}
+          onClick={() => {
+            const nextAdapt = !value.adaptPalette;
+            updatePhotoSetting({ adaptPalette: nextAdapt }, nextAdapt);
+          }}
           className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
             value.adaptPalette ? 'kadr-btn-primary bg-[#1D4ED8]' : 'bg-[#CBD5E1] dark:bg-slate-700'
           }`}
@@ -718,6 +763,7 @@ export function CustomizationModal({
       return;
     }
     update({
+      ...(customBg.adaptPalette ? { accentColor: null } : {}),
       customBackground: {
         ...customBg,
         enabled: true,

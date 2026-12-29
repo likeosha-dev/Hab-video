@@ -41,6 +41,7 @@ import { ConfirmDeleteModal } from './components/ConfirmDeleteModal';
 import { CustomizationModal } from './components/CustomizationModal';
 import { GroupsModal } from './components/GroupsModal';
 import { MiniGamesModal } from './components/games/MiniGamesModal';
+import { MiniVinylDock } from './components/games/MiniVinylDock';
 import { LaunchSplash, type SplashPhase } from './components/LaunchSplash';
 import { NewYearGarland } from './components/NewYearGarland';
 import { NotificationPermissionModal } from './components/NotificationPermissionModal';
@@ -143,6 +144,11 @@ import {
   saveCustomBackgroundPhoto,
   saveCustomization,
 } from './utils/customizationStorage';
+import {
+  extractPaletteFromPhotoUrl,
+  hexToRgb,
+  PHOTO_PALETTE_VERSION,
+} from './utils/photoTheme';
 import {
   getNotificationPermissionState,
   isBrowserNotificationSupported,
@@ -386,7 +392,7 @@ function applyAppearanceToDocument(
 
   const root = document.documentElement;
   root.classList.toggle('dark', isDark);
-  root.dataset.style = presetId;
+  root.dataset.style = photoPalette ? 'photo' : presetId;
   if (isPhotoActive) {
     root.dataset.photoBg = 'true';
   } else {
@@ -398,6 +404,7 @@ function applyAppearanceToDocument(
   }
 
   if (photoPalette) {
+    const accentRgb = hexToRgb(photoPalette.accentHex);
     root.style.setProperty('--kadr-bg', photoPalette.bgHex);
     root.style.setProperty('--kadr-bg-image', 'none');
     root.style.setProperty('--kadr-surface', photoPalette.surfaceRgba);
@@ -414,12 +421,22 @@ function applyAppearanceToDocument(
     root.style.setProperty('--kadr-text', photoPalette.textHex);
     root.style.setProperty('--kadr-muted', photoPalette.mutedHex);
     root.style.setProperty('--kadr-card-backdrop', 'none');
-    root.style.setProperty('--kadr-modal-backdrop', 'none');
+    root.style.setProperty('--kadr-modal-backdrop', 'blur(12px) saturate(135%)');
+    root.style.setProperty(
+      '--kadr-surface-overlay',
+      photoPalette.isDark
+        ? 'linear-gradient(145deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.01) 55%, rgba(0, 0, 0, 0.14) 100%)'
+        : 'linear-gradient(145deg, rgba(255, 255, 255, 0.5) 0%, rgba(255, 255, 255, 0.12) 60%, rgba(255, 255, 255, 0.24) 100%)',
+    );
+    root.style.setProperty(
+      '--kadr-glow',
+      `0 4px 16px rgba(${accentRgb.r}, ${accentRgb.g}, ${accentRgb.b}, ${photoPalette.isDark ? '0.36' : '0.22'})`,
+    );
     root.style.setProperty(
       '--kadr-card-shadow',
       photoPalette.isDark
-        ? '0 8px 28px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.08)'
-        : '0 8px 24px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.65)',
+        ? '0 8px 28px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.1)'
+        : '0 8px 24px rgba(15, 23, 42, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.7)',
     );
   } else if (presetId === 'glass' || presetId === 'matte') {
     const effect = presetId === 'glass' ? customization.glassEffect : customization.matteEffect;
@@ -584,6 +601,7 @@ export default function App() {
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [isGamesOpen, setIsGamesOpen] = useState(false);
+  const [openTetrisSpeakersSignal, setOpenTetrisSpeakersSignal] = useState(0);
   const [isNotifPromptOpen, setIsNotifPromptOpen] = useState(false);
   const [splashPhase, setSplashPhase] = useState<SplashPhase>('enter');
   const [introAnimDone, setIntroAnimDone] = useState(false);
@@ -1679,6 +1697,58 @@ export default function App() {
     mq.addEventListener('change', handler);
     return () => mq.removeEventListener('change', handler);
   }, [settings.theme, customization, customBgPhoto]);
+
+  // Auto-recover or upgrade photo palette when a saved background photo is active without a v2 palette
+  useEffect(() => {
+    const customBg = customization.customBackground;
+    if (
+      !customBg?.enabled ||
+      !customBg?.hasPhoto ||
+      !customBg?.adaptPalette ||
+      !customBgPhoto ||
+      !isSafeCustomPhotoDataUrl(customBgPhoto)
+    ) {
+      return;
+    }
+    if (customBg.palette && customBg.palette.version === PHOTO_PALETTE_VERSION) {
+      return;
+    }
+
+    let cancelled = false;
+    void extractPaletteFromPhotoUrl(
+      customBgPhoto,
+      customBg.cardTransparency,
+      customBg.selectedSwatchIndex,
+    )
+      .then((nextPalette) => {
+        if (cancelled) return;
+        setCustomization((prev) => {
+          if (!prev.customBackground?.hasPhoto || !prev.customBackground?.adaptPalette) {
+            return prev;
+          }
+          return {
+            ...prev,
+            customBackground: {
+              ...prev.customBackground,
+              palette: nextPalette,
+            },
+          };
+        });
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    customization.customBackground?.enabled,
+    customization.customBackground?.hasPhoto,
+    customization.customBackground?.adaptPalette,
+    customization.customBackground?.palette,
+    customization.customBackground?.cardTransparency,
+    customization.customBackground?.selectedSwatchIndex,
+    customBgPhoto,
+  ]);
 
   useEffect(() => {
     if (splashPhase === 'enter' || introAnimDone) return;
@@ -3951,7 +4021,7 @@ export default function App() {
       {isCustomPhotoActive && safeCustomBgPhoto && (
         <div
           aria-hidden="true"
-          className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+          className="pointer-events-none fixed inset-0 z-0 overflow-hidden will-change-transform"
         >
           <img
             src={safeCustomBgPhoto}
@@ -4703,7 +4773,18 @@ export default function App() {
         }}
       />
 
-      <MiniGamesModal isOpen={isGamesOpen} onClose={() => setIsGamesOpen(false)} />
+      <MiniGamesModal
+        isOpen={isGamesOpen}
+        onClose={() => setIsGamesOpen(false)}
+        openTetrisSpeakersSignal={openTetrisSpeakersSignal}
+      />
+
+      <MiniVinylDock
+        onOpenSpeakers={() => {
+          setOpenTetrisSpeakersSignal((n) => n + 1);
+          setIsGamesOpen(true);
+        }}
+      />
 
       <NotificationPermissionModal
         isOpen={isNotifPromptOpen}

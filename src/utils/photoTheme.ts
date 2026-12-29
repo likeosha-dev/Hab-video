@@ -145,6 +145,8 @@ function normalizeAccentForMode(hex: string, isDark: boolean): {
   };
 }
 
+export const PHOTO_PALETTE_VERSION = 2;
+
 export function buildPhotoPalette(
   dominantHex: string,
   swatches: string[],
@@ -162,23 +164,40 @@ export function buildPhotoPalette(
     isDark,
   );
 
+  // Blend primary photo atmosphere with selected swatch so cards, header, and borders harmonize visibly
+  const atmosphereRgb = mixRgb(dominantRgb, accent, 0.28);
+  const atmHsl = rgbToHsl(atmosphereRgb);
+  const isMonochrome = atmHsl.s < 0.08;
   const surfaceAlpha = clamp(1 - cardTransparency / 100, 0.2, 0.92);
 
   if (isDark) {
-    const deepAnchor: Rgb = { r: 10, g: 14, b: 24 };
-    const bgRgb = mixRgb(deepAnchor, dominantRgb, 0.26);
-    const surfaceBase = mixRgb({ r: 15, g: 22, b: 36 }, dominantRgb, 0.28);
-    const surfaceAltBase = mixRgb({ r: 22, g: 31, b: 50 }, dominantRgb, 0.3);
-    const surfaceTintBase = mixRgb({ r: 30, g: 41, b: 64 }, dominantRgb, 0.32);
-    const controlBase = mixRgb({ r: 24, g: 34, b: 54 }, dominantRgb, 0.28);
-    const controlHoverBase = mixRgb({ r: 38, g: 51, b: 78 }, dominantRgb, 0.32);
-    const headerBase = mixRgb({ r: 10, g: 15, b: 26 }, dominantRgb, 0.24);
-    const modalBase = mixRgb({ r: 14, g: 20, b: 34 }, dominantRgb, 0.24);
-    const borderTint = mixRgb({ r: 226, g: 232, b: 240 }, accent, 0.22);
-    const textTint = mixRgb({ r: 248, g: 250, b: 252 }, dominantRgb, 0.06);
-    const mutedTint = mixRgb({ r: 203, g: 213, b: 225 }, dominantRgb, 0.24);
+    const sat = isMonochrome ? atmHsl.s : clamp(atmHsl.s * 0.88, 0.24, 0.58);
+    const bgRgb = hslToRgb({ h: atmHsl.h, s: sat, l: 0.08 });
+    const surfaceBase = hslToRgb({ h: atmHsl.h, s: sat, l: 0.14 });
+    const surfaceAltBase = hslToRgb({ h: atmHsl.h, s: sat, l: 0.19 });
+    const surfaceTintBase = hslToRgb({ h: atmHsl.h, s: clamp(sat * 1.05, 0, 0.62), l: 0.23 });
+    const controlBase = hslToRgb({ h: atmHsl.h, s: clamp(sat * 0.92, 0, 0.54), l: 0.20 });
+    const controlHoverBase = hslToRgb({ h: atmHsl.h, s: sat, l: 0.27 });
+    const headerBase = hslToRgb({ h: atmHsl.h, s: sat, l: 0.11 });
+    const modalBase = hslToRgb({ h: atmHsl.h, s: sat, l: 0.13 });
+    const borderTint = mixRgb(
+      hslToRgb({ h: atmHsl.h, s: isMonochrome ? 0.06 : clamp(atmHsl.s, 0.25, 0.72), l: 0.72 }),
+      accent,
+      0.42,
+    );
+    const textTint = mixRgb(
+      { r: 248, g: 250, b: 252 },
+      hslToRgb({ h: atmHsl.h, s: isMonochrome ? 0 : clamp(atmHsl.s, 0.1, 0.45), l: 0.94 }),
+      0.28,
+    );
+    const mutedTint = mixRgb(
+      { r: 203, g: 213, b: 225 },
+      hslToRgb({ h: atmHsl.h, s: isMonochrome ? 0 : clamp(atmHsl.s, 0.12, 0.52), l: 0.78 }),
+      0.44,
+    );
 
     return {
+      version: PHOTO_PALETTE_VERSION,
       isDark: true,
       dominantHex,
       accentHex,
@@ -188,64 +207,82 @@ export function buildPhotoPalette(
       swatches: safeSwatches,
       bgHex: rgbToHex(bgRgb),
       surfaceRgba: rgba(surfaceBase, surfaceAlpha),
-      surfaceAltRgba: rgba(surfaceAltBase, clamp(surfaceAlpha * 0.88, 0.16, 0.9)),
-      surfaceTintRgba: rgba(surfaceTintBase, clamp(surfaceAlpha * 0.92, 0.18, 0.92)),
-      modalBgRgba: rgba(modalBase, clamp(surfaceAlpha + 0.22, 0.68, 0.95)),
-      controlBgRgba: rgba(controlBase, clamp(surfaceAlpha + 0.08, 0.28, 0.92)),
-      controlHoverRgba: rgba(controlHoverBase, clamp(surfaceAlpha + 0.2, 0.42, 0.96)),
-      headerBgRgba: rgba(headerBase, clamp(surfaceAlpha + 0.16, 0.56, 0.92)),
-      rowHoverRgba: rgba(borderTint, 0.08),
-      selectedBgRgba: rgba(accent, 0.22),
-      borderRgba: rgba(borderTint, 0.22),
-      borderStrongRgba: rgba(borderTint, 0.38),
+      surfaceAltRgba: rgba(surfaceAltBase, clamp(surfaceAlpha * 0.9, 0.18, 0.92)),
+      surfaceTintRgba: rgba(surfaceTintBase, clamp(surfaceAlpha * 0.94, 0.2, 0.94)),
+      modalBgRgba: rgba(modalBase, clamp(surfaceAlpha + 0.2, 0.72, 0.95)),
+      controlBgRgba: rgba(controlBase, clamp(surfaceAlpha + 0.08, 0.3, 0.92)),
+      controlHoverRgba: rgba(controlHoverBase, clamp(surfaceAlpha + 0.2, 0.44, 0.96)),
+      headerBgRgba: rgba(headerBase, clamp(surfaceAlpha + 0.16, 0.6, 0.92)),
+      rowHoverRgba: rgba(borderTint, 0.1),
+      selectedBgRgba: rgba(accent, 0.24),
+      borderRgba: rgba(borderTint, 0.28),
+      borderStrongRgba: rgba(borderTint, 0.46),
       textHex: rgbToHex(textTint),
       mutedHex: rgbToHex(mutedTint),
     };
   }
 
-  const lightAnchor: Rgb = { r: 246, g: 248, b: 252 };
-  const bgRgb = mixRgb(lightAnchor, dominantRgb, 0.2);
-  const surfaceBase = mixRgb({ r: 255, g: 255, b: 255 }, dominantRgb, 0.08);
-  const surfaceAltBase = mixRgb({ r: 246, g: 249, b: 253 }, dominantRgb, 0.12);
-  const surfaceTintBase = mixRgb({ r: 236, g: 241, b: 248 }, dominantRgb, 0.16);
-  const controlBase = mixRgb({ r: 255, g: 255, b: 255 }, dominantRgb, 0.06);
-  const controlHoverBase = mixRgb({ r: 255, g: 255, b: 255 }, dominantRgb, 0.14);
-  const headerBase = mixRgb({ r: 252, g: 253, b: 255 }, dominantRgb, 0.1);
-  const modalBase = mixRgb({ r: 255, g: 255, b: 255 }, dominantRgb, 0.07);
-  const borderTint = mixRgb({ r: 30, g: 41, b: 59 }, dominantRgb, 0.28);
-  const textTint = mixRgb({ r: 15, g: 23, b: 42 }, dominantRgb, 0.12);
-  const mutedTint = mixRgb({ r: 71, g: 85, b: 105 }, dominantRgb, 0.22);
+  const satLight = isMonochrome ? atmHsl.s : clamp(atmHsl.s * 0.78, 0.2, 0.52);
+  const bgRgb = hslToRgb({ h: atmHsl.h, s: satLight, l: 0.92 });
+  const surfaceBase = hslToRgb({ h: atmHsl.h, s: clamp(satLight * 0.95, 0, 0.48), l: 0.95 });
+  const surfaceAltBase = hslToRgb({ h: atmHsl.h, s: satLight, l: 0.90 });
+  const surfaceTintBase = hslToRgb({ h: atmHsl.h, s: clamp(satLight * 1.05, 0, 0.54), l: 0.86 });
+  const controlBase = hslToRgb({ h: atmHsl.h, s: clamp(satLight * 0.82, 0, 0.42), l: 0.96 });
+  const controlHoverBase = hslToRgb({ h: atmHsl.h, s: satLight, l: 0.90 });
+  const headerBase = hslToRgb({ h: atmHsl.h, s: clamp(satLight * 0.95, 0, 0.48), l: 0.94 });
+  const modalBase = hslToRgb({ h: atmHsl.h, s: clamp(satLight * 0.88, 0, 0.45), l: 0.96 });
+  const borderTint = mixRgb(
+    hslToRgb({ h: atmHsl.h, s: isMonochrome ? 0.08 : clamp(atmHsl.s, 0.22, 0.65), l: 0.36 }),
+    accent,
+    0.36,
+  );
+  const textTint = mixRgb(
+    { r: 15, g: 23, b: 42 },
+    hslToRgb({ h: atmHsl.h, s: isMonochrome ? 0 : clamp(atmHsl.s, 0.1, 0.48), l: 0.14 }),
+    0.38,
+  );
+  const mutedTint = mixRgb(
+    { r: 71, g: 85, b: 105 },
+    hslToRgb({ h: atmHsl.h, s: isMonochrome ? 0 : clamp(atmHsl.s, 0.1, 0.48), l: 0.34 }),
+    0.46,
+  );
 
   return {
+    version: PHOTO_PALETTE_VERSION,
     isDark: false,
     dominantHex,
     accentHex,
     accentHoverHex: hoverHex,
-    accentSoftHex: rgba(accent, 0.14),
+    accentSoftHex: rgba(accent, 0.15),
     accentTextHex,
     swatches: safeSwatches,
     bgHex: rgbToHex(bgRgb),
     surfaceRgba: rgba(surfaceBase, surfaceAlpha),
-    surfaceAltRgba: rgba(surfaceAltBase, clamp(surfaceAlpha * 0.9, 0.2, 0.92)),
-    surfaceTintRgba: rgba(surfaceTintBase, clamp(surfaceAlpha * 0.92, 0.22, 0.94)),
-    modalBgRgba: rgba(modalBase, clamp(surfaceAlpha + 0.24, 0.76, 0.96)),
-    controlBgRgba: rgba(controlBase, clamp(surfaceAlpha + 0.12, 0.34, 0.95)),
-    controlHoverRgba: rgba(controlHoverBase, clamp(surfaceAlpha + 0.24, 0.5, 0.98)),
-    headerBgRgba: rgba(headerBase, clamp(surfaceAlpha + 0.18, 0.68, 0.94)),
-    rowHoverRgba: rgba(accent, 0.06),
-    selectedBgRgba: rgba(accent, 0.14),
-    borderRgba: rgba(borderTint, 0.16),
-    borderStrongRgba: rgba(borderTint, 0.3),
+    surfaceAltRgba: rgba(surfaceAltBase, clamp(surfaceAlpha * 0.92, 0.22, 0.92)),
+    surfaceTintRgba: rgba(surfaceTintBase, clamp(surfaceAlpha * 0.94, 0.24, 0.94)),
+    modalBgRgba: rgba(modalBase, clamp(surfaceAlpha + 0.22, 0.78, 0.96)),
+    controlBgRgba: rgba(controlBase, clamp(surfaceAlpha + 0.12, 0.36, 0.95)),
+    controlHoverRgba: rgba(controlHoverBase, clamp(surfaceAlpha + 0.24, 0.52, 0.98)),
+    headerBgRgba: rgba(headerBase, clamp(surfaceAlpha + 0.18, 0.72, 0.94)),
+    rowHoverRgba: rgba(accent, 0.08),
+    selectedBgRgba: rgba(accent, 0.16),
+    borderRgba: rgba(borderTint, 0.22),
+    borderStrongRgba: rgba(borderTint, 0.38),
     textHex: rgbToHex(textTint),
     mutedHex: rgbToHex(mutedTint),
   };
 }
 
-function analyzeImageData(imageData: ImageData, cardTransparency: number): PhotoPalette {
+function analyzeImageData(
+  imageData: ImageData,
+  cardTransparency: number,
+  selectedSwatchIndex: number = 0,
+): PhotoPalette {
   const { data } = imageData;
   const totalPixels = data.length / 4;
 
   let lumSum = 0;
+  let luma601Sum = 0;
   let validCount = 0;
   let rSum = 0;
   let gSum = 0;
@@ -254,6 +291,7 @@ function analyzeImageData(imageData: ImageData, cardTransparency: number): Photo
   interface Bucket {
     count: number;
     score: number;
+    satSum: number;
     rSum: number;
     gSum: number;
     bSum: number;
@@ -263,6 +301,7 @@ function analyzeImageData(imageData: ImageData, cardTransparency: number): Photo
   const buckets: Bucket[] = Array.from({ length: BUCKET_COUNT }, () => ({
     count: 0,
     score: 0,
+    satSum: 0,
     rSum: 0,
     gSum: 0,
     bSum: 0,
@@ -275,16 +314,18 @@ function analyzeImageData(imageData: ImageData, cardTransparency: number): Photo
 
     const rgb: Rgb = { r: data[idx], g: data[idx + 1], b: data[idx + 2] };
     const lum = relativeLuminance(rgb);
+    const luma601 = (0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b) / 255;
     const hsl = rgbToHsl(rgb);
 
     lumSum += lum;
+    luma601Sum += luma601;
     rSum += rgb.r;
     gSum += rgb.g;
     bSum += rgb.b;
     validCount += 1;
 
     // Bin vibrant/expressive colors by hue + lightness band
-    if (hsl.l > 0.08 && hsl.l < 0.92) {
+    if (hsl.l > 0.07 && hsl.l < 0.93) {
       const hueBin = Math.floor(((hsl.h % 360) / 360) * 18) % 18;
       const bucketIdx = hsl.s < 0.14 ? 18 + Math.min(5, Math.floor(hsl.l * 6)) : hueBin;
       const lightnessBoost = 1 - Math.abs(hsl.l - 0.5) * 1.1;
@@ -293,18 +334,37 @@ function analyzeImageData(imageData: ImageData, cardTransparency: number): Photo
       const b = buckets[bucketIdx];
       b.count += 1;
       b.score += weight;
+      b.satSum += hsl.s;
       b.rSum += rgb.r;
       b.gSum += rgb.g;
       b.bSum += rgb.b;
     }
   }
 
-  const avgLum = validCount > 0 ? lumSum / validCount : 0.25;
-  const isDark = avgLum < 0.44;
-  const dominantRgb: Rgb =
+  const avgLum = validCount > 0 ? lumSum / validCount : 0.2;
+  const avgLuma601 = validCount > 0 ? luma601Sum / validCount : 0.35;
+  const isDark = avgLuma601 < 0.47 || avgLum < 0.21;
+
+  const avgRgb: Rgb =
     validCount > 0
       ? { r: rSum / validCount, g: gSum / validCount, b: bSum / validCount }
       : { r: 30, g: 41, b: 59 };
+
+  // Pick dominant atmospheric color weighted by both area and saturation (avoids muddy grey averages)
+  const dominantBucket = buckets
+    .filter((b) => b.count > 0)
+    .map((b) => {
+      const avgSat = b.satSum / b.count;
+      return {
+        areaScore: b.count * (0.45 + avgSat * 1.4),
+        rgb: { r: b.rSum / b.count, g: b.gSum / b.count, b: b.bSum / b.count },
+      };
+    })
+    .sort((a, b) => b.areaScore - a.areaScore)[0];
+
+  const dominantRgb: Rgb = dominantBucket
+    ? mixRgb(dominantBucket.rgb, avgRgb, 0.25)
+    : avgRgb;
   const dominantHex = rgbToHex(dominantRgb);
 
   const candidates = buckets
@@ -328,10 +388,15 @@ function analyzeImageData(imageData: ImageData, cardTransparency: number): Photo
     pickedRgbs.push(dominantRgb);
   }
 
-  // Ensure swatches look good as display colors too (keep raw distinct hexes, normalize accents dynamically)
   const swatches = pickedRgbs.map((rgb) => rgbToHex(rgb));
 
-  return buildPhotoPalette(dominantHex, swatches, isDark, 0, cardTransparency);
+  return buildPhotoPalette(
+    dominantHex,
+    swatches,
+    isDark,
+    selectedSwatchIndex,
+    cardTransparency,
+  );
 }
 
 async function loadImageSource(file: File): Promise<{
@@ -367,6 +432,30 @@ async function loadImageSource(file: File): Promise<{
     draw: (ctx, w, h) => ctx.drawImage(img, 0, 0, w, h),
     cleanup: () => URL.revokeObjectURL(objectUrl),
   };
+}
+
+export async function extractPaletteFromPhotoUrl(
+  dataUrl: string,
+  cardTransparency: number = 22,
+  selectedSwatchIndex: number = 0,
+): Promise<PhotoPalette> {
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Не удалось загрузить изображение фона'));
+    el.src = dataUrl;
+  });
+
+  const analysisCanvas = document.createElement('canvas');
+  analysisCanvas.width = 72;
+  analysisCanvas.height = 72;
+  const analysisCtx = analysisCanvas.getContext('2d', { willReadFrequently: true });
+  if (!analysisCtx) {
+    throw new Error('Не удалось проанализировать цвета изображения.');
+  }
+  analysisCtx.drawImage(img, 0, 0, 72, 72);
+  const imageData = analysisCtx.getImageData(0, 0, 72, 72);
+  return analyzeImageData(imageData, cardTransparency, selectedSwatchIndex);
 }
 
 export async function processCustomBackgroundPhoto(
@@ -409,7 +498,7 @@ export async function processCustomBackgroundPhoto(
     }
     analysisCtx.drawImage(exportCanvas, 0, 0, 72, 72);
     const imageData = analysisCtx.getImageData(0, 0, 72, 72);
-    const palette = analyzeImageData(imageData, cardTransparency);
+    const palette = analyzeImageData(imageData, cardTransparency, 0);
 
     return { dataUrl, palette };
   } finally {

@@ -785,7 +785,8 @@ select.kadr-control option {
 }
 
 html[data-style="glass"] .kadr-muted-text,
-html[data-style="matte"] .kadr-muted-text {
+html[data-style="matte"] .kadr-muted-text,
+html[data-style="photo"] .kadr-muted-text {
   color: var(--kadr-muted);
 }
 
@@ -943,6 +944,28 @@ html[data-style="neon"] .kadr-header {
   z-index: 25;
   border-radius: 0.75rem;
   animation: kadrTourPulse 1.5s ease-in-out infinite;
+}
+
+@keyframes kadrDockSlideIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 22px, 0) scale(0.9);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes kadrSpeakersLaunch {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 34px, 0) scale(0.88);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

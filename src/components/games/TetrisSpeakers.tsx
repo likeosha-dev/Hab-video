@@ -1,0 +1,1010 @@
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, Minus, Pause, Play, Plus, Power } from 'lucide-react';
+import {
+  VINYL_THEMES,
+  type AudioEnergySample,
+  type TetrisTrackId,
+  type VinylTheme,
+} from './tetrisMusic';
+
+export interface SpeakerRgbColor {
+  r: number;
+  g: number;
+  b: number;
+}
+
+export interface TetrisSpeakersVisualState {
+  leftColor: SpeakerRgbColor;
+  rightColor: SpeakerRgbColor;
+  neonStrength: number; // 0 when neon disabled, 0.28..1 when enabled
+}
+
+export interface TetrisSpeakersHandle {
+  update: (
+    sample: AudioEnergySample | undefined,
+    dtSec: number,
+    now: number,
+    visual: TetrisSpeakersVisualState,
+  ) => void;
+}
+
+export interface TetrisSpeakersProps {
+  trackId: TetrisTrackId;
+  trackLabel: string;
+  trackShortLabel: string;
+  isPlaying: boolean;
+  musicVolume: number;
+  onTogglePlayPause?: () => void;
+  onStepTrack?: (delta: -1 | 1) => void;
+  onVolumeChange?: (nextVol: number) => void;
+}
+
+interface VinylDiscData {
+  trackId: TetrisTrackId;
+  shortLabel: string;
+  theme: VinylTheme;
+}
+
+function makeVinylData(trackId: TetrisTrackId, shortLabel: string): VinylDiscData {
+  return {
+    trackId,
+    shortLabel,
+    theme: VINYL_THEMES[trackId] ?? VINYL_THEMES.theme_a,
+  };
+}
+
+interface TowerDomRefs {
+  cabinet: HTMLDivElement | null;
+  cabinetRim: HTMLDivElement | null;
+  tweeterDome: HTMLDivElement | null;
+  tweeterRing: HTMLDivElement | null;
+  midCone: HTMLDivElement | null;
+  midRing: HTMLDivElement | null;
+  subCone: HTMLDivElement | null;
+  subSurround: HTMLDivElement | null;
+  subGlow: HTMLDivElement | null;
+  subWave: HTMLDivElement | null;
+  portGlow: HTMLDivElement | null;
+}
+
+function createEmptyTowerRefs(): TowerDomRefs {
+  return {
+    cabinet: null,
+    cabinetRim: null,
+    tweeterDome: null,
+    tweeterRing: null,
+    midCone: null,
+    midRing: null,
+    subCone: null,
+    subSurround: null,
+    subGlow: null,
+    subWave: null,
+    portGlow: null,
+  };
+}
+
+type SwapStage = 'idle' | 'lifting' | 'inserting' | 'settling';
+
+function VinylRecordArtwork({ disc }: { disc: VinylDiscData }) {
+  return (
+    <div
+      className="relative flex h-full w-full items-center justify-center rounded-full shadow-[0_6px_18px_rgba(0,0,0,0.75)]"
+      style={{
+        background:
+          'repeating-radial-gradient(circle at 50% 50%, #0b0e14 0px, #0b0e14 2px, #161c28 2.6px, #090c11 3.4px)',
+      }}
+    >
+      {/* Outer beveled lip */}
+      <div className="pointer-events-none absolute inset-[2px] rounded-full border border-white/10" />
+      {/* Inner runout groove ring */}
+      <div className="pointer-events-none absolute inset-[26%] rounded-full border border-white/10" />
+
+      {/* Center printed paper label */}
+      <div
+        className="relative flex h-[43%] w-[43%] flex-col items-center justify-center overflow-hidden rounded-full border px-1 text-center shadow-inner"
+        style={{
+          background: disc.theme.labelBg,
+          borderColor: `${disc.theme.labelAccent}55`,
+          color: disc.theme.labelText,
+        }}
+      >
+        <span
+          className="max-w-[92%] truncate text-[5px] font-bold uppercase tracking-[0.08em] opacity-85 sm:text-[6.5px]"
+          style={{ color: disc.theme.labelAccent }}
+        >
+          {disc.theme.subText}
+        </span>
+        <span className="mt-0.5 max-w-[90%] truncate text-[6px] font-extrabold leading-none sm:text-[8px]">
+          {disc.shortLabel}
+        </span>
+        {/* Brushed center spindle hole */}
+        <div className="my-0.5 h-2 w-2 rounded-full border border-slate-300/70 bg-slate-950 shadow-inner sm:h-2.5 sm:w-2.5" />
+        <span className="text-[4.5px] font-mono font-semibold uppercase tracking-wider opacity-75 sm:text-[5.5px]">
+          {disc.theme.edition}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersProps>(
+  function TetrisSpeakers(
+    {
+      trackId,
+      trackLabel,
+      trackShortLabel,
+      isPlaying,
+      musicVolume,
+      onTogglePlayPause,
+      onStepTrack,
+      onVolumeChange,
+    },
+    ref,
+  ) {
+    const towerRefs = useRef<[TowerDomRefs, TowerDomRefs]>([
+      createEmptyTowerRefs(),
+      createEmptyTowerRefs(),
+    ]);
+
+    // Turntable & Amplifier live animation DOM refs (compositor-only transforms/opacity)
+    const platterDiscRef = useRef<HTMLDivElement | null>(null);
+    const platterGlowRef = useRef<HTMLDivElement | null>(null);
+    const stylusLedRef = useRef<HTMLDivElement | null>(null);
+    const vuNeedleLeftRef = useRef<HTMLDivElement | null>(null);
+    const vuNeedleRightRef = useRef<HTMLDivElement | null>(null);
+    const vuBacklightLeftRef = useRef<HTMLDivElement | null>(null);
+    const vuBacklightRightRef = useRef<HTMLDivElement | null>(null);
+    const ampPeakLeftRef = useRef<HTMLDivElement | null>(null);
+    const ampPeakRightRef = useRef<HTMLDivElement | null>(null);
+    const ampGlowBarRef = useRef<HTMLDivElement | null>(null);
+    const ampLedRefs = useRef<(HTMLDivElement | null)[]>([]);
+
+    // Vinyl swap animation state machine
+    const [activeVinyl, setActiveVinyl] = useState<VinylDiscData | null>(() =>
+      trackId === 'off' ? null : makeVinylData(trackId, trackShortLabel),
+    );
+    const [exitingVinyl, setExitingVinyl] = useState<VinylDiscData | null>(null);
+    const [swapStage, setSwapStage] = useState<SwapStage>('idle');
+    const [incomingReady, setIncomingReady] = useState(true);
+    const [exitingMoved, setExitingMoved] = useState(false);
+
+    const prevTrackRef = useRef<TetrisTrackId>(trackId);
+    const swapTimersRef = useRef<number[]>([]);
+    const swapStageRef = useRef<SwapStage>('idle');
+    swapStageRef.current = swapStage;
+    const isPlayingRef = useRef(isPlaying);
+    isPlayingRef.current = isPlaying;
+
+    useEffect(() => {
+      if (prevTrackRef.current === trackId) return;
+      const prevId = prevTrackRef.current;
+      prevTrackRef.current = trackId;
+
+      for (const timer of swapTimersRef.current) {
+        window.clearTimeout(timer);
+      }
+      swapTimersRef.current = [];
+
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+      if (reducedMotion) {
+        setExitingVinyl(null);
+        setExitingMoved(false);
+        setActiveVinyl(trackId === 'off' ? null : makeVinylData(trackId, trackShortLabel));
+        setIncomingReady(true);
+        setSwapStage('idle');
+        return;
+      }
+
+      // Capture currently spinning vinyl to animate it smoothly off the platter
+      const currentDisc = activeVinyl;
+      if (prevId !== 'off' && currentDisc) {
+        setExitingVinyl(currentDisc);
+        setExitingMoved(false);
+      } else {
+        setExitingVinyl(null);
+        setExitingMoved(false);
+      }
+
+      // Stage 1: Tonearm lifts & parks on rest, exiting vinyl begins sliding out
+      setSwapStage('lifting');
+      const rafKick = window.requestAnimationFrame(() => {
+        if (prevId !== 'off' && currentDisc) {
+          setExitingMoved(true);
+        }
+      });
+
+      if (trackId === 'off') {
+        const tDone = window.setTimeout(() => {
+          setExitingVinyl(null);
+          setExitingMoved(false);
+          setActiveVinyl(null);
+          setIncomingReady(true);
+          setSwapStage('idle');
+        }, 420);
+        swapTimersRef.current.push(tDone);
+        return () => window.cancelAnimationFrame(rafKick);
+      }
+
+      // Stage 2: Incoming vinyl prepares off-platter and glides onto spindle
+      const tInsert = window.setTimeout(() => {
+        setSwapStage('inserting');
+        setIncomingReady(false);
+        setActiveVinyl(makeVinylData(trackId, trackShortLabel));
+
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
+            setIncomingReady(true);
+          });
+        });
+      }, prevId === 'off' ? 110 : 250);
+
+      // Stage 3: Exiting vinyl gone, new record settles onto platter
+      const tSettle = window.setTimeout(() => {
+        setExitingVinyl(null);
+        setExitingMoved(false);
+        setSwapStage('settling');
+      }, prevId === 'off' ? 460 : 620);
+
+      // Stage 4: Spin up & tonearm gracefully lowers onto groove
+      const tIdle = window.setTimeout(() => {
+        setSwapStage('idle');
+      }, prevId === 'off' ? 560 : 760);
+
+      swapTimersRef.current.push(tInsert, tSettle, tIdle);
+
+      return () => {
+        window.cancelAnimationFrame(rafKick);
+      };
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [trackId, trackShortLabel]);
+
+    useEffect(() => {
+      return () => {
+        for (const timer of swapTimersRef.current) {
+          window.clearTimeout(timer);
+        }
+      };
+    }, []);
+
+    const animRef = useRef({
+      subPos: [0, 0],
+      subVel: [0, 0],
+      midPos: [0, 0],
+      highPos: [0, 0],
+      waveLife: [0, 0],
+      prevBass: 0,
+      vinylAngle: 0,
+      spinVel: 0,
+      vuLeft: 0,
+      vuRight: 0,
+      lastColorKey: ['', ''],
+      lastColorPaintTs: 0,
+    });
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        update(sample, dtSec, now, visual) {
+          const dt = Math.min(0.05, Math.max(0.004, dtSec));
+          const st = animRef.current;
+
+          const isActive = Boolean(sample?.active);
+          const bass = isActive ? (sample?.bass ?? 0) : 0;
+          const mid = isActive ? (sample?.mid ?? 0) : 0;
+          const high = isActive ? (sample?.high ?? 0) : 0;
+          const drum = isActive ? (sample?.drum ?? 0) : 0;
+          const surge = isActive ? (sample?.surge ?? 0) : 0;
+          const energy = isActive ? (sample?.energy ?? 0) : 0;
+
+          // 1. Turntable vinyl rotational inertia (33⅓ RPM = 200°/s visual speed)
+          const platterShouldSpin =
+            isPlayingRef.current && swapStageRef.current === 'idle';
+          const targetVel = platterShouldSpin ? 195 : 0;
+          const spinTau = targetVel > st.spinVel ? 0.24 : 0.34;
+          st.spinVel += (targetVel - st.spinVel) * (1 - Math.exp(-dt / spinTau));
+          if (Math.abs(st.spinVel) > 0.2) {
+            st.vinylAngle = (st.vinylAngle + st.spinVel * dt) % 360;
+            if (platterDiscRef.current) {
+              platterDiscRef.current.style.transform = `rotate(${st.vinylAngle.toFixed(2)}deg)`;
+            }
+          }
+
+          // Neon platter glow & amplifier colors
+          const neonAmt = visual.neonStrength;
+          const activeNeonMix = neonAmt > 0.01 ? neonAmt : 0.16;
+          const centerColor = visual.leftColor;
+          const rightColor = visual.rightColor;
+          const canRepaintColor = now - st.lastColorPaintTs >= 75;
+          const centerKey = `${centerColor.r},${centerColor.g},${centerColor.b}`;
+
+          if (st.lastColorKey[0] === '' || (st.lastColorKey[0] !== centerKey && canRepaintColor)) {
+            const cStr = `${centerColor.r}, ${centerColor.g}, ${centerColor.b}`;
+            const rStr = `${rightColor.r}, ${rightColor.g}, ${rightColor.b}`;
+            if (platterGlowRef.current) {
+              platterGlowRef.current.style.background = `radial-gradient(circle, rgba(${cStr}, 0.52) 0%, rgba(${cStr}, 0.18) 54%, rgba(${cStr}, 0) 74%)`;
+            }
+            if (ampGlowBarRef.current) {
+              ampGlowBarRef.current.style.background = `linear-gradient(90deg, rgba(${cStr}, 0.85) 0%, rgba(${rStr}, 0.85) 100%)`;
+            }
+            if (vuBacklightLeftRef.current) {
+              vuBacklightLeftRef.current.style.background = `radial-gradient(circle at 50% 85%, rgba(${cStr}, 0.35) 0%, rgba(251, 191, 36, 0.18) 55%, rgba(15, 23, 42, 0.92) 100%)`;
+            }
+            if (vuBacklightRightRef.current) {
+              vuBacklightRightRef.current.style.background = `radial-gradient(circle at 50% 85%, rgba(${rStr}, 0.35) 0%, rgba(251, 191, 36, 0.18) 55%, rgba(15, 23, 42, 0.92) 100%)`;
+            }
+          }
+
+          if (platterGlowRef.current) {
+            const pgOp = Math.min(
+              0.92,
+              (isActive ? 0.16 + energy * 0.55 + bass * 0.3 : 0.08) * activeNeonMix,
+            );
+            const pgScale = 0.95 + energy * 0.12;
+            platterGlowRef.current.style.opacity = pgOp.toFixed(3);
+            platterGlowRef.current.style.transform = `scale(${pgScale.toFixed(3)})`;
+          }
+
+          if (stylusLedRef.current) {
+            const stOp =
+              isPlayingRef.current && swapStageRef.current === 'idle'
+                ? 0.55 + high * 0.45
+                : 0.1;
+            stylusLedRef.current.style.opacity = stOp.toFixed(3);
+          }
+
+          // 2. Stereo Amplifier dual VU needle physics (ballistic needle attack & return)
+          const targetVuL = isActive
+            ? Math.min(1.06, bass * 0.58 + mid * 0.34 + drum * 0.32)
+            : 0;
+          const targetVuR = isActive
+            ? Math.min(1.06, mid * 0.48 + high * 0.38 + drum * 0.32)
+            : 0;
+          const vuTauL = targetVuL > st.vuLeft ? 0.038 : 0.17;
+          const vuTauR = targetVuR > st.vuRight ? 0.038 : 0.17;
+          st.vuLeft += (targetVuL - st.vuLeft) * (1 - Math.exp(-dt / vuTauL));
+          st.vuRight += (targetVuR - st.vuRight) * (1 - Math.exp(-dt / vuTauR));
+
+          if (vuNeedleLeftRef.current) {
+            const degL = -42 + Math.min(1, st.vuLeft) * 84;
+            vuNeedleLeftRef.current.style.transform = `rotate(${degL.toFixed(1)}deg)`;
+          }
+          if (vuNeedleRightRef.current) {
+            const degR = -42 + Math.min(1, st.vuRight) * 84;
+            vuNeedleRightRef.current.style.transform = `rotate(${degR.toFixed(1)}deg)`;
+          }
+          if (ampPeakLeftRef.current) {
+            ampPeakLeftRef.current.style.opacity = st.vuLeft > 0.78 || drum > 0.74 ? '1' : '0.18';
+          }
+          if (ampPeakRightRef.current) {
+            ampPeakRightRef.current.style.opacity = st.vuRight > 0.76 || drum > 0.74 ? '1' : '0.18';
+          }
+          if (ampGlowBarRef.current) {
+            const barOp = isActive
+              ? Math.min(0.95, (0.2 + bass * 0.5 + energy * 0.35) * activeNeonMix)
+              : 0.16 * activeNeonMix;
+            ampGlowBarRef.current.style.opacity = barOp.toFixed(3);
+          }
+
+          // 8-LED output meter across amplifier center strip
+          const meterNorm = isActive ? Math.min(1, energy * 0.65 + bass * 0.45 + drum * 0.25) : 0;
+          const activeLeds = Math.round(meterNorm * 8);
+          for (let i = 0; i < 8; i++) {
+            const ledEl = ampLedRefs.current[i];
+            if (ledEl) {
+              ledEl.style.opacity = i < activeLeds ? '0.96' : '0.16';
+            }
+          }
+
+          // 3. Detect sharp kick/bass onset for subwoofer pressure shockwave ring
+          const bassOnset = bass - st.prevBass;
+          st.prevBass = bass;
+          if (isActive && ((bass > 0.56 && bassOnset > 0.08) || drum > 0.72)) {
+            st.waveLife[0] = Math.max(st.waveLife[0], 0.92);
+            st.waveLife[1] = Math.max(st.waveLife[1], 0.92);
+          }
+
+          // 4. Left & Right 3-way Speaker Towers animation
+          const colors = [visual.leftColor, visual.rightColor];
+          for (let tIdx = 0; tIdx < 2; tIdx++) {
+            const dom = towerRefs.current[tIdx];
+            const col = colors[tIdx];
+            const colorKey = `${col.r},${col.g},${col.b}`;
+
+            const stereoJitter = isActive
+              ? 1 + (tIdx === 0 ? 1 : -1) * 0.045 * Math.sin(now * 0.017)
+              : 1;
+
+            const targetSub = isActive
+              ? Math.min(1.18, Math.pow(bass, 0.85) * 0.9 + drum * 0.34 + surge * 0.16) *
+                stereoJitter
+              : 0.025 * (0.5 + 0.5 * Math.sin(now * 0.002 + tIdx * 0.7));
+
+            const stiffness = 310;
+            const damping = 21;
+            const accel = (targetSub - st.subPos[tIdx]) * stiffness - st.subVel[tIdx] * damping;
+            st.subVel[tIdx] += accel * dt;
+            st.subPos[tIdx] = Math.max(
+              -0.08,
+              Math.min(1.22, st.subPos[tIdx] + st.subVel[tIdx] * dt),
+            );
+
+            const targetMid = isActive
+              ? Math.min(1.1, mid * 0.82 + energy * 0.25 + drum * 0.18) * stereoJitter
+              : 0.018 * (0.5 + 0.5 * Math.sin(now * 0.0024 + tIdx * 1.1));
+            const midTau = targetMid > st.midPos[tIdx] ? 0.018 : 0.085;
+            st.midPos[tIdx] += (targetMid - st.midPos[tIdx]) * (1 - Math.exp(-dt / midTau));
+
+            const targetHigh = isActive
+              ? Math.min(1.15, high * 0.9 + drum * 0.42) * stereoJitter
+              : 0.01 * (0.5 + 0.5 * Math.sin(now * 0.003 + tIdx));
+            const highTau = targetHigh > st.highPos[tIdx] ? 0.008 : 0.055;
+            st.highPos[tIdx] += (targetHigh - st.highPos[tIdx]) * (1 - Math.exp(-dt / highTau));
+
+            st.waveLife[tIdx] = Math.max(0, st.waveLife[tIdx] - dt * 2.9);
+
+            const subV = Math.max(0, st.subPos[tIdx]);
+            const midV = Math.max(0, st.midPos[tIdx]);
+            const highV = Math.max(0, st.highPos[tIdx]);
+            const waveV = st.waveLife[tIdx];
+
+            if (st.lastColorKey[tIdx] === '' || (st.lastColorKey[tIdx] !== colorKey && canRepaintColor)) {
+              st.lastColorKey[tIdx] = colorKey;
+              if (tIdx === 1) st.lastColorPaintTs = now;
+
+              const rgbStr = `${col.r}, ${col.g}, ${col.b}`;
+              if (dom.cabinetRim) {
+                dom.cabinetRim.style.borderColor = `rgba(${rgbStr}, 0.55)`;
+              }
+              if (dom.tweeterRing) {
+                dom.tweeterRing.style.borderColor = `rgba(${rgbStr}, 0.85)`;
+                dom.tweeterRing.style.background = `radial-gradient(circle, rgba(${rgbStr}, 0.32) 0%, rgba(${rgbStr}, 0) 72%)`;
+              }
+              if (dom.midRing) {
+                dom.midRing.style.borderColor = `rgba(${rgbStr}, 0.82)`;
+                dom.midRing.style.background = `radial-gradient(circle, rgba(${rgbStr}, 0.24) 0%, rgba(${rgbStr}, 0) 70%)`;
+              }
+              if (dom.subGlow) {
+                dom.subGlow.style.background = `radial-gradient(circle, rgba(${rgbStr}, 0.58) 0%, rgba(${rgbStr}, 0.24) 48%, rgba(${rgbStr}, 0) 75%)`;
+              }
+              if (dom.subWave) {
+                dom.subWave.style.borderColor = `rgba(${rgbStr}, 0.72)`;
+              }
+              if (dom.portGlow) {
+                dom.portGlow.style.background = `radial-gradient(ellipse at center, rgba(${rgbStr}, 0.75) 0%, rgba(${rgbStr}, 0) 75%)`;
+              }
+            }
+
+            if (dom.cabinet) {
+              const recoilY = isActive ? subV * 1.9 : 0;
+              const recoilScale = 1 + (isActive ? subV * 0.011 : 0);
+              dom.cabinet.style.transform = `translate3d(0, ${recoilY.toFixed(2)}px, 0) scale(${recoilScale.toFixed(4)})`;
+            }
+
+            if (dom.cabinetRim) {
+              const rimOp =
+                neonAmt > 0.01
+                  ? Math.min(0.92, (0.14 + (bass * 0.5 + energy * 0.5) * 0.76) * neonAmt)
+                  : 0;
+              dom.cabinetRim.style.opacity = rimOp.toFixed(3);
+            }
+
+            if (dom.tweeterDome) {
+              dom.tweeterDome.style.transform = `scale(${(1 + highV * 0.09).toFixed(3)})`;
+            }
+            if (dom.tweeterRing) {
+              const tOp = Math.min(1, (0.12 + highV * 0.88) * activeNeonMix);
+              dom.tweeterRing.style.opacity = tOp.toFixed(3);
+              dom.tweeterRing.style.transform = `scale(${(0.94 + highV * 0.16).toFixed(3)})`;
+            }
+
+            if (dom.midCone) {
+              dom.midCone.style.transform = `scale(${(1 + midV * 0.115).toFixed(3)})`;
+            }
+            if (dom.midRing) {
+              const mOp = Math.min(1, (0.14 + midV * 0.84) * activeNeonMix);
+              dom.midRing.style.opacity = mOp.toFixed(3);
+              dom.midRing.style.transform = `scale(${(0.96 + midV * 0.12).toFixed(3)})`;
+            }
+
+            if (dom.subCone) {
+              dom.subCone.style.transform = `scale(${(1 + subV * 0.155).toFixed(3)})`;
+            }
+            if (dom.subSurround) {
+              dom.subSurround.style.transform = `scale(${(1 + subV * 0.065).toFixed(3)})`;
+            }
+            if (dom.subGlow) {
+              const gOp = Math.min(0.98, (0.14 + subV * 0.86) * activeNeonMix);
+              dom.subGlow.style.opacity = gOp.toFixed(3);
+              dom.subGlow.style.transform = `scale(${(0.86 + subV * 0.28).toFixed(3)})`;
+            }
+            if (dom.subWave) {
+              const wScale = 0.95 + (1 - waveV) * 0.34;
+              const wOp = waveV * (neonAmt > 0.01 ? Math.min(0.85, 0.45 + 0.4 * neonAmt) : 0.32);
+              dom.subWave.style.opacity = wOp.toFixed(3);
+              dom.subWave.style.transform = `scale(${wScale.toFixed(3)})`;
+            }
+            if (dom.portGlow) {
+              const pOp = Math.min(0.95, (0.08 + subV * 0.9) * activeNeonMix);
+              dom.portGlow.style.opacity = pOp.toFixed(3);
+              dom.portGlow.style.transform = `scale(${(0.88 + subV * 0.22).toFixed(3)})`;
+            }
+          }
+        },
+      }),
+      [],
+    );
+
+    const renderSpeakerTower = (idx: 0 | 1) => (
+      <div
+        key={idx}
+        ref={(el) => {
+          towerRefs.current[idx].cabinet = el;
+        }}
+        className="relative flex h-full max-h-[340px] w-[76px] shrink-0 flex-col items-center justify-between overflow-hidden rounded-2xl border border-slate-700/90 bg-gradient-to-b from-slate-800 via-slate-900 to-slate-950 px-1.5 py-2 shadow-[0_14px_34px_rgba(2,6,23,0.55),inset_0_1px_0_rgba(255,255,255,0.12)] will-change-transform sm:max-h-[415px] sm:w-[138px] sm:px-3 sm:py-3"
+      >
+        <div
+          ref={(el) => {
+            towerRefs.current[idx].cabinetRim = el;
+          }}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-[3px] rounded-[13px] border-2 will-change-[opacity]"
+          style={{ opacity: 0.2 }}
+        />
+
+        <span aria-hidden="true" className="absolute left-1.5 top-1.5 h-1 w-1 rounded-full bg-slate-600/80 sm:left-2 sm:top-2 sm:h-1.5 sm:w-1.5" />
+        <span aria-hidden="true" className="absolute right-1.5 top-1.5 h-1 w-1 rounded-full bg-slate-600/80 sm:right-2 sm:top-2 sm:h-1.5 sm:w-1.5" />
+        <span aria-hidden="true" className="absolute bottom-1.5 left-1.5 h-1 w-1 rounded-full bg-slate-600/80 sm:bottom-2 sm:left-2 sm:h-1.5 sm:w-1.5" />
+        <span aria-hidden="true" className="absolute bottom-1.5 right-1.5 h-1 w-1 rounded-full bg-slate-600/80 sm:bottom-2 sm:right-2 sm:h-1.5 sm:w-1.5" />
+
+        {/* 1. Tweeter (ВЧ) */}
+        <div className="relative flex flex-col items-center">
+          <div className="relative flex h-8 w-8 items-center justify-center rounded-full border border-slate-600/80 bg-gradient-to-b from-slate-700 to-slate-900 shadow-inner sm:h-12 sm:w-12">
+            <div
+              ref={(el) => {
+                towerRefs.current[idx].tweeterRing = el;
+              }}
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-[2px] rounded-full border-2 will-change-[transform,opacity] sm:inset-[3px]"
+              style={{ opacity: 0.25 }}
+            />
+            <div className="relative flex h-5 w-5 items-center justify-center rounded-full bg-slate-950 shadow-inner sm:h-7 sm:w-7">
+              <div
+                ref={(el) => {
+                  towerRefs.current[idx].tweeterDome = el;
+                }}
+                className="h-3 w-3 rounded-full bg-[radial-gradient(circle_at_35%_30%,#cbd5e1_0%,#475569_45%,#0f172a_100%)] shadow-[0_1px_4px_rgba(0,0,0,0.8)] will-change-transform sm:h-4.5 sm:w-4.5"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* 2. Midrange (СЧ) */}
+        <div className="relative flex items-center justify-center">
+          <div className="relative flex h-[44px] w-[44px] items-center justify-center rounded-full border border-slate-700 bg-gradient-to-b from-slate-800 to-slate-950 shadow-[inset_0_2px_6px_rgba(0,0,0,0.85)] sm:h-[74px] sm:w-[74px]">
+            <div
+              ref={(el) => {
+                towerRefs.current[idx].midRing = el;
+              }}
+              aria-hidden="true"
+              className="pointer-events-none absolute -inset-0.5 rounded-full border-2 will-change-[transform,opacity] sm:-inset-1"
+              style={{ opacity: 0.25 }}
+            />
+            <div className="relative flex h-[36px] w-[36px] items-center justify-center rounded-full bg-slate-900 ring-1 ring-slate-800 sm:h-[62px] sm:w-[62px] sm:ring-2">
+              <div
+                ref={(el) => {
+                  towerRefs.current[idx].midCone = el;
+                }}
+                className="relative flex h-[30px] w-[30px] items-center justify-center rounded-full bg-[radial-gradient(circle_at_50%_42%,#334155_0%,#1e293b_46%,#0f172a_85%,#020617_100%)] shadow-[inset_0_2px_8px_rgba(0,0,0,0.8)] will-change-transform sm:h-[52px] sm:w-[52px]"
+              >
+                <div className="pointer-events-none absolute inset-[4px] rounded-full border border-white/10 sm:inset-[6px]" />
+                <div className="h-[11px] w-[11px] rounded-full bg-[radial-gradient(circle_at_35%_30%,#94a3b8_0%,#334155_45%,#0f172a_100%)] shadow-md sm:h-[20px] sm:w-[20px]" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* 3. Subwoofer (НЧ) */}
+        <div className="relative flex items-center justify-center">
+          <div
+            ref={(el) => {
+              towerRefs.current[idx].subWave = el;
+            }}
+            aria-hidden="true"
+            className="pointer-events-none absolute -inset-1.5 rounded-full border-2 will-change-[transform,opacity] sm:-inset-2"
+            style={{ opacity: 0 }}
+          />
+          <div
+            ref={(el) => {
+              towerRefs.current[idx].subGlow = el;
+            }}
+            aria-hidden="true"
+            className="pointer-events-none absolute -inset-2 rounded-full will-change-[transform,opacity] sm:-inset-3"
+            style={{ opacity: 0.25 }}
+          />
+          <div className="relative flex h-[60px] w-[60px] items-center justify-center rounded-full border border-slate-700/90 bg-gradient-to-b from-slate-800 to-slate-950 shadow-[inset_0_3px_10px_rgba(0,0,0,0.9)] sm:h-[104px] sm:w-[104px]">
+            <div
+              ref={(el) => {
+                towerRefs.current[idx].subSurround = el;
+              }}
+              className="relative flex h-[52px] w-[52px] items-center justify-center rounded-full bg-[radial-gradient(circle,#020617_60%,#334155_78%,#0f172a_92%,#1e293b_100%)] shadow-inner will-change-transform sm:h-[92px] sm:w-[92px]"
+            >
+              <div
+                ref={(el) => {
+                  towerRefs.current[idx].subCone = el;
+                }}
+                className="relative flex h-[42px] w-[42px] items-center justify-center rounded-full bg-[radial-gradient(circle_at_50%_40%,#334155_0%,#1e293b_44%,#090e1a_86%,#020617_100%)] shadow-[0_3px_10px_rgba(0,0,0,0.75),inset_0_1px_2px_rgba(255,255,255,0.12)] will-change-transform sm:h-[74px] sm:w-[74px]"
+              >
+                <div className="pointer-events-none absolute inset-[4px] rounded-full border border-white/10 sm:inset-[6px]" />
+                <div className="pointer-events-none absolute inset-[8px] rounded-full border border-white/5 sm:inset-[12px]" />
+                <div className="h-[16px] w-[16px] rounded-full border border-white/10 bg-[radial-gradient(circle_at_34%_28%,#cbd5e1_0%,#475569_42%,#0f172a_92%)] shadow-[0_2px_8px_rgba(0,0,0,0.85)] sm:h-[28px] sm:w-[28px]" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Bottom Bass-Reflex Port */}
+        <div className="relative mt-0.5 flex h-2 w-8 items-center justify-center overflow-hidden rounded-full border border-slate-700/80 bg-black shadow-inner sm:h-2.5 sm:w-14">
+          <div
+            ref={(el) => {
+              towerRefs.current[idx].portGlow = el;
+            }}
+            aria-hidden="true"
+            className="h-full w-full will-change-[transform,opacity]"
+            style={{ opacity: 0.15 }}
+          />
+        </div>
+      </div>
+    );
+
+    const tonearmOnRecord = isPlaying && trackId !== 'off' && swapStage === 'idle';
+    const volumeKnobDeg = -135 + (Math.max(0, Math.min(100, musicVolume)) / 100) * 270;
+
+    return (
+      <div className="flex h-full w-full max-w-[660px] items-center justify-between gap-2 px-0.5 py-1 sm:gap-6 sm:px-2">
+        {/* Left Speaker Tower */}
+        {renderSpeakerTower(0)}
+
+        {/* Center Hi-Fi Audio Rack: Top Vinyl Turntable + Bottom Stereo Amplifier */}
+        <div className="flex h-full max-h-[370px] min-w-0 flex-1 max-w-[276px] flex-col items-stretch justify-center gap-2 sm:max-h-[420px] sm:gap-3">
+          {/* TOP UNIT: VINYL TURNTABLE PLAYER */}
+          <div className="relative flex flex-1 min-h-[168px] flex-col justify-between overflow-hidden rounded-2xl border border-slate-700/90 bg-gradient-to-b from-slate-800 via-slate-900 to-slate-950 p-2 shadow-[0_12px_28px_rgba(2,6,23,0.55),inset_0_1px_0_rgba(255,255,255,0.14)] sm:min-h-[214px] sm:p-3">
+            {/* Top chassis nameplate + strobe speed badge */}
+            <div className="flex items-center justify-between gap-1 text-[9px] font-medium text-slate-400 sm:text-[10px]">
+              <span className="truncate font-semibold tracking-wide text-slate-200">
+                Виниловый плеер
+              </span>
+              <span className="shrink-0 font-mono tabular-nums text-slate-400">
+                {trackId === 'off' ? 'IDLE' : '33⅓ RPM'}
+              </span>
+            </div>
+
+            {/* Turntable Platter + Animated Vinyl Swap Area */}
+            <div className="relative my-1 flex flex-1 items-center justify-center overflow-hidden">
+              {/* Platter Neon Underglow */}
+              <div
+                ref={platterGlowRef}
+                aria-hidden="true"
+                className="pointer-events-none absolute h-[112px] w-[112px] rounded-full will-change-[transform,opacity] sm:h-[152px] sm:w-[152px]"
+                style={{ opacity: 0.16 }}
+              />
+
+              {/* Recessed metallic strobe platter base */}
+              <div className="relative flex h-[106px] w-[106px] items-center justify-center rounded-full border border-slate-600/80 bg-[radial-gradient(circle,#1e293b_0%,#0f172a_72%,#020617_100%)] shadow-[inset_0_2px_10px_rgba(0,0,0,0.9),0_4px_12px_rgba(0,0,0,0.6)] sm:h-[144px] sm:w-[144px]">
+                {/* Strobe timing dots along platter rim */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-[2px] rounded-full border border-dashed border-slate-400/25"
+                />
+
+                {/* Rubber platter mat + center steel spindle visible during record swap */}
+                <div className="relative flex h-[92px] w-[92px] items-center justify-center rounded-full bg-slate-950/95 shadow-inner sm:h-[126px] sm:w-[126px]">
+                  <div className="h-2.5 w-2.5 rounded-full border border-slate-300/80 bg-gradient-to-b from-slate-200 to-slate-500 shadow sm:h-3 sm:w-3" />
+                </div>
+
+                {/* Exiting Vinyl Layer (slides out smoothly when changing tracks) */}
+                {exitingVinyl && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-[5px] transition-[transform,opacity] duration-[380ms] ease-out motion-reduce:transition-none sm:inset-[7px]"
+                    style={{
+                      transform: exitingMoved
+                        ? 'translate3d(125%, -22%, 0) scale(0.82) rotate(-24deg)'
+                        : 'translate3d(0, 0, 0) scale(1) rotate(0deg)',
+                      opacity: exitingMoved ? 0 : 1,
+                    }}
+                  >
+                    <VinylRecordArtwork disc={exitingVinyl} />
+                  </div>
+                )}
+
+                {/* Active Vinyl Layer (slides in smoothly onto spindle, then spins continuously) */}
+                {activeVinyl && (
+                  <div
+                    className="absolute inset-[5px] transition-[transform,opacity] duration-[420ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none sm:inset-[7px]"
+                    style={{
+                      transform: incomingReady
+                        ? swapStage === 'lifting'
+                          ? 'translate3d(0, -3px, 0) scale(1.03)'
+                          : 'translate3d(0, 0, 0) scale(1)'
+                        : 'translate3d(-122%, -20%, 0) scale(0.84) rotate(22deg)',
+                      opacity: incomingReady ? 1 : 0,
+                    }}
+                  >
+                    {/* Rotating Vinyl Disc */}
+                    <div
+                      ref={platterDiscRef}
+                      className="h-full w-full will-change-transform"
+                    >
+                      <VinylRecordArtwork disc={activeVinyl} />
+                    </div>
+
+                    {/* Fixed Studio Specular Sheen over vinyl grooves (stays angled while grooves spin beneath) */}
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 rounded-full"
+                      style={{
+                        background:
+                          'conic-gradient(from 25deg, rgba(255,255,255,0.14) 0deg, transparent 36deg, transparent 175deg, rgba(255,255,255,0.1) 205deg, transparent 245deg, transparent 360deg)',
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Articulated Metallic Tonearm (Right side of platter) */}
+              <div className="pointer-events-none absolute right-2 top-1 h-[96px] w-12 sm:right-3 sm:top-1.5 sm:h-[126px] sm:w-14">
+                {/* Tonearm rest post aligned with parked arm angle */}
+                <div className="absolute right-2 top-[56px] h-2.5 w-2 rounded-sm border border-slate-600 bg-slate-800 shadow-inner sm:right-2.5 sm:top-[76px]" />
+
+                {/* Gimbal pivot housing */}
+                <div className="relative ml-auto mr-2 mt-0.5 flex h-6 w-6 items-center justify-center rounded-full border border-slate-500/80 bg-gradient-to-b from-slate-600 to-slate-900 shadow-md sm:mr-2.5 sm:h-8 sm:w-8">
+                  <div className="h-2.5 w-2.5 rounded-full border border-slate-400/60 bg-slate-800 sm:h-3.5 sm:w-3.5" />
+
+                  {/* Rotating arm assembly */}
+                  <div
+                    className="absolute left-1/2 top-1/2 -ml-[1.5px] -mt-[1.5px] origin-top transition-transform duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+                    style={{
+                      transform: tonearmOnRecord ? 'rotate(28deg)' : 'rotate(-6deg)',
+                    }}
+                  >
+                    {/* Counterweight above pivot */}
+                    <div className="absolute -top-3.5 left-1/2 h-3 w-3 -translate-x-1/2 rounded-sm border border-slate-400/50 bg-gradient-to-r from-slate-500 via-slate-300 to-slate-600 shadow sm:-top-4 sm:h-3.5 sm:w-3.5" />
+                    {/* Brushed aluminum arm tube */}
+                    <div className="h-[58px] w-[3px] rounded-full bg-gradient-to-r from-slate-400 via-white to-slate-500 shadow-[1px_2px_4px_rgba(0,0,0,0.65)] sm:h-[78px] sm:w-[3.5px]" />
+                    {/* Angled headshell & stylus cartridge */}
+                    <div className="relative -ml-[3px] -mt-0.5 h-3.5 w-2.5 rotate-[18deg] rounded-sm border border-slate-400/70 bg-slate-800 shadow-md sm:h-4 sm:w-3">
+                      <div
+                        ref={stylusLedRef}
+                        className="absolute bottom-0.5 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full bg-amber-300 shadow-[0_0_6px_#fcd34d] will-change-[opacity]"
+                        style={{ opacity: tonearmOnRecord ? 0.9 : 0.1 }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Bottom Turntable Micro Transport & Track Ticker */}
+            <div className="flex items-center justify-between gap-1.5 border-t border-white/10 pt-1.5">
+              <span
+                className="min-w-0 flex-1 truncate text-[10px] font-medium text-slate-300 sm:text-[11px]"
+                title={trackLabel}
+              >
+                {trackId === 'off' ? 'Выберите пластинку' : trackShortLabel}
+              </span>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => onStepTrack?.(-1)}
+                  aria-label="Предыдущая пластинка"
+                  title="Предыдущая пластинка"
+                  className="flex h-6 w-6 items-center justify-center rounded border border-slate-600/80 bg-slate-800/90 text-slate-200 transition-colors hover:border-slate-400 hover:bg-slate-700"
+                >
+                  <ChevronLeft className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onTogglePlayPause}
+                  aria-label={isPlaying ? 'Пауза винила' : 'Запустить винил'}
+                  title={isPlaying ? 'Поднять тонарм (Пауза)' : 'Опустить тонарм (Играть)'}
+                  className={`flex h-6 w-6 items-center justify-center rounded border transition-colors ${
+                    isPlaying
+                      ? 'border-blue-400/70 bg-blue-500/20 text-blue-200'
+                      : 'border-amber-400/70 bg-amber-500/20 text-amber-200'
+                  }`}
+                >
+                  {isPlaying ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onStepTrack?.(1)}
+                  aria-label="Следующая пластинка"
+                  title="Следующая пластинка"
+                  className="flex h-6 w-6 items-center justify-center rounded border border-slate-600/80 bg-slate-800/90 text-slate-200 transition-colors hover:border-slate-400 hover:bg-slate-700"
+                >
+                  <ChevronRight className="h-3 w-3" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* BOTTOM UNIT: STEREO AMPLIFIER */}
+          <div className="relative flex flex-col justify-between gap-1.5 overflow-hidden rounded-2xl border border-slate-700/90 bg-gradient-to-b from-slate-700/95 via-slate-800 to-slate-950 p-2 shadow-[0_12px_28px_rgba(2,6,23,0.55),inset_0_1px_0_rgba(255,255,255,0.2)] sm:gap-2 sm:p-3">
+            {/* Neon underglow accent strip along top bezel */}
+            <div
+              ref={ampGlowBarRef}
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-3 top-0 h-[2px] rounded-full will-change-[opacity]"
+              style={{ opacity: 0.25 }}
+            />
+
+            {/* Dual Analog VU Meters */}
+            <div className="grid grid-cols-2 gap-1.5 sm:gap-2.5">
+              {[
+                { ch: 'L', backlightRef: vuBacklightLeftRef, needleRef: vuNeedleLeftRef, peakRef: ampPeakLeftRef },
+                { ch: 'R', backlightRef: vuBacklightRightRef, needleRef: vuNeedleRightRef, peakRef: ampPeakRightRef },
+              ].map((meter) => (
+                <div
+                  key={meter.ch}
+                  className="relative h-10 overflow-hidden rounded-md border border-slate-950 bg-slate-950 shadow-[inset_0_2px_6px_rgba(0,0,0,0.95)] sm:h-12"
+                >
+                  {/* Warm analog + neon tinted backlight */}
+                  <div
+                    ref={meter.backlightRef}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0"
+                    style={{
+                      background:
+                        'radial-gradient(circle at 50% 85%, rgba(251,191,36,0.22) 0%, rgba(15,23,42,0.95) 100%)',
+                    }}
+                  />
+                  {/* Scale arc & dB markings */}
+                  <svg
+                    viewBox="0 0 100 50"
+                    className="pointer-events-none relative h-full w-full"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M 16 40 A 38 38 0 0 1 68 18"
+                      fill="none"
+                      stroke="#cbd5e1"
+                      strokeOpacity="0.55"
+                      strokeWidth="1.4"
+                    />
+                    <path
+                      d="M 69 18 A 38 38 0 0 1 84 40"
+                      fill="none"
+                      stroke="#ef4444"
+                      strokeOpacity="0.85"
+                      strokeWidth="1.6"
+                    />
+                    <text x="12" y="14" fill="#94a3b8" fontSize="7" fontWeight="700">
+                      {meter.ch}
+                    </text>
+                    <text x="43" y="14" fill="#cbd5e1" fontSize="6" fontFamily="monospace">
+                      VU
+                    </text>
+                  </svg>
+                  {/* Peak clip red LED */}
+                  <div
+                    ref={meter.peakRef}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-red-500 shadow-[0_0_6px_#ef4444] will-change-[opacity]"
+                    style={{ opacity: 0.18 }}
+                  />
+                  {/* Live Ballistic VU Needle */}
+                  <div
+                    ref={meter.needleRef}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute bottom-[-4px] left-1/2 h-[34px] w-[1.5px] -translate-x-1/2 origin-bottom rounded-full bg-amber-300 shadow-[0_0_4px_rgba(251,191,36,0.7)] will-change-transform sm:h-[42px]"
+                    style={{ transform: 'rotate(-42deg)' }}
+                  />
+                  <div className="pointer-events-none absolute bottom-[-4px] left-1/2 h-2.5 w-2.5 -translate-x-1/2 rounded-full border border-slate-500 bg-slate-800" />
+                </div>
+              ))}
+            </div>
+
+            {/* 8-LED Live Stereo Level Strip */}
+            <div className="flex items-center justify-between gap-1 px-0.5">
+              <span className="text-[8px] font-bold tracking-wider text-slate-400 sm:text-[9px]">
+                AMP
+              </span>
+              <div className="flex flex-1 items-center justify-center gap-1">
+                {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+                  <div
+                    key={i}
+                    ref={(el) => {
+                      ampLedRefs.current[i] = el;
+                    }}
+                    aria-hidden="true"
+                    className={`h-1 flex-1 rounded-full will-change-[opacity] ${
+                      i >= 6 ? 'bg-red-500' : i >= 4 ? 'bg-amber-400' : 'bg-emerald-400'
+                    }`}
+                    style={{ opacity: 0.16 }}
+                  />
+                ))}
+              </div>
+              <span className="font-mono text-[8px] tabular-nums text-slate-300 sm:text-[9px]">
+                {trackId === 'off' ? '0%' : `${musicVolume}%`}
+              </span>
+            </div>
+
+            {/* Bottom Hardware Controls: Power/Play Switch + Rotary Volume Dial + Tone Knobs */}
+            <div className="flex items-center justify-between gap-1.5 border-t border-white/10 pt-1.5">
+              <button
+                type="button"
+                onClick={onTogglePlayPause}
+                aria-label={isPlaying ? 'Выключить воспроизведение' : 'Включить воспроизведение'}
+                title={isPlaying ? 'Пауза усилителя' : 'Включить звук'}
+                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md border transition-colors ${
+                  isPlaying
+                    ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.28)]'
+                    : 'border-slate-600 bg-slate-900 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Power className="h-3.5 w-3.5" />
+              </button>
+
+              {/* Rotary Volume Knob + Quick +/- Controls */}
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => onVolumeChange?.(Math.max(0, musicVolume - 10))}
+                  aria-label="Убавить громкость"
+                  title="Тише"
+                  className="flex h-6 w-5 items-center justify-center rounded border border-slate-600/80 bg-slate-900/90 text-slate-300 hover:border-slate-400 hover:text-white"
+                >
+                  <Minus className="h-2.5 w-2.5" />
+                </button>
+
+                <div
+                  title={`Громкость ${musicVolume}%`}
+                  className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-slate-500/80 bg-[conic-gradient(from_180deg,#334155,#94a3b8,#1e293b,#64748b,#334155)] p-0.5 shadow-[0_3px_8px_rgba(0,0,0,0.75)] sm:h-9 sm:w-9"
+                >
+                  <div
+                    className="relative flex h-full w-full items-center justify-center rounded-full bg-gradient-to-b from-slate-700 to-slate-900 transition-transform duration-150"
+                    style={{ transform: `rotate(${volumeKnobDeg.toFixed(0)}deg)` }}
+                  >
+                    <span className="absolute top-1 h-1.5 w-[2px] rounded-full bg-amber-300 shadow-[0_0_4px_#fcd34d]" />
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => onVolumeChange?.(Math.min(100, musicVolume + 10))}
+                  aria-label="Прибавить громкость"
+                  title="Громче"
+                  className="flex h-6 w-5 items-center justify-center rounded border border-slate-600/80 bg-slate-900/90 text-slate-300 hover:border-slate-400 hover:text-white"
+                >
+                  <Plus className="h-2.5 w-2.5" />
+                </button>
+              </div>
+
+              {/* Compact Bass / Treble Mini Knobs */}
+              <div className="hidden items-center gap-1.5 sm:flex" aria-hidden="true">
+                <div className="flex flex-col items-center">
+                  <div className="relative flex h-5 w-5 items-center justify-center rounded-full border border-slate-500/80 bg-slate-800 shadow-inner">
+                    <span className="absolute top-0.5 h-1.5 w-[1.5px] rotate-[28deg] rounded-full bg-slate-300" />
+                  </div>
+                  <span className="mt-0.5 text-[7px] font-semibold text-slate-400">BASS</span>
+                </div>
+                <div className="flex flex-col items-center">
+                  <div className="relative flex h-5 w-5 items-center justify-center rounded-full border border-slate-500/80 bg-slate-800 shadow-inner">
+                    <span className="absolute top-0.5 h-1.5 w-[1.5px] -rotate-[18deg] rounded-full bg-slate-300" />
+                  </div>
+                  <span className="mt-0.5 text-[7px] font-semibold text-slate-400">TREB</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Right Speaker Tower */}
+        {renderSpeakerTower(1)}
+      </div>
+    );
+  },
+);

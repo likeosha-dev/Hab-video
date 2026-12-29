@@ -35,10 +35,12 @@ import {
 } from './gameScores';
 import { MinesweeperGame } from './MinesweeperGame';
 import { TetrisGame } from './TetrisGame';
+import { setTetrisSpeakersMode } from './tetrisMusic';
 
 interface MiniGamesModalProps {
   isOpen: boolean;
   onClose: () => void;
+  openTetrisSpeakersSignal?: number;
 }
 
 interface GameCatalogItem {
@@ -226,14 +228,38 @@ const GAME_CATALOG: GameCatalogItem[] = [
   },
 ];
 
-export function MiniGamesModal({ isOpen, onClose }: MiniGamesModalProps) {
+export function MiniGamesModal({
+  isOpen,
+  onClose,
+  openTetrisSpeakersSignal = 0,
+}: MiniGamesModalProps) {
   const { user, profileReady } = useFirebase();
   const [activeGame, setActiveGame] = useState<MiniGameId | null>(null);
+  const [tetrisSpeakersActive, setTetrisSpeakersActive] = useState(false);
+  const [launchFromVinylKey, setLaunchFromVinylKey] = useState(0);
   const [showRecords, setShowRecords] = useState(false);
   const [stats, setStats] = useState<MiniGameStats>(() => loadMiniGameStats());
   const [savedRecords, setSavedRecords] = useState<SavedGameRecord[]>(() => loadSavedGameRecords());
   const [syncingCloud, setSyncingCloud] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen || activeGame !== 'tetris') {
+      setTetrisSpeakersActive(false);
+    }
+    if (!isOpen) {
+      setLaunchFromVinylKey(0);
+    }
+  }, [activeGame, isOpen]);
+
+  useEffect(() => {
+    if (openTetrisSpeakersSignal <= 0) return;
+    setShowRecords(false);
+    setActiveGame('tetris');
+    setTetrisSpeakersMode(true);
+    setTetrisSpeakersActive(true);
+    setLaunchFromVinylKey(openTetrisSpeakersSignal);
+  }, [openTetrisSpeakersSignal]);
 
   const cloudReady = Boolean(user && profileReady);
 
@@ -342,9 +368,15 @@ export function MiniGamesModal({ isOpen, onClose }: MiniGamesModalProps) {
       onClick={onClose}
     >
       <div
-        className={`kadr-modal flex w-full flex-col overflow-hidden rounded-xl border shadow-2xl ${
+        className={`kadr-modal flex w-full flex-col overflow-hidden rounded-xl border shadow-2xl transition-[max-width] duration-300 ease-out ${
           activeGame === 'tetris'
-            ? 'h-[calc(100dvh-0.5rem)] max-h-[calc(100dvh-0.5rem)] max-w-lg sm:h-[min(calc(100dvh-1.5rem),820px)]'
+            ? `h-[calc(100dvh-0.5rem)] max-h-[calc(100dvh-0.5rem)] sm:h-[min(calc(100dvh-1.5rem),820px)] ${
+                tetrisSpeakersActive ? 'max-w-[720px]' : 'max-w-lg'
+              } ${
+                launchFromVinylKey > 0 && tetrisSpeakersActive
+                  ? 'animate-[kadrSpeakersLaunch_360ms_cubic-bezier(0.16,1,0.3,1)_both]'
+                  : ''
+              }`
             : activeGame === 'minesweeper'
               ? 'max-h-[calc(100dvh-1.5rem)] max-w-3xl'
               : 'max-h-[calc(100dvh-1.5rem)] max-w-2xl'
@@ -364,6 +396,7 @@ export function MiniGamesModal({ isOpen, onClose }: MiniGamesModalProps) {
               <button
                 type="button"
                 onClick={() => {
+                  setLaunchFromVinylKey(0);
                   setActiveGame(null);
                   setShowRecords(false);
                 }}
@@ -619,7 +652,10 @@ export function MiniGamesModal({ isOpen, onClose }: MiniGamesModalProps) {
                 <button
                   key={game.id}
                   type="button"
-                  onClick={() => setActiveGame(game.id)}
+                  onClick={() => {
+                    setLaunchFromVinylKey(0);
+                    setActiveGame(game.id);
+                  }}
                   className="kadr-surface group flex flex-col overflow-hidden rounded-xl border text-left transition-transform duration-150 hover:-translate-y-0.5 active:translate-y-0"
                 >
                   <div className="h-28 w-full overflow-hidden border-b border-black/5 dark:border-white/5">
@@ -659,6 +695,8 @@ export function MiniGamesModal({ isOpen, onClose }: MiniGamesModalProps) {
               bestLines={stats.tetrisBestLines}
               onStatsUpdated={handleStatsUpdated}
               onSaveRecord={handleSaveRecord}
+              onSpeakersModeChange={setTetrisSpeakersActive}
+              launchFromVinylKey={launchFromVinylKey}
             />
           ) : activeGame === 'minesweeper' ? (
             <MinesweeperGame

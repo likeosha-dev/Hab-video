@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react';
 import { getFeedbackPreferences } from '../../utils/feedback';
 
 export type SynthTrackId = 'theme_a' | 'theme_b' | 'theme_c';
@@ -120,6 +121,133 @@ export const TETRIS_TRACKS: TetrisTrackMeta[] = [
 const TRACK_BY_ID = new Map<TetrisTrackId, TetrisTrackMeta>(
   TETRIS_TRACKS.map((track) => [track.id, track]),
 );
+
+export function getTetrisTrackMeta(id: TetrisTrackId): TetrisTrackMeta {
+  return TRACK_BY_ID.get(id) ?? TETRIS_TRACKS[0];
+}
+
+export interface VinylTheme {
+  labelBg: string;
+  labelAccent: string;
+  labelText: string;
+  subText: string;
+  edition: string;
+}
+
+export const VINYL_THEMES: Record<TetrisTrackId, VinylTheme> = {
+  theme_a: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #dc2626 0%, #991b1b 65%, #450a0a 100%)',
+    labelAccent: '#fbbf24',
+    labelText: '#fef2f2',
+    subText: 'TETRIS CLASSIC',
+    edition: '33 RPM · A',
+  },
+  theme_b: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #2563eb 0%, #1e40af 65%, #172554 100%)',
+    labelAccent: '#93c5fd',
+    labelText: '#eff6ff',
+    subText: 'ARCADE EDITION',
+    edition: '33 RPM · B',
+  },
+  theme_c: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #f59e0b 0%, #b45309 68%, #451a03 100%)',
+    labelAccent: '#fde68a',
+    labelText: '#fffbeb',
+    subText: 'CLASSIC 8-BIT',
+    edition: '33 RPM · C',
+  },
+  revenga: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #e11d48 0%, #881337 68%, #2e0615 100%)',
+    labelAccent: '#fda4af',
+    labelText: '#fff1f2',
+    subText: 'SOAD · 8-BIT',
+    edition: 'LP · SIDE A',
+  },
+  question: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #9333ea 0%, #581c87 68%, #2e1065 100%)',
+    labelAccent: '#d8b4fe',
+    labelText: '#faf5ff',
+    subText: 'SOAD · 8-BIT',
+    edition: 'LP · SIDE A',
+  },
+  radio_video: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #0ea5e9 0%, #0369a1 68%, #082f49 100%)',
+    labelAccent: '#bae6fd',
+    labelText: '#f0f9ff',
+    subText: 'SOAD · 8-BIT',
+    edition: 'LP · SIDE B',
+  },
+  toxicity: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #10b981 0%, #065f46 68%, #022c22 100%)',
+    labelAccent: '#a7f3d0',
+    labelText: '#ecfdf5',
+    subText: 'SOAD · 8-BIT',
+    edition: 'LP · PRESS',
+  },
+  innervision: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #6366f1 0%, #3730a3 68%, #1e1b4b 100%)',
+    labelAccent: '#c7d2fe',
+    labelText: '#eef2ff',
+    subText: 'SOAD · 8-BIT',
+    edition: 'LP · 33 RPM',
+  },
+  faint: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #06b6d4 0%, #0e7490 68%, #083344 100%)',
+    labelAccent: '#a5f3fc',
+    labelText: '#ecfeff',
+    subText: 'LINKIN PARK',
+    edition: '8-BIT MIX',
+  },
+  american_idiot: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #ef4444 0%, #991b1b 68%, #1f2937 100%)',
+    labelAccent: '#fecaca',
+    labelText: '#ffffff',
+    subText: 'GREEN DAY',
+    edition: '45 RPM',
+  },
+  whatsername: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #64748b 0%, #334155 68%, #0f172a 100%)',
+    labelAccent: '#e2e8f0',
+    labelText: '#f8fafc',
+    subText: 'GREEN DAY',
+    edition: '8-BIT LP',
+  },
+  blow_out: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #3b82f6 0%, #1d4ed8 68%, #0f172a 100%)',
+    labelAccent: '#dbeafe',
+    labelText: '#eff6ff',
+    subText: 'RADIOHEAD',
+    edition: '33 RPM',
+  },
+  chop_suey: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #f97316 0%, #c2410c 68%, #431407 100%)',
+    labelAccent: '#fed7aa',
+    labelText: '#fff7ed',
+    subText: 'SOAD · 8-BIT',
+    edition: 'HEAVY LP',
+  },
+  symphony_of_destruction: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #71717a 0%, #27272a 68%, #09090b 100%)',
+    labelAccent: '#fbbf24',
+    labelText: '#fafafa',
+    subText: 'MEGADETH',
+    edition: 'METAL 8B',
+  },
+  dig: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #14b8a6 0%, #115e59 68%, #042f2e 100%)',
+    labelAccent: '#99f6e4',
+    labelText: '#f0fdfa',
+    subText: 'MUDVAYNE',
+    edition: 'BASS 8B',
+  },
+  off: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #334155 0%, #1e293b 70%, #0f172a 100%)',
+    labelAccent: '#94a3b8',
+    labelText: '#cbd5e1',
+    subText: 'NO DISC',
+    edition: 'IDLE',
+  },
+};
 
 const VALID_TRACK_IDS = new Set<string>(TETRIS_TRACKS.map((t) => t.id));
 
@@ -280,6 +408,8 @@ function midiToFreq(midi: number): number {
 export interface AudioEnergySample {
   energy: number; // 0..1 crisp overall rhythmic brightness drive
   bass: number; // 0..1 punchy kick/bass hit pulse
+  mid: number; // 0..1 midrange melody / guitar / synth / vocal body
+  high: number; // 0..1 crisp hi-hats / cymbals / 8-bit high transients
   drum: number; // 0..1 sharp multi-band drum transient (kick + snare + hats)
   surge: number; // 0..1 "шквал" intensity spike above moving baseline
   mood: number; // 0..1 responsive sustained intensity ("wall of sound")
@@ -321,6 +451,8 @@ export class TetrisChiptunePlayer {
   private neonDriveFast = 0;
   private neonEnergy = 0;
   private neonBass = 0;
+  private neonMid = 0;
+  private neonHigh = 0;
   private neonDrum = 0;
   private neonSurge = 0;
   private neonMood = 0;
@@ -476,6 +608,17 @@ export class TetrisChiptunePlayer {
   }
 
   public start(track: TetrisTrackId, options?: { restart?: boolean }): void {
+    const meta = TRACK_BY_ID.get(track);
+    if (!options?.restart && track !== 'off' && this.isPlaying()) {
+      if (meta?.audioUrl && this.currentAudioUrl === meta.audioUrl) {
+        this.syncAudioVolume();
+        return;
+      }
+      if (!meta?.audioUrl && this.lastSynthTrackId === track && this.playing) {
+        return;
+      }
+    }
+
     this.stopSynth();
     this.clearAudioSyncTimer();
     this.endedFired = false;
@@ -486,6 +629,8 @@ export class TetrisChiptunePlayer {
       this.neonPrevPshh = 0;
       this.neonDrumCooldownSec = 0;
       this.neonDriveFast = 0;
+      this.neonMid = 0;
+      this.neonHigh = 0;
       this.neonDrum = 0;
       this.neonMood = 0;
     }
@@ -494,8 +639,6 @@ export class TetrisChiptunePlayer {
       this.audioEl?.pause();
       return;
     }
-
-    const meta = TRACK_BY_ID.get(track);
     if (meta?.audioUrl) {
       const audio = this.ensureAudioElement(meta.audioUrl);
       if (!audio) return;
@@ -588,6 +731,8 @@ export class TetrisChiptunePlayer {
       const decaySlow = Math.exp(-dt / 0.5);
       this.neonEnergy *= decayFast;
       this.neonBass *= decayFast;
+      this.neonMid *= decayFast;
+      this.neonHigh *= decayDrum;
       this.neonDrum *= decayDrum;
       this.neonSurge *= decayFast;
       this.neonDriveFast *= decaySlow;
@@ -598,6 +743,8 @@ export class TetrisChiptunePlayer {
       return {
         energy: this.neonEnergy,
         bass: this.neonBass,
+        mid: this.neonMid,
+        high: this.neonHigh,
         drum: this.neonDrum,
         surge: this.neonSurge,
         mood: this.neonMood,
@@ -727,12 +874,16 @@ export class TetrisChiptunePlayer {
         this.neonDrum *= Math.exp(-dt / 0.095);
       }
 
-      // --- 3. Bass pulse & sustained surge (holds bright for the ENTIRE duration of a heavy section!) ---
+      // --- 3. Bass, mid, high & sustained surge (holds bright for the ENTIRE duration of a heavy section!) ---
       const bassRaw = Math.max(0, Math.min(1, (bassLin - 6) / 26 + kickJump * 0.55));
+      const midRaw = Math.max(0, Math.min(1, (midLin - 2.0) / 7.2));
+      const highRaw = Math.max(0, Math.min(1, pshhJump * 0.72 + Math.min(1, pshhLin / 6.5) * 0.45));
       const energyRaw = Math.max(0, Math.min(1, this.neonMood * 0.62 + bassRaw * 0.38));
       const surgeRaw = Math.max(0, Math.min(1, this.neonMood * 0.95 + Math.max(0, rawHeavy - this.neonMood) * 0.35));
 
       this.neonBass += (bassRaw - this.neonBass) * (bassRaw > this.neonBass ? lerpRate(0.018) : lerpRate(0.12));
+      this.neonMid += (midRaw - this.neonMid) * (midRaw > this.neonMid ? lerpRate(0.024) : lerpRate(0.11));
+      this.neonHigh += (highRaw - this.neonHigh) * (highRaw > this.neonHigh ? lerpRate(0.012) : lerpRate(0.075));
       this.neonEnergy += (energyRaw - this.neonEnergy) * (energyRaw > this.neonEnergy ? lerpRate(0.03) : lerpRate(0.16));
       this.neonSurge += (surgeRaw - this.neonSurge) * (surgeRaw > this.neonSurge ? lerpRate(0.09) : lerpRate(0.26));
     } else {
@@ -744,7 +895,11 @@ export class TetrisChiptunePlayer {
       const targetEnergy = Math.min(1, 0.1 + beat * 0.62 + offBeat * 0.32 + wave * 0.2);
       const targetSurge = Math.max(0, wave - 0.5) * 1.0;
       const targetDrum = Math.min(1, Math.pow(beat, 1.5) * 0.95 + offBeat * 0.65);
+      const targetMid = Math.min(1, 0.22 + offBeat * 0.85 + wave * 0.3);
+      const targetHigh = Math.min(1, offBeat * 1.15 + Math.pow(beat, 2) * 0.45);
       this.neonBass += (Math.min(1, beat + offBeat * 0.5) - this.neonBass) * lerpRate(0.045);
+      this.neonMid += (targetMid - this.neonMid) * lerpRate(0.04);
+      this.neonHigh += (targetHigh - this.neonHigh) * lerpRate(0.025);
       this.neonDrum += (targetDrum - this.neonDrum) * lerpRate(0.025);
       this.neonEnergy += (targetEnergy - this.neonEnergy) * lerpRate(0.07);
       this.neonSurge += (targetSurge - this.neonSurge) * lerpRate(0.18);
@@ -754,6 +909,8 @@ export class TetrisChiptunePlayer {
     return {
       energy: this.neonEnergy,
       bass: this.neonBass,
+      mid: this.neonMid,
+      high: this.neonHigh,
       drum: this.neonDrum,
       surge: this.neonSurge,
       mood: this.neonMood,
@@ -895,3 +1052,221 @@ export class TetrisChiptunePlayer {
     }
   }
 }
+
+/* ---------- Persistent App-Wide Music Store (continues playing when exiting listening mode) ---------- */
+
+export interface TetrisMusicState {
+  trackId: TetrisTrackId;
+  musicVolume: number;
+  musicPaused: boolean;
+  speakersMode: boolean;
+  tetrisMounted: boolean;
+  tetrisPlaying: boolean;
+  isPlayingNow: boolean;
+}
+
+const initialVol = loadSavedTetrisVolume();
+let lastNonZeroVolume = initialVol > 0 ? initialVol : 65;
+
+let musicState: TetrisMusicState = {
+  trackId: loadSavedTetrisTrack(),
+  musicVolume: initialVol,
+  musicPaused: false,
+  speakersMode: false,
+  tetrisMounted: false,
+  tetrisPlaying: false,
+  isPlayingNow: false,
+};
+
+let sharedPlayer: TetrisChiptunePlayer | null = null;
+const musicListeners = new Set<() => void>();
+
+function computePlayingNow(st: TetrisMusicState): boolean {
+  return (
+    st.trackId !== 'off' &&
+    !st.musicPaused &&
+    st.musicVolume > 0 &&
+    (st.tetrisPlaying || st.speakersMode)
+  );
+}
+
+function emitMusicState(): void {
+  for (const listener of musicListeners) {
+    listener();
+  }
+}
+
+function updateMusicState(
+  patch: Partial<Omit<TetrisMusicState, 'isPlayingNow'>>,
+  options?: { restart?: boolean },
+): void {
+  const next: TetrisMusicState = {
+    ...musicState,
+    ...patch,
+    isPlayingNow: false,
+  };
+  next.isPlayingNow = computePlayingNow(next);
+
+  const trackChanged = next.trackId !== musicState.trackId;
+  musicState = next;
+  syncSharedPlayback({ restart: options?.restart ?? trackChanged });
+  emitMusicState();
+}
+
+function syncSharedPlayback(options?: { restart?: boolean }): void {
+  const player = getSharedTetrisPlayer();
+  player.setMusicVolume(musicState.musicVolume);
+  if (musicState.isPlayingNow) {
+    player.start(musicState.trackId, { restart: options?.restart });
+  } else {
+    player.stop();
+  }
+}
+
+export function getSharedTetrisPlayer(): TetrisChiptunePlayer {
+  if (!sharedPlayer) {
+    sharedPlayer = new TetrisChiptunePlayer();
+    sharedPlayer.setMusicVolume(musicState.musicVolume);
+    sharedPlayer.setOnTrackEnded(() => {
+      if (!musicState.isPlayingNow) return;
+      const playable = TETRIS_TRACKS.filter((t) => t.id !== 'off');
+      if (playable.length === 0) return;
+      const curIdx = playable.findIndex((t) => t.id === musicState.trackId);
+      const nextTrack = playable[(curIdx + 1) % playable.length].id;
+      saveTetrisTrack(nextTrack);
+      updateMusicState({ trackId: nextTrack }, { restart: true });
+    });
+  }
+  return sharedPlayer;
+}
+
+export function getTetrisMusicSnapshot(): TetrisMusicState {
+  return musicState;
+}
+
+export function subscribeTetrisMusic(listener: () => void): () => void {
+  musicListeners.add(listener);
+  return () => {
+    musicListeners.delete(listener);
+  };
+}
+
+export function useTetrisMusicStore(): TetrisMusicState {
+  return useSyncExternalStore(subscribeTetrisMusic, getTetrisMusicSnapshot, getTetrisMusicSnapshot);
+}
+
+export function selectTetrisMusicTrack(nextTrack: TetrisTrackId): void {
+  saveTetrisTrack(nextTrack);
+  updateMusicState(
+    {
+      trackId: nextTrack,
+      musicPaused: nextTrack !== 'off' ? false : musicState.musicPaused,
+    },
+    { restart: true },
+  );
+}
+
+export function stepTetrisMusicTrack(delta: -1 | 1): void {
+  const playable = TETRIS_TRACKS.filter((t) => t.id !== 'off');
+  if (playable.length === 0) return;
+  const curIdx = playable.findIndex((t) => t.id === musicState.trackId);
+  const nextIdx = curIdx === -1 ? 0 : (curIdx + delta + playable.length) % playable.length;
+  selectTetrisMusicTrack(playable[nextIdx].id);
+}
+
+export function setTetrisMusicVolumeLevel(nextVol: number): void {
+  const clamped = Math.max(0, Math.min(100, Math.round(nextVol)));
+  if (clamped > 0) lastNonZeroVolume = clamped;
+  saveTetrisVolume(clamped);
+  updateMusicState({ musicVolume: clamped });
+}
+
+export function toggleTetrisMusicMute(): void {
+  if (musicState.trackId === 'off') {
+    saveTetrisTrack('theme_a');
+    if (musicState.musicVolume === 0) {
+      saveTetrisVolume(lastNonZeroVolume);
+      updateMusicState(
+        { trackId: 'theme_a', musicPaused: false, musicVolume: lastNonZeroVolume },
+        { restart: true },
+      );
+    } else {
+      updateMusicState({ trackId: 'theme_a', musicPaused: false }, { restart: true });
+    }
+    return;
+  }
+  if (musicState.musicVolume > 0) {
+    lastNonZeroVolume = musicState.musicVolume;
+    setTetrisMusicVolumeLevel(0);
+  } else {
+    setTetrisMusicVolumeLevel(lastNonZeroVolume || 65);
+  }
+}
+
+export function toggleTetrisMusicPause(): void {
+  if (musicState.trackId === 'off') {
+    saveTetrisTrack('theme_a');
+    const restoredVol = musicState.musicVolume === 0 ? lastNonZeroVolume || 65 : musicState.musicVolume;
+    saveTetrisVolume(restoredVol);
+    updateMusicState(
+      { trackId: 'theme_a', musicPaused: false, musicVolume: restoredVol },
+      { restart: true },
+    );
+    return;
+  }
+  if (musicState.musicPaused && musicState.musicVolume === 0) {
+    const restoredVol = lastNonZeroVolume || 65;
+    saveTetrisVolume(restoredVol);
+    updateMusicState({ musicPaused: false, musicVolume: restoredVol });
+    return;
+  }
+  updateMusicState({ musicPaused: !musicState.musicPaused });
+}
+
+export function setTetrisSpeakersMode(active: boolean): void {
+  if (active) {
+    const nextTrack = musicState.trackId === 'off' ? 'theme_a' : musicState.trackId;
+    if (musicState.trackId === 'off') saveTetrisTrack('theme_a');
+    const restoredVol = musicState.musicVolume === 0 ? lastNonZeroVolume || 65 : musicState.musicVolume;
+    if (musicState.musicVolume === 0) saveTetrisVolume(restoredVol);
+    updateMusicState(
+      {
+        speakersMode: true,
+        trackId: nextTrack,
+        musicPaused: false,
+        musicVolume: restoredVol,
+      },
+      { restart: false },
+    );
+  } else {
+    updateMusicState({ speakersMode: false }, { restart: false });
+  }
+}
+
+export function stopBackgroundListening(): void {
+  updateMusicState({ speakersMode: false, musicPaused: true }, { restart: false });
+}
+
+export function setTetrisLifecycle(patch: { mounted?: boolean; playing?: boolean }): void {
+  const nextMounted = patch.mounted ?? musicState.tetrisMounted;
+  const nextPlaying = patch.playing ?? musicState.tetrisPlaying;
+  // If exiting Tetris while listening mode is ON and music is actively playing, keep it playing in background!
+  // Otherwise, if paused/muted/off upon exit, clear speakersMode cleanly so nothing lingers silently.
+  let nextSpeakersMode = musicState.speakersMode;
+  if (!nextMounted && nextSpeakersMode) {
+    const activeListening =
+      musicState.trackId !== 'off' && !musicState.musicPaused && musicState.musicVolume > 0;
+    if (!activeListening) {
+      nextSpeakersMode = false;
+    }
+  }
+  updateMusicState(
+    {
+      tetrisMounted: nextMounted,
+      tetrisPlaying: nextPlaying,
+      speakersMode: nextSpeakersMode,
+    },
+    { restart: false },
+  );
+}
+

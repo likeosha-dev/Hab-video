@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Flame,
+  Gamepad2,
   Lightbulb,
   Music,
   Pause,
@@ -15,12 +16,14 @@ import {
   RotateCw,
   SlidersHorizontal,
   Sparkles,
+  Speaker,
   Volume1,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
 import { NewYearGarland, type NewYearGarlandHandle } from '../NewYearGarland';
+import { TetrisSpeakers, type SpeakerRgbColor, type TetrisSpeakersHandle } from './TetrisSpeakers';
 import {
   playGameSfx,
   updateTetrisBest,
@@ -28,12 +31,16 @@ import {
   type SaveGameRecordInput,
 } from './gameScores';
 import {
-  loadSavedTetrisTrack,
-  loadSavedTetrisVolume,
-  saveTetrisTrack,
-  saveTetrisVolume,
+  getSharedTetrisPlayer,
+  selectTetrisMusicTrack,
+  setTetrisLifecycle,
+  setTetrisMusicVolumeLevel,
+  setTetrisSpeakersMode,
+  stepTetrisMusicTrack,
   TETRIS_TRACKS,
-  TetrisChiptunePlayer,
+  toggleTetrisMusicMute,
+  toggleTetrisMusicPause,
+  useTetrisMusicStore,
   type TetrisTrackId,
 } from './tetrisMusic';
 import { triggerCustomHaptic } from '../../utils/feedback';
@@ -53,6 +60,8 @@ interface TetrisGameProps {
   bestLines: number;
   onStatsUpdated: (next: MiniGameStats) => void;
   onSaveRecord?: (input: SaveGameRecordInput) => Promise<void> | void;
+  onSpeakersModeChange?: (active: boolean) => void;
+  launchFromVinylKey?: number;
 }
 
 const COLS = 10;
@@ -380,7 +389,14 @@ function collides(
   return false;
 }
 
-export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord }: TetrisGameProps) {
+export function TetrisGame({
+  bestScore,
+  bestLines,
+  onStatsUpdated,
+  onSaveRecord,
+  onSpeakersModeChange,
+  launchFromVinylKey = 0,
+}: TetrisGameProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const nextCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const mainRowRef = useRef<HTMLDivElement | null>(null);
@@ -391,17 +407,17 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
   const leftBoardGlowRef = useRef<HTMLDivElement | null>(null);
   const rightBoardGlowRef = useRef<HTMLDivElement | null>(null);
   const boardFrameRef = useRef<HTMLDivElement | null>(null);
-  const musicRef = useRef<TetrisChiptunePlayer | null>(null);
   const garlandRef = useRef<NewYearGarlandHandle | null>(null);
+  const speakersRef = useRef<TetrisSpeakersHandle | null>(null);
+
+  const musicStore = useTetrisMusicStore();
+  const { trackId, musicVolume, musicPaused, speakersMode } = musicStore;
 
   const [boardSize, setBoardSize] = useState<{ w: number; h: number }>({ w: 200, h: 400 });
   const [phase, setPhase] = useState<GamePhase>('TITLE_MENU');
   const [score, setScore] = useState(0);
   const [lines, setLines] = useState(0);
   const [level, setLevel] = useState(1);
-  const [trackId, setTrackId] = useState<TetrisTrackId>(() => loadSavedTetrisTrack());
-  const [musicVolume, setMusicVolume] = useState<number>(() => loadSavedTetrisVolume());
-  const [musicPaused, setMusicPaused] = useState(false);
   const [neonPrefs, setNeonPrefs] = useState<NeonPrefs>(() => loadNeonPrefs());
   const [garlandEnabled, setGarlandEnabled] = useState<boolean>(() => loadGarlandEnabled());
   const [neonSettingsOpen, setNeonSettingsOpen] = useState(false);
@@ -424,12 +440,12 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
   const neonRgbHueRef = useRef(200);
 
   const phaseRef = useRef<GamePhase>('TITLE_MENU');
+  const speakersModeRef = useRef(speakersMode);
+  speakersModeRef.current = speakersMode;
   const trackRef = useRef<TetrisTrackId>(trackId);
   trackRef.current = trackId;
-  const musicPausedRef = useRef(false);
+  const musicPausedRef = useRef(musicPaused);
   musicPausedRef.current = musicPaused;
-  const prevTrackIdRef = useRef<TetrisTrackId>(trackId);
-  const lastNonZeroVolumeRef = useRef<number>(musicVolume > 0 ? musicVolume : 65);
   const holdRef = useRef<{
     dir: HoldDir | null;
     elapsedMs: number;
@@ -492,6 +508,16 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
   }, [bestScore, bestLines]);
 
   useEffect(() => {
+    onSpeakersModeChange?.(speakersMode);
+  }, [onSpeakersModeChange, speakersMode]);
+
+  useEffect(() => {
+    return () => {
+      onSpeakersModeChange?.(false);
+    };
+  }, [onSpeakersModeChange]);
+
+  useEffect(() => {
     const syncThemeColor = () => {
       setThemeAccentHex(resolveThemeAccentHex());
     };
@@ -531,52 +557,17 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
   }, []);
 
   useEffect(() => {
-    const player = new TetrisChiptunePlayer();
-    player.setOnTrackEnded(() => {
-      if (phaseRef.current !== 'PLAYING' || musicPausedRef.current) return;
-      const playable = TETRIS_TRACKS.filter((t) => t.id !== 'off');
-      if (playable.length === 0) return;
-      const curIdx = playable.findIndex((t) => t.id === trackRef.current);
-      const nextTrack = playable[(curIdx + 1) % playable.length].id;
-      trackRef.current = nextTrack;
-      setTrackId(nextTrack);
-      saveTetrisTrack(nextTrack);
-    });
-    musicRef.current = player;
+    setTetrisLifecycle({ mounted: true, playing: phaseRef.current === 'PLAYING' });
     return () => {
-      player.setOnTrackEnded(null);
-      player.destroy();
-      musicRef.current = null;
+      setTetrisLifecycle({ mounted: false, playing: false });
     };
   }, []);
 
   useEffect(() => {
-    const player = musicRef.current;
-    if (!player) return;
-    player.setMusicVolume(musicVolume);
-    if (musicVolume === 0) {
-      player.stop();
-    } else if (
-      phaseRef.current === 'PLAYING' &&
-      trackRef.current !== 'off' &&
-      !musicPausedRef.current &&
-      !player.isPlaying()
-    ) {
-      player.start(trackRef.current);
+    if (launchFromVinylKey > 0) {
+      setTetrisSpeakersMode(true);
     }
-  }, [musicVolume]);
-
-  useEffect(() => {
-    const player = musicRef.current;
-    if (!player) return;
-    const isTrackChange = prevTrackIdRef.current !== trackId;
-    prevTrackIdRef.current = trackId;
-    if (phase === 'PLAYING' && trackId !== 'off' && !musicPaused) {
-      player.start(trackId, { restart: isTrackChange });
-    } else {
-      player.stop();
-    }
-  }, [phase, trackId, musicPaused]);
+  }, [launchFromVinylKey]);
 
   const stopHold = useCallback((dir?: HoldDir) => {
     if (!dir || holdRef.current.dir === dir) {
@@ -591,6 +582,7 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
     (next: GamePhase) => {
       phaseRef.current = next;
       setPhase(next);
+      setTetrisLifecycle({ playing: next === 'PLAYING' });
       if (next !== 'PLAYING') {
         stopHold();
       }
@@ -670,7 +662,6 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
 
   const finishGame = useCallback(() => {
     if (phaseRef.current === 'GAME_OVER') return;
-    musicRef.current?.stop();
     playGameSfx('gameover');
     const g = gameRef.current;
     const prevBest = localBestRef.current;
@@ -993,11 +984,13 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
     setLevel(1);
     savedThisRunRef.current = false;
     setSavedThisRun(false);
+    setTetrisSpeakersMode(false);
     spawnNextPiece();
+    const player = getSharedTetrisPlayer();
+    player.resetAudio();
     setSyncedPhase('PLAYING');
-    musicRef.current?.resetAudio();
     if (trackRef.current !== 'off' && !musicPausedRef.current) {
-      musicRef.current?.start(trackRef.current, { restart: true });
+      player.start(trackRef.current, { restart: true });
     }
   }, [pullKey, setSyncedPhase, spawnNextPiece]);
 
@@ -1020,54 +1013,23 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
   }, [setSyncedPhase]);
 
   const handleSelectTrack = (nextTrack: TetrisTrackId) => {
-    setTrackId(nextTrack);
-    saveTetrisTrack(nextTrack);
-    if (nextTrack !== 'off') {
-      setMusicPaused(false);
-    }
+    selectTetrisMusicTrack(nextTrack);
   };
 
   const handleStepTrack = (delta: -1 | 1) => {
-    const playable = TETRIS_TRACKS.filter((t) => t.id !== 'off');
-    const curIdx = playable.findIndex((t) => t.id === trackId);
-    const nextIdx =
-      curIdx === -1 ? 0 : (curIdx + delta + playable.length) % playable.length;
-    handleSelectTrack(playable[nextIdx].id);
+    stepTetrisMusicTrack(delta);
   };
 
   const handleToggleMusicPause = () => {
-    if (trackId === 'off') {
-      handleSelectTrack('theme_a');
-      if (musicVolume === 0) handleVolumeChange(lastNonZeroVolumeRef.current || 65);
-      setMusicPaused(false);
-      return;
-    }
-    if (musicPaused && musicVolume === 0) {
-      handleVolumeChange(lastNonZeroVolumeRef.current || 65);
-    }
-    setMusicPaused((prev) => !prev);
+    toggleTetrisMusicPause();
   };
 
   const handleVolumeChange = (nextVol: number) => {
-    const clamped = Math.max(0, Math.min(100, Math.round(nextVol)));
-    if (clamped > 0) lastNonZeroVolumeRef.current = clamped;
-    setMusicVolume(clamped);
-    saveTetrisVolume(clamped);
-    musicRef.current?.setMusicVolume(clamped);
+    setTetrisMusicVolumeLevel(nextVol);
   };
 
   const handleToggleMute = () => {
-    if (trackId === 'off') {
-      handleSelectTrack('theme_a');
-      if (musicVolume === 0) handleVolumeChange(lastNonZeroVolumeRef.current);
-      return;
-    }
-    if (musicVolume > 0) {
-      lastNonZeroVolumeRef.current = musicVolume;
-      handleVolumeChange(0);
-    } else {
-      handleVolumeChange(lastNonZeroVolumeRef.current || 65);
-    }
+    toggleTetrisMusicMute();
   };
 
   const updateNeonPrefs = (patch: Partial<NeonPrefs>) => {
@@ -1117,12 +1079,30 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
     });
   };
 
+  const handleToggleSpeakersMode = useCallback(() => {
+    const next = !speakersModeRef.current;
+    if (next && phaseRef.current === 'PLAYING') {
+      setSyncedPhase('PAUSED');
+    }
+    setTetrisSpeakersMode(next);
+  }, [setSyncedPhase]);
+
   useEffect(() => {
     drawPreview(gameRef.current.nextKey);
   }, [drawPreview]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (speakersModeRef.current) {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          setTetrisSpeakersMode(false);
+        } else if (e.code === 'Space') {
+          e.preventDefault();
+          toggleTetrisMusicPause();
+        }
+        return;
+      }
       if (phaseRef.current === 'TITLE_MENU' && e.code === 'Space') {
         e.preventDefault();
         startGame();
@@ -1303,243 +1283,245 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
         if (g.shakeMs === 0) g.shakeAmp = 0;
       }
 
-      if (phaseRef.current === 'PLAYING') {
-        if (g.clearingRows.length > 0) {
-          g.clearAnimMs = Math.max(0, g.clearAnimMs - dtMs);
-          if (g.clearAnimMs <= 0) {
-            const clearedSet = new Set(g.clearingRows);
-            const nextBoard: (PieceKey | null)[][] = [];
-            for (let r = 0; r < ROWS; r++) {
-              if (!clearedSet.has(r)) {
-                nextBoard.push(g.board[r]);
+      if (!speakersModeRef.current) {
+        if (phaseRef.current === 'PLAYING') {
+          if (g.clearingRows.length > 0) {
+            g.clearAnimMs = Math.max(0, g.clearAnimMs - dtMs);
+            if (g.clearAnimMs <= 0) {
+              const clearedSet = new Set(g.clearingRows);
+              const nextBoard: (PieceKey | null)[][] = [];
+              for (let r = 0; r < ROWS; r++) {
+                if (!clearedSet.has(r)) {
+                  nextBoard.push(g.board[r]);
+                }
+              }
+              while (nextBoard.length < ROWS) {
+                nextBoard.unshift(Array<PieceKey | null>(COLS).fill(null));
+              }
+              g.board = nextBoard;
+              g.clearingRows = [];
+              if (!spawnNextPiece()) {
+                finishGame();
               }
             }
-            while (nextBoard.length < ROWS) {
-              nextBoard.unshift(Array<PieceKey | null>(COLS).fill(null));
-            }
-            g.board = nextBoard;
-            g.clearingRows = [];
-            if (!spawnNextPiece()) {
-              finishGame();
-            }
-          }
-        } else if (g.current) {
-          // DAS + ARR hold-to-move auto-repeat
-          const hold = holdRef.current;
-          if (hold.dir) {
-            const dasMs = hold.dir === 'down' ? DAS_SOFT_DROP_MS : DAS_HORIZONTAL_MS;
-            const arrMs = hold.dir === 'down' ? ARR_SOFT_DROP_MS : ARR_HORIZONTAL_MS;
-            hold.elapsedMs += dtMs;
-            if (hold.elapsedMs >= dasMs) {
-              hold.arrAccMs += dtMs;
-              while (
-                hold.arrAccMs >= arrMs &&
-                g.current &&
-                g.clearingRows.length === 0 &&
-                phaseRef.current === 'PLAYING'
-              ) {
-                hold.arrAccMs -= arrMs;
-                if (hold.dir === 'left') {
-                  moveHorizontal(-1);
-                } else if (hold.dir === 'right') {
-                  moveHorizontal(1);
-                } else if (hold.dir === 'down') {
-                  const locked = softDrop();
-                  if (locked) {
-                    stopHold('down');
-                    break;
+          } else if (g.current) {
+            // DAS + ARR hold-to-move auto-repeat
+            const hold = holdRef.current;
+            if (hold.dir) {
+              const dasMs = hold.dir === 'down' ? DAS_SOFT_DROP_MS : DAS_HORIZONTAL_MS;
+              const arrMs = hold.dir === 'down' ? ARR_SOFT_DROP_MS : ARR_HORIZONTAL_MS;
+              hold.elapsedMs += dtMs;
+              if (hold.elapsedMs >= dasMs) {
+                hold.arrAccMs += dtMs;
+                while (
+                  hold.arrAccMs >= arrMs &&
+                  g.current &&
+                  g.clearingRows.length === 0 &&
+                  phaseRef.current === 'PLAYING'
+                ) {
+                  hold.arrAccMs -= arrMs;
+                  if (hold.dir === 'left') {
+                    moveHorizontal(-1);
+                  } else if (hold.dir === 'right') {
+                    moveHorizontal(1);
+                  } else if (hold.dir === 'down') {
+                    const locked = softDrop();
+                    if (locked) {
+                      stopHold('down');
+                      break;
+                    }
                   }
                 }
               }
             }
-          }
 
-          if (g.current && g.clearingRows.length === 0 && phaseRef.current === 'PLAYING') {
-            const dropIntervalMs = Math.max(95, 760 - (g.level - 1) * 65);
-            g.dropAccMs += dtMs;
-            if (g.dropAccMs >= dropIntervalMs) {
-              g.dropAccMs -= dropIntervalMs;
-              if (!collides(g.board, g.current.matrix, g.current.x, g.current.y + 1)) {
-                g.current.y += 1;
-              } else {
-                lockPiece(holdRef.current.dir === 'down' ? 'soft' : 'normal');
+            if (g.current && g.clearingRows.length === 0 && phaseRef.current === 'PLAYING') {
+              const dropIntervalMs = Math.max(95, 760 - (g.level - 1) * 65);
+              g.dropAccMs += dtMs;
+              if (g.dropAccMs >= dropIntervalMs) {
+                g.dropAccMs -= dropIntervalMs;
+                if (!collides(g.board, g.current.matrix, g.current.x, g.current.y + 1)) {
+                  g.current.y += 1;
+                } else {
+                  lockPiece(holdRef.current.dir === 'down' ? 'soft' : 'normal');
+                }
               }
             }
           }
         }
-      }
-
-      ctx.save();
-      ctx.scale(dpr, dpr);
-
-      // Dark slate arcade board
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(0, 0, BOARD_W, BOARD_H);
-
-      // Subtle damped vertical thud on hard drop
-      let shakeOffsetY = 0;
-      if (g.shakeMs > 0 && g.shakeTotalMs > 0) {
-        const p = g.shakeMs / g.shakeTotalMs; // 1 -> 0
-        shakeOffsetY = Math.sin(p * Math.PI) * p * g.shakeAmp;
-      }
-      ctx.save();
-      ctx.translate(0, shakeOffsetY);
-
-      // Batched subtle grid (single stroke call instead of 29 separate paths)
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.1)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      for (let c = 1; c < COLS; c++) {
-        const x = c * CELL;
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, BOARD_H);
-      }
-      for (let r = 1; r < ROWS; r++) {
-        const y = r * CELL;
-        ctx.moveTo(0, y);
-        ctx.lineTo(BOARD_W, y);
-      }
-      ctx.stroke();
-
-      const clearingSet = g.clearingRows.length > 0 ? new Set(g.clearingRows) : null;
-      const animProgress =
-        clearingSet !== null ? Math.min(1, Math.max(0, 1 - g.clearAnimMs / CLEAR_ANIM_TOTAL_MS)) : 0;
-
-      // Fast-drop light beam trails behind falling/landed piece
-      for (const trail of g.dropTrails) {
-        const x = trail.x * CELL + 1;
-        const w = CELL - 2;
-        const yTop = Math.max(0, trail.yStart * CELL);
-        const yBottom = (trail.yEnd + 1) * CELL;
-        const h = Math.max(CELL, yBottom - yTop);
-        const eased = Math.max(0, Math.min(1, trail.life));
 
         ctx.save();
-        if (trail.strong) {
-          const grad = ctx.createLinearGradient(0, yTop, 0, yBottom);
-          grad.addColorStop(0, 'rgba(255, 255, 255, 0)');
-          grad.addColorStop(0.55, trail.color);
-          grad.addColorStop(1, '#ffffff');
-          ctx.globalAlpha = eased * eased * 0.42;
-          ctx.fillStyle = grad;
-          ctx.fillRect(x, yTop, w, h);
+        ctx.scale(dpr, dpr);
 
-          // Crisp inner white streak at the very start of the drop
-          if (eased > 0.45) {
-            const coreAlpha = (eased - 0.45) / 0.55;
-            ctx.globalAlpha = coreAlpha * 0.34;
-            ctx.fillStyle = '#ffffff';
-            ctx.fillRect(x + w * 0.34, yTop + h * 0.15, w * 0.32, h * 0.85);
-          }
-        } else {
-          ctx.globalAlpha = eased * 0.22;
-          ctx.fillStyle = trail.color;
-          ctx.fillRect(x, yTop, w, h);
+        // Dark slate arcade board
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(0, 0, BOARD_W, BOARD_H);
+
+        // Subtle damped vertical thud on hard drop
+        let shakeOffsetY = 0;
+        if (g.shakeMs > 0 && g.shakeTotalMs > 0) {
+          const p = g.shakeMs / g.shakeTotalMs; // 1 -> 0
+          shakeOffsetY = Math.sin(p * Math.PI) * p * g.shakeAmp;
         }
-        ctx.restore();
-      }
+        ctx.save();
+        ctx.translate(0, shakeOffsetY);
 
-      // Locked cells + animated clearing rows
-      for (let r = 0; r < ROWS; r++) {
-        const isClearing = clearingSet?.has(r) ?? false;
-
-        if (isClearing) {
-          // Luminous horizontal sweep highlight behind shrinking blocks
-          const glowAlpha = animProgress < 0.35 ? 0.65 : Math.max(0, (1 - animProgress) * 0.7);
-          ctx.fillStyle = `rgba(255, 255, 255, ${glowAlpha * 0.35})`;
-          ctx.fillRect(0, r * CELL, BOARD_W, CELL);
+        // Batched subtle grid (single stroke call instead of 29 separate paths)
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.1)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let c = 1; c < COLS; c++) {
+          const x = c * CELL;
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, BOARD_H);
         }
+        for (let r = 1; r < ROWS; r++) {
+          const y = r * CELL;
+          ctx.moveTo(0, y);
+          ctx.lineTo(BOARD_W, y);
+        }
+        ctx.stroke();
 
-        for (let c = 0; c < COLS; c++) {
-          const cell = g.board[r][c];
-          if (!cell) continue;
-          if (isClearing) {
-            // Stagger shrink slightly from center outward for satisfying ripple
-            const distNorm = Math.abs(c - 4.5) / 5;
-            const localP = Math.max(0, Math.min(1, (animProgress - distNorm * 0.16) / 0.84));
-            if (localP < 0.28) {
-              const flash = Math.sin((localP / 0.28) * Math.PI) * 0.9;
-              drawBlock(c, r, PIECE_COLORS[cell], 1, 1 + flash * 0.08, flash);
-            } else {
-              const shrinkP = (localP - 0.28) / 0.72;
-              const eased = 1 - shrinkP * shrinkP;
-              drawBlock(c, r, PIECE_COLORS[cell], eased, eased, 0.4 * (1 - shrinkP));
+        const clearingSet = g.clearingRows.length > 0 ? new Set(g.clearingRows) : null;
+        const animProgress =
+          clearingSet !== null ? Math.min(1, Math.max(0, 1 - g.clearAnimMs / CLEAR_ANIM_TOTAL_MS)) : 0;
+
+        // Fast-drop light beam trails behind falling/landed piece
+        for (const trail of g.dropTrails) {
+          const x = trail.x * CELL + 1;
+          const w = CELL - 2;
+          const yTop = Math.max(0, trail.yStart * CELL);
+          const yBottom = (trail.yEnd + 1) * CELL;
+          const h = Math.max(CELL, yBottom - yTop);
+          const eased = Math.max(0, Math.min(1, trail.life));
+
+          ctx.save();
+          if (trail.strong) {
+            const grad = ctx.createLinearGradient(0, yTop, 0, yBottom);
+            grad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+            grad.addColorStop(0.55, trail.color);
+            grad.addColorStop(1, '#ffffff');
+            ctx.globalAlpha = eased * eased * 0.42;
+            ctx.fillStyle = grad;
+            ctx.fillRect(x, yTop, w, h);
+
+            // Crisp inner white streak at the very start of the drop
+            if (eased > 0.45) {
+              const coreAlpha = (eased - 0.45) / 0.55;
+              ctx.globalAlpha = coreAlpha * 0.34;
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(x + w * 0.34, yTop + h * 0.15, w * 0.32, h * 0.85);
             }
           } else {
-            drawBlock(c, r, PIECE_COLORS[cell]);
+            ctx.globalAlpha = eased * 0.22;
+            ctx.fillStyle = trail.color;
+            ctx.fillRect(x, yTop, w, h);
           }
+          ctx.restore();
         }
-      }
 
-      // Hard-drop landing flash overlay on just-locked cells
-      for (const flash of g.impactFlashes) {
-        const alpha = Math.max(0, Math.min(1, flash.life));
-        drawBlock(
-          flash.x,
-          flash.y,
-          flash.color,
-          alpha * 0.88,
-          1 + alpha * 0.06,
-          alpha * 0.85,
-        );
-      }
+        // Locked cells + animated clearing rows
+        for (let r = 0; r < ROWS; r++) {
+          const isClearing = clearingSet?.has(r) ?? false;
 
-      // Crisp horizontal shockwave line beneath landed hard-dropped piece
-      for (const ring of g.impactRings) {
-        const progress = 1 - Math.max(0, Math.min(1, ring.life));
-        const expand = progress * 14;
-        ctx.save();
-        ctx.globalAlpha = Math.max(0, ring.life) * 0.75;
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(
-          ring.x - expand / 2,
-          ring.y - 2,
-          ring.width + expand,
-          2.5,
-        );
-        ctx.globalAlpha = Math.max(0, ring.life) * 0.5;
-        ctx.fillStyle = ring.color;
-        ctx.fillRect(
-          ring.x - expand,
-          ring.y - 4,
-          ring.width + expand * 2,
-          6,
-        );
-        ctx.restore();
-      }
+          if (isClearing) {
+            // Luminous horizontal sweep highlight behind shrinking blocks
+            const glowAlpha = animProgress < 0.35 ? 0.65 : Math.max(0, (1 - animProgress) * 0.7);
+            ctx.fillStyle = `rgba(255, 255, 255, ${glowAlpha * 0.35})`;
+            ctx.fillRect(0, r * CELL, BOARD_W, CELL);
+          }
 
-      // Ghost & active piece
-      if (g.current && phaseRef.current !== 'TITLE_MENU') {
-        let ghostY = g.current.y;
-        while (!collides(g.board, g.current.matrix, g.current.x, ghostY + 1)) {
-          ghostY += 1;
-        }
-        const color = PIECE_COLORS[g.current.key];
-        for (let r = 0; r < g.current.matrix.length; r++) {
-          for (let c = 0; c < g.current.matrix[r].length; c++) {
-            if (!g.current.matrix[r][c]) continue;
-            if (ghostY !== g.current.y) {
-              drawBlock(g.current.x + c, ghostY + r, color, 0.22);
+          for (let c = 0; c < COLS; c++) {
+            const cell = g.board[r][c];
+            if (!cell) continue;
+            if (isClearing) {
+              // Stagger shrink slightly from center outward for satisfying ripple
+              const distNorm = Math.abs(c - 4.5) / 5;
+              const localP = Math.max(0, Math.min(1, (animProgress - distNorm * 0.16) / 0.84));
+              if (localP < 0.28) {
+                const flash = Math.sin((localP / 0.28) * Math.PI) * 0.9;
+                drawBlock(c, r, PIECE_COLORS[cell], 1, 1 + flash * 0.08, flash);
+              } else {
+                const shrinkP = (localP - 0.28) / 0.72;
+                const eased = 1 - shrinkP * shrinkP;
+                drawBlock(c, r, PIECE_COLORS[cell], eased, eased, 0.4 * (1 - shrinkP));
+              }
+            } else {
+              drawBlock(c, r, PIECE_COLORS[cell]);
             }
-            drawBlock(g.current.x + c, g.current.y + r, color, 1);
           }
         }
-      }
 
-      // Clear & landing spark particles on top
-      for (const p of g.particles) {
-        ctx.save();
-        ctx.globalAlpha = Math.max(0, p.life);
-        ctx.fillStyle = p.color;
-        ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+        // Hard-drop landing flash overlay on just-locked cells
+        for (const flash of g.impactFlashes) {
+          const alpha = Math.max(0, Math.min(1, flash.life));
+          drawBlock(
+            flash.x,
+            flash.y,
+            flash.color,
+            alpha * 0.88,
+            1 + alpha * 0.06,
+            alpha * 0.85,
+          );
+        }
+
+        // Crisp horizontal shockwave line beneath landed hard-dropped piece
+        for (const ring of g.impactRings) {
+          const progress = 1 - Math.max(0, Math.min(1, ring.life));
+          const expand = progress * 14;
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, ring.life) * 0.75;
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(
+            ring.x - expand / 2,
+            ring.y - 2,
+            ring.width + expand,
+            2.5,
+          );
+          ctx.globalAlpha = Math.max(0, ring.life) * 0.5;
+          ctx.fillStyle = ring.color;
+          ctx.fillRect(
+            ring.x - expand,
+            ring.y - 4,
+            ring.width + expand * 2,
+            6,
+          );
+          ctx.restore();
+        }
+
+        // Ghost & active piece
+        if (g.current && phaseRef.current !== 'TITLE_MENU') {
+          let ghostY = g.current.y;
+          while (!collides(g.board, g.current.matrix, g.current.x, ghostY + 1)) {
+            ghostY += 1;
+          }
+          const color = PIECE_COLORS[g.current.key];
+          for (let r = 0; r < g.current.matrix.length; r++) {
+            for (let c = 0; c < g.current.matrix[r].length; c++) {
+              if (!g.current.matrix[r][c]) continue;
+              if (ghostY !== g.current.y) {
+                drawBlock(g.current.x + c, ghostY + r, color, 0.22);
+              }
+              drawBlock(g.current.x + c, g.current.y + r, color, 1);
+            }
+          }
+        }
+
+        // Clear & landing spark particles on top
+        for (const p of g.particles) {
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, p.life);
+          ctx.fillStyle = p.color;
+          ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+          ctx.restore();
+        }
+
+        ctx.restore(); // shake transform
         ctx.restore();
       }
 
-      ctx.restore(); // shake transform
-      ctx.restore();
-
-      // GPU-composited audio-reactive neon side lighting & top New Year garland (zero layout reflow)
-      const sample = musicRef.current?.sampleAudioEnergy(dtSec);
+      // GPU-composited audio-reactive neon side lighting, top New Year garland & speakers (zero layout reflow)
+      const sample = getSharedTetrisPlayer().sampleAudioEnergy(dtSec);
       garlandRef.current?.update(sample, dtSec, now);
       const targetHeat = sample?.active ? sample.mood : 0;
       const heatTau = targetHeat > neonHeatRef.current ? 0.22 : 0.45;
@@ -1756,6 +1738,30 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
         }
       }
 
+      if (speakersModeRef.current) {
+        const mode = neonModeRef.current;
+        let speakerLeftRgb: SpeakerRgbColor = neonRgbRef.current;
+        let speakerRightRgb: SpeakerRgbColor = neonRgbRef.current;
+        if (!neonEnabledRef.current || s <= 0.01) {
+          speakerLeftRgb = { r: 148, g: 163, b: 184 };
+          speakerRightRgb = { r: 148, g: 163, b: 184 };
+        } else if (mode === 'rgb') {
+          const hue = neonRgbHueRef.current;
+          speakerLeftRgb = hueToNeonRgb(hue + 72);
+          speakerRightRgb = hueToNeonRgb(hue + 112);
+        } else if (mode === 'dynamic') {
+          const dyn = dynamicRockColor(neonHeatRef.current);
+          speakerLeftRgb = dyn;
+          speakerRightRgb = dyn;
+        }
+        const speakerNeonStrength = !neonEnabledRef.current || s <= 0.01 ? 0 : 0.28 + 0.72 * s;
+        speakersRef.current?.update(sample, dtSec, now, {
+          leftColor: speakerLeftRgb,
+          rightColor: speakerRightRgb,
+          neonStrength: speakerNeonStrength,
+        });
+      }
+
       rafId = requestAnimationFrame(tick);
     };
 
@@ -1789,7 +1795,11 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
       />
 
       {/* Clean Music Bar + Popover Neon Settings */}
-      <div className="kadr-control relative z-30 flex w-full max-w-[440px] shrink-0 flex-col gap-1.5 rounded-xl border px-2.5 py-1.5 shadow-sm sm:py-2">
+      <div
+        className={`kadr-control relative z-30 flex w-full shrink-0 flex-col gap-1.5 rounded-xl border px-2.5 py-1.5 shadow-sm transition-[max-width] duration-300 sm:py-2 ${
+          speakersMode ? 'max-w-[660px]' : 'max-w-[440px]'
+        }`}
+      >
         <div className="flex items-center gap-1 sm:gap-1.5">
           <Music className="kadr-muted-text hidden h-3.5 w-3.5 shrink-0 sm:block" />
           <button
@@ -1902,7 +1912,7 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
           </button>
         </div>
 
-        {/* Clean full-width volume slider */}
+        {/* Clean volume slider + quick Speakers mode switch */}
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -1936,6 +1946,29 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
           <span className="kadr-muted-text w-8 shrink-0 text-right font-mono text-[10px] font-medium tabular-nums">
             {trackId === 'off' ? 0 : musicVolume}%
           </span>
+          <button
+            type="button"
+            onClick={handleToggleSpeakersMode}
+            aria-pressed={speakersMode}
+            title={speakersMode ? 'Вернуться в игру Тетрис' : 'Слушать музыку с колонками'}
+            className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-md border px-2 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+              speakersMode
+                ? 'border-blue-500/70 bg-blue-500/15 text-blue-600 dark:border-blue-400/70 dark:text-blue-300'
+                : 'kadr-control hover:border-[#1D4ED8]/50 dark:hover:border-blue-400/50'
+            }`}
+          >
+            {speakersMode ? (
+              <>
+                <Gamepad2 className="h-3 w-3 shrink-0" />
+                <span>Тетрис</span>
+              </>
+            ) : (
+              <>
+                <Speaker className="h-3 w-3 shrink-0" />
+                <span>Колонки</span>
+              </>
+            )}
+          </button>
         </div>
 
         {/* Floating Neon Settings Panel */}
@@ -2188,10 +2221,37 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
         />
       )}
 
+      {/* Speakers Stage (music-only visualizer mode without playing Tetris) */}
+      {speakersMode && (
+        <div
+          key={`speakers-${launchFromVinylKey}`}
+          className="relative z-20 flex min-h-0 w-full max-w-[660px] flex-1 items-center justify-center overflow-hidden py-1 animate-[kadrSpeakersLaunch_360ms_cubic-bezier(0.16,1,0.3,1)_both] motion-reduce:animate-none"
+        >
+          <TetrisSpeakers
+            ref={speakersRef}
+            trackId={trackId}
+            trackLabel={TETRIS_TRACKS.find((t) => t.id === trackId)?.label ?? 'Музыка'}
+            trackShortLabel={TETRIS_TRACKS.find((t) => t.id === trackId)?.shortLabel ?? 'Трек'}
+            isPlaying={!musicPaused && trackId !== 'off' && musicVolume > 0}
+            musicVolume={trackId === 'off' ? 0 : musicVolume}
+            onTogglePlayPause={handleToggleMusicPause}
+            onStepTrack={handleStepTrack}
+            onVolumeChange={(nextVol) => {
+              if (trackId === 'off' && nextVol > 0) handleSelectTrack('theme_a');
+              handleVolumeChange(nextVol);
+            }}
+          />
+        </div>
+      )}
+
       {/* Main Area: Auto-Maximized Board (exact 10×20 grid) + Compact Side Telemetry */}
       <div
         ref={mainRowRef}
-        className="relative z-20 flex min-h-0 w-full max-w-[440px] flex-1 items-center justify-center gap-1.5 overflow-hidden sm:gap-2.5"
+        className={
+          speakersMode
+            ? 'hidden'
+            : 'relative z-20 flex min-h-0 w-full max-w-[440px] flex-1 items-center justify-center gap-1.5 overflow-hidden sm:gap-2.5'
+        }
       >
         {/* Game Canvas */}
         <div
@@ -2224,10 +2284,18 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
               <button
                 type="button"
                 onClick={startGame}
-                className="kadr-btn-primary inline-flex h-9 items-center gap-1.5 rounded-md px-4 text-xs font-semibold sm:h-10 sm:px-5 sm:text-sm"
+                className="kadr-btn-primary inline-flex h-9 w-full max-w-[164px] items-center justify-center gap-1.5 rounded-md px-4 text-xs font-semibold sm:h-10 sm:text-sm"
               >
                 <Play className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
                 Старт
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleSpeakersMode}
+                className="inline-flex h-8 w-full max-w-[164px] items-center justify-center gap-1.5 rounded-md border border-white/25 bg-white/10 px-3 text-[11px] font-semibold text-white transition-colors hover:bg-white/20 sm:text-xs"
+              >
+                <Speaker className="h-3.5 w-3.5 shrink-0" />
+                Слушать музыку
               </button>
             </div>
           )}
@@ -2348,109 +2416,135 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
         </div>
       </div>
 
-      {/* Main 4-button row (← ↓ → ↻) + separated slim full-width Hard Drop bar */}
-      <div className="relative z-20 flex w-full max-w-[440px] shrink-0 flex-col">
-        <div className="grid grid-cols-4 gap-1 sm:gap-1.5">
+      {/* Bottom Bar in Speakers Mode OR Main Tetris Keypad */}
+      {speakersMode ? (
+        <div className="relative z-20 flex w-full max-w-[660px] shrink-0 items-center justify-between gap-2 rounded-xl border kadr-subsurface px-3 py-2">
+          <div className="min-w-0">
+            <p className="truncate text-xs font-semibold">
+              {TETRIS_TRACKS.find((t) => t.id === trackId)?.label ?? 'Музыка'}
+            </p>
+            <p className="kadr-muted-text truncate text-[10px]">
+              {musicPaused || trackId === 'off' || musicVolume === 0
+                ? 'Тонарм поднят · нажмите Play'
+                : 'Винил · усилитель · 2 колонки в такт музыке'}
+            </p>
+          </div>
           <button
             type="button"
-            data-no-feedback
-            onPointerDown={(e) => {
-              if (e.pointerType === 'mouse' && e.button !== 0) return;
-              e.preventDefault();
-              startHold('left');
-            }}
-            onPointerUp={() => stopHold('left')}
-            onPointerCancel={() => stopHold('left')}
-            onPointerLeave={() => stopHold('left')}
-            onBlur={() => stopHold('left')}
-            onContextMenu={(e) => e.preventDefault()}
-            disabled={phase !== 'PLAYING'}
-            aria-label="Влево (можно удерживать)"
-            className={`flex h-[42px] touch-none select-none items-center justify-center rounded-lg border transition-all active:scale-95 disabled:opacity-45 sm:h-[44px] ${
-              activeHold === 'left'
-                ? 'border-blue-500/80 bg-blue-500/15 text-blue-600 shadow-[0_0_12px_rgba(37,99,235,0.3)] dark:border-blue-400/80 dark:text-blue-300'
-                : 'kadr-control'
-            }`}
+            onClick={handleToggleSpeakersMode}
+            className="kadr-btn-primary inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-3 text-xs font-semibold whitespace-nowrap"
           >
-            <ChevronLeft className="h-5 w-5" />
-          </button>
-          <button
-            type="button"
-            data-no-feedback
-            onPointerDown={(e) => {
-              if (e.pointerType === 'mouse' && e.button !== 0) return;
-              e.preventDefault();
-              startHold('down');
-            }}
-            onPointerUp={() => stopHold('down')}
-            onPointerCancel={() => stopHold('down')}
-            onPointerLeave={() => stopHold('down')}
-            onBlur={() => stopHold('down')}
-            onContextMenu={(e) => e.preventDefault()}
-            disabled={phase !== 'PLAYING'}
-            aria-label="Вниз (можно удерживать)"
-            className={`flex h-[42px] touch-none select-none items-center justify-center rounded-lg border transition-all active:scale-95 disabled:opacity-45 sm:h-[44px] ${
-              activeHold === 'down'
-                ? 'border-blue-500/80 bg-blue-500/15 text-blue-600 shadow-[0_0_12px_rgba(37,99,235,0.3)] dark:border-blue-400/80 dark:text-blue-300'
-                : 'kadr-control'
-            }`}
-          >
-            <ArrowDown className="h-5 w-5" />
-          </button>
-          <button
-            type="button"
-            data-no-feedback
-            onPointerDown={(e) => {
-              if (e.pointerType === 'mouse' && e.button !== 0) return;
-              e.preventDefault();
-              startHold('right');
-            }}
-            onPointerUp={() => stopHold('right')}
-            onPointerCancel={() => stopHold('right')}
-            onPointerLeave={() => stopHold('right')}
-            onBlur={() => stopHold('right')}
-            onContextMenu={(e) => e.preventDefault()}
-            disabled={phase !== 'PLAYING'}
-            aria-label="Вправо (можно удерживать)"
-            className={`flex h-[42px] touch-none select-none items-center justify-center rounded-lg border transition-all active:scale-95 disabled:opacity-45 sm:h-[44px] ${
-              activeHold === 'right'
-                ? 'border-blue-500/80 bg-blue-500/15 text-blue-600 shadow-[0_0_12px_rgba(37,99,235,0.3)] dark:border-blue-400/80 dark:text-blue-300'
-                : 'kadr-control'
-            }`}
-          >
-            <ChevronRight className="h-5 w-5" />
-          </button>
-          <button
-            type="button"
-            data-no-feedback
-            onClick={rotatePiece}
-            disabled={phase !== 'PLAYING'}
-            aria-label="Повернуть"
-            className="kadr-control flex h-[42px] touch-manipulation select-none items-center justify-center rounded-lg border transition-transform active:scale-95 disabled:opacity-45 sm:h-[44px]"
-          >
-            <RotateCw className="h-5 w-5" />
+            <Gamepad2 className="h-3.5 w-3.5" />
+            <span>Вернуться в игру</span>
           </button>
         </div>
+      ) : (
+        <>
+          {/* Main 4-button row (← ↓ → ↻) + separated slim full-width Hard Drop bar */}
+          <div className="relative z-20 flex w-full max-w-[440px] shrink-0 flex-col">
+            <div className="grid grid-cols-4 gap-1 sm:gap-1.5">
+              <button
+                type="button"
+                data-no-feedback
+                onPointerDown={(e) => {
+                  if (e.pointerType === 'mouse' && e.button !== 0) return;
+                  e.preventDefault();
+                  startHold('left');
+                }}
+                onPointerUp={() => stopHold('left')}
+                onPointerCancel={() => stopHold('left')}
+                onPointerLeave={() => stopHold('left')}
+                onBlur={() => stopHold('left')}
+                onContextMenu={(e) => e.preventDefault()}
+                disabled={phase !== 'PLAYING'}
+                aria-label="Влево (можно удерживать)"
+                className={`flex h-[42px] touch-none select-none items-center justify-center rounded-lg border transition-all active:scale-95 disabled:opacity-45 sm:h-[44px] ${
+                  activeHold === 'left'
+                    ? 'border-blue-500/80 bg-blue-500/15 text-blue-600 shadow-[0_0_12px_rgba(37,99,235,0.3)] dark:border-blue-400/80 dark:text-blue-300'
+                    : 'kadr-control'
+                }`}
+              >
+                <ChevronLeft className="h-5 w-5" />
+              </button>
+              <button
+                type="button"
+                data-no-feedback
+                onPointerDown={(e) => {
+                  if (e.pointerType === 'mouse' && e.button !== 0) return;
+                  e.preventDefault();
+                  startHold('down');
+                }}
+                onPointerUp={() => stopHold('down')}
+                onPointerCancel={() => stopHold('down')}
+                onPointerLeave={() => stopHold('down')}
+                onBlur={() => stopHold('down')}
+                onContextMenu={(e) => e.preventDefault()}
+                disabled={phase !== 'PLAYING'}
+                aria-label="Вниз (можно удерживать)"
+                className={`flex h-[42px] touch-none select-none items-center justify-center rounded-lg border transition-all active:scale-95 disabled:opacity-45 sm:h-[44px] ${
+                  activeHold === 'down'
+                    ? 'border-blue-500/80 bg-blue-500/15 text-blue-600 shadow-[0_0_12px_rgba(37,99,235,0.3)] dark:border-blue-400/80 dark:text-blue-300'
+                    : 'kadr-control'
+                }`}
+              >
+                <ArrowDown className="h-5 w-5" />
+              </button>
+              <button
+                type="button"
+                data-no-feedback
+                onPointerDown={(e) => {
+                  if (e.pointerType === 'mouse' && e.button !== 0) return;
+                  e.preventDefault();
+                  startHold('right');
+                }}
+                onPointerUp={() => stopHold('right')}
+                onPointerCancel={() => stopHold('right')}
+                onPointerLeave={() => stopHold('right')}
+                onBlur={() => stopHold('right')}
+                onContextMenu={(e) => e.preventDefault()}
+                disabled={phase !== 'PLAYING'}
+                aria-label="Вправо (можно удерживать)"
+                className={`flex h-[42px] touch-none select-none items-center justify-center rounded-lg border transition-all active:scale-95 disabled:opacity-45 sm:h-[44px] ${
+                  activeHold === 'right'
+                    ? 'border-blue-500/80 bg-blue-500/15 text-blue-600 shadow-[0_0_12px_rgba(37,99,235,0.3)] dark:border-blue-400/80 dark:text-blue-300'
+                    : 'kadr-control'
+                }`}
+              >
+                <ChevronRight className="h-5 w-5" />
+              </button>
+              <button
+                type="button"
+                data-no-feedback
+                onClick={rotatePiece}
+                disabled={phase !== 'PLAYING'}
+                aria-label="Повернуть"
+                className="kadr-control flex h-[42px] touch-manipulation select-none items-center justify-center rounded-lg border transition-transform active:scale-95 disabled:opacity-45 sm:h-[44px]"
+              >
+                <RotateCw className="h-5 w-5" />
+              </button>
+            </div>
 
-        {/* Separated slim full-width Drop bar to prevent accidental thumb hits */}
-        <div className="kadr-divider mt-2.5 border-t pt-2 sm:mt-3 sm:pt-2.5">
-          <button
-            type="button"
-            data-no-feedback
-            onClick={hardDrop}
-            disabled={phase !== 'PLAYING'}
-            aria-label="Сбросить вниз"
-            className="flex h-[30px] w-full touch-manipulation select-none items-center justify-center gap-1.5 rounded-lg border border-blue-500/45 bg-blue-600/15 text-[11px] font-semibold tracking-wide text-blue-700 transition-all hover:bg-blue-600/25 active:scale-[0.99] disabled:opacity-45 sm:h-[32px] dark:border-blue-400/40 dark:bg-blue-500/20 dark:text-blue-200 dark:hover:bg-blue-500/30"
-          >
-            <ArrowDownToLine className="h-3.5 w-3.5" />
-            <span>Сброс</span>
-          </button>
-        </div>
-      </div>
+            {/* Separated slim full-width Drop bar to prevent accidental thumb hits */}
+            <div className="kadr-divider mt-2.5 border-t pt-2 sm:mt-3 sm:pt-2.5">
+              <button
+                type="button"
+                data-no-feedback
+                onClick={hardDrop}
+                disabled={phase !== 'PLAYING'}
+                aria-label="Сбросить вниз"
+                className="flex h-[30px] w-full touch-manipulation select-none items-center justify-center gap-1.5 rounded-lg border border-blue-500/45 bg-blue-600/15 text-[11px] font-semibold tracking-wide text-blue-700 transition-all hover:bg-blue-600/25 active:scale-[0.99] disabled:opacity-45 sm:h-[32px] dark:border-blue-400/40 dark:bg-blue-500/20 dark:text-blue-200 dark:hover:bg-blue-500/30"
+              >
+                <ArrowDownToLine className="h-3.5 w-3.5" />
+                <span>Сброс</span>
+              </button>
+            </div>
+          </div>
 
-      <p className="kadr-muted-text hidden shrink-0 text-center text-[11px] sm:block">
-        Клавиши: ← → двигать · ↑ поворот · ↓ ускорить · Пробел сброс
-      </p>
+          <p className="kadr-muted-text hidden shrink-0 text-center text-[11px] sm:block">
+            Клавиши: ← → двигать · ↑ поворот · ↓ ускорить · Пробел сброс
+          </p>
+        </>
+      )}
     </div>
   );
 }

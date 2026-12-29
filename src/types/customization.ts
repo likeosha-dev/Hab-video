@@ -254,6 +254,7 @@ export interface GlassEffectSettings {
 }
 
 export interface PhotoPalette {
+  version?: number;
   isDark: boolean;
   dominantHex: string;
   accentHex: string;
