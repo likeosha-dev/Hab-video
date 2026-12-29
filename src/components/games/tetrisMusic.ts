@@ -1,24 +1,133 @@
 import { getFeedbackPreferences } from '../../utils/feedback';
 
-export type TetrisTrackId = 'theme_a' | 'theme_b' | 'theme_c' | 'off';
+export type SynthTrackId = 'theme_a' | 'theme_b' | 'theme_c';
+
+export type AudioTrackId =
+  | 'revenga'
+  | 'question'
+  | 'radio_video'
+  | 'toxicity'
+  | 'innervision'
+  | 'faint'
+  | 'american_idiot'
+  | 'whatsername'
+  | 'blow_out'
+  | 'chop_suey'
+  | 'symphony_of_destruction'
+  | 'dig';
+
+export type TetrisTrackId = SynthTrackId | AudioTrackId | 'off';
 
 export interface TetrisTrackMeta {
   id: TetrisTrackId;
   label: string;
+  shortLabel: string;
+  group: 'classic' | 'covers' | 'none';
+  audioUrl?: string;
 }
 
 export const TETRIS_TRACKS: TetrisTrackMeta[] = [
-  { id: 'theme_a', label: 'Тема A (Коробейники)' },
-  { id: 'theme_b', label: 'Тема B (Аркада)' },
-  { id: 'theme_c', label: 'Тема C (Бах)' },
-  { id: 'off', label: 'Без музыки' },
+  { id: 'theme_a', label: 'Тема A (Коробейники)', shortLabel: 'Коробейники', group: 'classic' },
+  { id: 'theme_b', label: 'Тема B (Аркада)', shortLabel: 'Тема B', group: 'classic' },
+  { id: 'theme_c', label: 'Тема C (Бах)', shortLabel: 'Тема C (Бах)', group: 'classic' },
+  {
+    id: 'revenga',
+    label: 'SOAD — Revenga (8-bit)',
+    shortLabel: 'Revenga',
+    group: 'covers',
+    audioUrl: '/audio/tetris-revenga.mp3',
+  },
+  {
+    id: 'question',
+    label: 'SOAD — Question! (8-bit)',
+    shortLabel: 'Question!',
+    group: 'covers',
+    audioUrl: '/audio/tetris-question.mp3',
+  },
+  {
+    id: 'radio_video',
+    label: 'SOAD — Radio/Video (8-bit)',
+    shortLabel: 'Radio/Video',
+    group: 'covers',
+    audioUrl: '/audio/tetris-radio-video.mp3',
+  },
+  {
+    id: 'toxicity',
+    label: 'SOAD — Toxicity (8-bit)',
+    shortLabel: 'Toxicity',
+    group: 'covers',
+    audioUrl: '/audio/tetris-toxicity.mp3',
+  },
+  {
+    id: 'innervision',
+    label: 'SOAD — Innervision (8-bit)',
+    shortLabel: 'Innervision',
+    group: 'covers',
+    audioUrl: '/audio/tetris-innervision.mp3',
+  },
+  {
+    id: 'faint',
+    label: 'Linkin Park — Faint (8-bit)',
+    shortLabel: 'Faint',
+    group: 'covers',
+    audioUrl: '/audio/tetris-faint.mp3',
+  },
+  {
+    id: 'american_idiot',
+    label: 'Green Day — American Idiot (8-bit)',
+    shortLabel: 'American Idiot',
+    group: 'covers',
+    audioUrl: '/audio/tetris-american-idiot.mp3',
+  },
+  {
+    id: 'whatsername',
+    label: 'Green Day — Whatsername (8-bit)',
+    shortLabel: 'Whatsername',
+    group: 'covers',
+    audioUrl: '/audio/tetris-whatsername.mp3',
+  },
+  {
+    id: 'blow_out',
+    label: 'Radiohead — Blow Out (8-bit)',
+    shortLabel: 'Blow Out',
+    group: 'covers',
+    audioUrl: '/audio/tetris-blow-out.mp3',
+  },
+  {
+    id: 'chop_suey',
+    label: 'SOAD — Chop Suey! (8-bit)',
+    shortLabel: 'Chop Suey!',
+    group: 'covers',
+    audioUrl: '/audio/tetris-chop-suey.mp3',
+  },
+  {
+    id: 'symphony_of_destruction',
+    label: 'Megadeth — Symphony of Destruction (8-bit)',
+    shortLabel: 'Symphony of Destruction',
+    group: 'covers',
+    audioUrl: '/audio/tetris-symphony-of-destruction.mp3',
+  },
+  {
+    id: 'dig',
+    label: 'Mudvayne — Dig (8-bit)',
+    shortLabel: 'Dig',
+    group: 'covers',
+    audioUrl: '/audio/tetris-dig.mp3',
+  },
+  { id: 'off', label: 'Без музыки', shortLabel: 'Выкл', group: 'none' },
 ];
+
+const TRACK_BY_ID = new Map<TetrisTrackId, TetrisTrackMeta>(
+  TETRIS_TRACKS.map((track) => [track.id, track]),
+);
+
+const VALID_TRACK_IDS = new Set<string>(TETRIS_TRACKS.map((t) => t.id));
 
 type NoteEvent = readonly [midi: number, beats: number];
 
 // 0 = rest; MIDI note numbers (69 = A4 = 440Hz)
 const TRACK_DATA: Record<
-  Exclude<TetrisTrackId, 'off'>,
+  SynthTrackId,
   {
     bpm: number;
     lead: readonly NoteEvent[];
@@ -113,13 +222,15 @@ const TRACK_DATA: Record<
 };
 
 const TRACK_STORAGE_KEY = 'kadr_tetris_track_v1';
+const VOLUME_STORAGE_KEY = 'kadr_tetris_volume_v1';
+const DEFAULT_MUSIC_VOLUME = 65;
 
 export function loadSavedTetrisTrack(): TetrisTrackId {
   if (typeof window === 'undefined') return 'theme_a';
   try {
     const raw = window.localStorage.getItem(TRACK_STORAGE_KEY);
-    if (raw === 'theme_a' || raw === 'theme_b' || raw === 'theme_c' || raw === 'off') {
-      return raw;
+    if (raw && VALID_TRACK_IDS.has(raw)) {
+      return raw as TetrisTrackId;
     }
   } catch {
     // Ignore storage failures
@@ -136,6 +247,32 @@ export function saveTetrisTrack(track: TetrisTrackId): void {
   }
 }
 
+export function loadSavedTetrisVolume(): number {
+  if (typeof window === 'undefined') return DEFAULT_MUSIC_VOLUME;
+  try {
+    const raw = window.localStorage.getItem(VOLUME_STORAGE_KEY);
+    if (raw !== null) {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed)) {
+        return Math.max(0, Math.min(100, Math.round(parsed)));
+      }
+    }
+  } catch {
+    // Ignore storage failures
+  }
+  return DEFAULT_MUSIC_VOLUME;
+}
+
+export function saveTetrisVolume(volume: number): void {
+  if (typeof window === 'undefined') return;
+  const clamped = Math.max(0, Math.min(100, Math.round(volume)));
+  try {
+    window.localStorage.setItem(VOLUME_STORAGE_KEY, String(clamped));
+  } catch {
+    // Ignore storage failures
+  }
+}
+
 function midiToFreq(midi: number): number {
   return 440 * Math.pow(2, (midi - 69) / 12);
 }
@@ -144,13 +281,17 @@ export class TetrisChiptunePlayer {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private timerId: number | null = null;
+  private audioSyncTimerId: number | null = null;
+  private audioEl: HTMLAudioElement | null = null;
+  private currentAudioUrl: string | null = null;
   private activeOscs = new Set<OscillatorNode>();
   private playing = false;
-  private trackId: Exclude<TetrisTrackId, 'off'> = 'theme_a';
+  private trackId: SynthTrackId = 'theme_a';
   private leadIndex = 0;
   private bassIndex = 0;
   private nextLeadTime = 0;
   private nextBassTime = 0;
+  private musicVolume = loadSavedTetrisVolume();
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -173,34 +314,61 @@ export class TetrisChiptunePlayer {
     return this.ctx;
   }
 
+  private ensureAudioElement(url: string): HTMLAudioElement | null {
+    if (typeof window === 'undefined') return null;
+    if (!this.audioEl) {
+      const audio = new Audio();
+      audio.loop = true;
+      audio.preload = 'auto';
+      this.audioEl = audio;
+    }
+    if (this.currentAudioUrl !== url) {
+      this.audioEl.pause();
+      this.audioEl.src = url;
+      this.currentAudioUrl = url;
+      try {
+        this.audioEl.currentTime = 0;
+      } catch {
+        // Ignore seek errors before metadata loads
+      }
+    }
+    return this.audioEl;
+  }
+
+  private isAudioAllowed(): boolean {
+    const { soundEnabled } = getFeedbackPreferences();
+    return soundEnabled && this.musicVolume > 0;
+  }
+
   private getVolumeScale(): number {
-    const { soundEnabled, soundVolume } = getFeedbackPreferences();
-    if (!soundEnabled || soundVolume <= 0) return 0;
-    return Math.max(0.015, Math.min(0.16, (soundVolume / 100) * 0.13));
+    if (!this.isAudioAllowed()) return 0;
+    return Math.max(0.005, Math.min(0.18, (this.musicVolume / 100) * 0.16));
   }
 
-  public start(track: TetrisTrackId): void {
-    this.stop();
-    if (track === 'off') return;
-    const { soundEnabled, soundVolume } = getFeedbackPreferences();
-    if (!soundEnabled || soundVolume <= 0) return;
-
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-
-    this.trackId = track;
-    this.playing = true;
-    this.leadIndex = 0;
-    this.bassIndex = 0;
-    const startAt = ctx.currentTime + 0.05;
-    this.nextLeadTime = startAt;
-    this.nextBassTime = startAt;
-
-    this.scheduleLoop();
-    this.timerId = window.setInterval(() => this.scheduleLoop(), 60);
+  private getAudioVolume(): number {
+    if (!this.isAudioAllowed()) return 0;
+    return Math.max(0, Math.min(1, (this.musicVolume / 100) * 0.9));
   }
 
-  public stop(): void {
+  private syncAudioVolume(): void {
+    const audio = this.audioEl;
+    if (!audio) return;
+    const vol = this.getAudioVolume();
+    audio.volume = vol;
+    audio.muted = vol <= 0;
+  }
+
+  public isPlaying(): boolean {
+    if (this.playing) return true;
+    return Boolean(this.audioEl && !this.audioEl.paused);
+  }
+
+  public setMusicVolume(volume: number): void {
+    this.musicVolume = Math.max(0, Math.min(100, Math.round(volume)));
+    this.syncAudioVolume();
+  }
+
+  private stopSynth(): void {
     this.playing = false;
     if (this.timerId !== null) {
       window.clearInterval(this.timerId);
@@ -217,8 +385,90 @@ export class TetrisChiptunePlayer {
     this.activeOscs.clear();
   }
 
+  private clearAudioSyncTimer(): void {
+    if (this.audioSyncTimerId !== null) {
+      window.clearInterval(this.audioSyncTimerId);
+      this.audioSyncTimerId = null;
+    }
+  }
+
+  public start(track: TetrisTrackId): void {
+    this.stopSynth();
+    this.clearAudioSyncTimer();
+
+    if (track === 'off') {
+      this.audioEl?.pause();
+      return;
+    }
+
+    const meta = TRACK_BY_ID.get(track);
+    if (meta?.audioUrl) {
+      const audio = this.ensureAudioElement(meta.audioUrl);
+      if (!audio) return;
+      this.syncAudioVolume();
+      if (this.isAudioAllowed() && audio.paused) {
+        void audio.play().catch(() => {});
+      } else if (!this.isAudioAllowed()) {
+        audio.pause();
+      }
+      this.audioSyncTimerId = window.setInterval(() => this.syncAudioVolume(), 400);
+      return;
+    }
+
+    if (!this.isAudioAllowed()) {
+      this.audioEl?.pause();
+      return;
+    }
+
+    // Switching to a synthesized chiptune track pauses and rewinds any MP3 track
+    if (this.audioEl) {
+      this.audioEl.pause();
+      try {
+        this.audioEl.currentTime = 0;
+      } catch {
+        // Ignore seek errors before metadata loads
+      }
+    }
+
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    this.trackId = track as SynthTrackId;
+    this.playing = true;
+    this.leadIndex = 0;
+    this.bassIndex = 0;
+    const startAt = ctx.currentTime + 0.05;
+    this.nextLeadTime = startAt;
+    this.nextBassTime = startAt;
+
+    this.scheduleLoop();
+    this.timerId = window.setInterval(() => this.scheduleLoop(), 60);
+  }
+
+  public stop(): void {
+    this.stopSynth();
+    this.clearAudioSyncTimer();
+    this.audioEl?.pause();
+  }
+
+  public resetAudio(): void {
+    if (!this.audioEl) return;
+    try {
+      this.audioEl.currentTime = 0;
+    } catch {
+      // Ignore seek errors before metadata loads
+    }
+  }
+
   public destroy(): void {
     this.stop();
+    if (this.audioEl) {
+      this.audioEl.pause();
+      this.audioEl.removeAttribute('src');
+      this.audioEl.load();
+      this.audioEl = null;
+      this.currentAudioUrl = null;
+    }
     if (this.ctx && this.ctx.state !== 'closed') {
       void this.ctx.close().catch(() => {});
     }

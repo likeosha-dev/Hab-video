@@ -11,6 +11,8 @@ import {
   Play,
   RotateCcw,
   RotateCw,
+  Volume1,
+  Volume2,
   VolumeX,
 } from 'lucide-react';
 import {
@@ -21,7 +23,9 @@ import {
 } from './gameScores';
 import {
   loadSavedTetrisTrack,
+  loadSavedTetrisVolume,
   saveTetrisTrack,
+  saveTetrisVolume,
   TETRIS_TRACKS,
   TetrisChiptunePlayer,
   type TetrisTrackId,
@@ -167,6 +171,7 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
   const [lines, setLines] = useState(0);
   const [level, setLevel] = useState(1);
   const [trackId, setTrackId] = useState<TetrisTrackId>(() => loadSavedTetrisTrack());
+  const [musicVolume, setMusicVolume] = useState<number>(() => loadSavedTetrisVolume());
   const [localBest, setLocalBest] = useState(bestScore);
   const [localBestLines, setLocalBestLines] = useState(bestLines);
   const [activeHold, setActiveHold] = useState<HoldDir | null>(null);
@@ -175,6 +180,7 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
   const phaseRef = useRef<GamePhase>('TITLE_MENU');
   const trackRef = useRef<TetrisTrackId>(trackId);
   trackRef.current = trackId;
+  const lastNonZeroVolumeRef = useRef<number>(musicVolume > 0 ? musicVolume : 65);
   const holdRef = useRef<{
     dir: HoldDir | null;
     elapsedMs: number;
@@ -232,6 +238,17 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
       musicRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    const player = musicRef.current;
+    if (!player) return;
+    player.setMusicVolume(musicVolume);
+    if (musicVolume === 0) {
+      player.stop();
+    } else if (phaseRef.current === 'PLAYING' && trackRef.current !== 'off' && !player.isPlaying()) {
+      player.start(trackRef.current);
+    }
+  }, [musicVolume]);
 
   useEffect(() => {
     const player = musicRef.current;
@@ -524,6 +541,7 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
     setSavedThisRun(false);
     spawnNextPiece();
     setSyncedPhase('PLAYING');
+    musicRef.current?.resetAudio();
     if (trackRef.current !== 'off') {
       musicRef.current?.start(trackRef.current);
     }
@@ -550,6 +568,36 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
   const handleSelectTrack = (nextTrack: TetrisTrackId) => {
     setTrackId(nextTrack);
     saveTetrisTrack(nextTrack);
+  };
+
+  const handleStepTrack = (delta: -1 | 1) => {
+    const playable = TETRIS_TRACKS.filter((t) => t.id !== 'off');
+    const curIdx = playable.findIndex((t) => t.id === trackId);
+    const nextIdx =
+      curIdx === -1 ? 0 : (curIdx + delta + playable.length) % playable.length;
+    handleSelectTrack(playable[nextIdx].id);
+  };
+
+  const handleVolumeChange = (nextVol: number) => {
+    const clamped = Math.max(0, Math.min(100, Math.round(nextVol)));
+    if (clamped > 0) lastNonZeroVolumeRef.current = clamped;
+    setMusicVolume(clamped);
+    saveTetrisVolume(clamped);
+    musicRef.current?.setMusicVolume(clamped);
+  };
+
+  const handleToggleMute = () => {
+    if (trackId === 'off') {
+      handleSelectTrack('theme_a');
+      if (musicVolume === 0) handleVolumeChange(lastNonZeroVolumeRef.current);
+      return;
+    }
+    if (musicVolume > 0) {
+      lastNonZeroVolumeRef.current = musicVolume;
+      handleVolumeChange(0);
+    } else {
+      handleVolumeChange(lastNonZeroVolumeRef.current || 65);
+    }
   };
 
   useEffect(() => {
@@ -846,35 +894,90 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
 
   return (
     <div className="flex flex-col items-center gap-3">
-      {/* Classic Tetris Chiptune Track Selector */}
-      <div className="flex w-full max-w-[380px] flex-wrap items-center justify-center gap-1.5">
-        <span className="kadr-muted-text mr-0.5 inline-flex items-center gap-1 text-[11px] font-medium">
-          {trackId === 'off' ? <VolumeX className="h-3.5 w-3.5" /> : <Music className="h-3.5 w-3.5" />}
-          Музыка:
-        </span>
-        {TETRIS_TRACKS.map((t) => {
-          const active = trackId === t.id;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => handleSelectTrack(t.id)}
-              className={`rounded-md border px-2 py-1 text-[11px] font-semibold transition-all whitespace-nowrap ${
-                active
-                  ? 'kadr-btn-primary border-transparent shadow-sm'
-                  : 'kadr-control hover:border-[#1D4ED8]/50 dark:hover:border-blue-400/50'
-              }`}
-            >
-              {t.id === 'theme_a'
-                ? 'Коробейники'
-                : t.id === 'theme_b'
-                  ? 'Тема B'
-                  : t.id === 'theme_c'
-                    ? 'Тема C (Бах)'
-                    : 'Выкл'}
-            </button>
-          );
-        })}
+      {/* Scalable Tetris Music Selector + Volume Slider */}
+      <div className="kadr-control flex w-full max-w-[380px] flex-col gap-1.5 rounded-lg border px-2.5 py-2">
+        <div className="flex items-center gap-1.5">
+          <Music className="kadr-muted-text h-3.5 w-3.5 shrink-0" />
+          <button
+            type="button"
+            onClick={() => handleStepTrack(-1)}
+            aria-label="Предыдущий трек"
+            title="Предыдущий трек"
+            className="kadr-control flex h-7 w-7 shrink-0 items-center justify-center rounded-md border hover:border-[#1D4ED8]/50 dark:hover:border-blue-400/50"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+          </button>
+          <select
+            aria-label="Выбор трека"
+            value={trackId}
+            onChange={(e) => handleSelectTrack(e.target.value as TetrisTrackId)}
+            className="kadr-input h-7 min-w-0 flex-1 rounded-md border px-2 text-[11px] font-semibold"
+          >
+            <optgroup label="Классика (8-bit)">
+              {TETRIS_TRACKS.filter((t) => t.group === 'classic').map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.label}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="Каверы (8-bit)">
+              {TETRIS_TRACKS.filter((t) => t.group === 'covers').map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.label}
+                </option>
+              ))}
+            </optgroup>
+            {TETRIS_TRACKS.filter((t) => t.group === 'none').map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.label}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => handleStepTrack(1)}
+            aria-label="Следующий трек"
+            title="Следующий трек"
+            className="kadr-control flex h-7 w-7 shrink-0 items-center justify-center rounded-md border hover:border-[#1D4ED8]/50 dark:hover:border-blue-400/50"
+          >
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleToggleMute}
+            aria-label={musicVolume === 0 || trackId === 'off' ? 'Включить музыку' : 'Выключить звук'}
+            title={musicVolume === 0 || trackId === 'off' ? 'Включить музыку' : 'Выключить звук'}
+            className="kadr-muted-text flex h-6 w-6 shrink-0 items-center justify-center rounded hover:text-slate-900 dark:hover:text-white"
+          >
+            {trackId === 'off' || musicVolume === 0 ? (
+              <VolumeX className="h-3.5 w-3.5" />
+            ) : musicVolume < 50 ? (
+              <Volume1 className="h-3.5 w-3.5" />
+            ) : (
+              <Volume2 className="h-3.5 w-3.5" />
+            )}
+          </button>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={trackId === 'off' ? 0 : musicVolume}
+            onChange={(e) => {
+              const val = Number(e.target.value);
+              if (trackId === 'off' && val > 0) handleSelectTrack('theme_a');
+              handleVolumeChange(val);
+            }}
+            aria-label="Громкость музыки"
+            className="h-1.5 min-w-0 flex-1 cursor-pointer accent-blue-600 dark:accent-blue-400"
+          />
+          <span className="kadr-muted-text w-8 shrink-0 text-right font-mono text-[11px] tabular-nums">
+            {trackId === 'off' ? 0 : musicVolume}%
+          </span>
+        </div>
       </div>
 
       {/* Main Area: Board + Compact Side Telemetry */}
