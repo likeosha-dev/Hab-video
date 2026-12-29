@@ -277,9 +277,20 @@ function midiToFreq(midi: number): number {
   return 440 * Math.pow(2, (midi - 69) / 12);
 }
 
+export interface AudioEnergySample {
+  energy: number; // 0..1 crisp overall rhythmic brightness drive
+  bass: number; // 0..1 punchy kick/bass hit pulse
+  surge: number; // 0..1 "шквал" intensity spike above moving baseline
+  mood: number; // 0..1 slow, calm macro intensity for adaptive blue -> orange -> red color
+  active: boolean; // whether music is actively playing aloud
+}
+
 export class TetrisChiptunePlayer {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private analyser: AnalyserNode | null = null;
+  private mediaSource: MediaElementAudioSourceNode | null = null;
+  private freqData: Uint8Array<ArrayBuffer> | null = null;
   private timerId: number | null = null;
   private audioSyncTimerId: number | null = null;
   private audioEl: HTMLAudioElement | null = null;
@@ -287,11 +298,34 @@ export class TetrisChiptunePlayer {
   private activeOscs = new Set<OscillatorNode>();
   private playing = false;
   private trackId: SynthTrackId = 'theme_a';
+  private lastSynthTrackId: SynthTrackId | null = null;
   private leadIndex = 0;
   private bassIndex = 0;
+  private leadLoops = 0;
+  private endedFired = false;
   private nextLeadTime = 0;
   private nextBassTime = 0;
   private musicVolume = loadSavedTetrisVolume();
+  private onTrackEnded: (() => void) | null = null;
+  private neonBassAvg = 0.22;
+  private neonFullAvg = 0.22;
+  private neonBassFloor = 0.08;
+  private neonBassPeak = 0.45;
+  private neonFullFloor = 0.08;
+  private neonFullPeak = 0.45;
+  private neonPrevBass = 0;
+  private neonPrevFull = 0;
+  private neonMacroAvg = 0.22;
+  private neonMacroFloor = 0.14;
+  private neonMacroPeak = 0.52;
+  private neonEnergy = 0;
+  private neonBass = 0;
+  private neonSurge = 0;
+  private neonMood = 0;
+
+  public setOnTrackEnded(cb: (() => void) | null): void {
+    this.onTrackEnded = cb;
+  }
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -303,7 +337,12 @@ export class TetrisChiptunePlayer {
       try {
         this.ctx = new Ctor();
         this.masterGain = this.ctx.createGain();
-        this.masterGain.connect(this.ctx.destination);
+        this.analyser = this.ctx.createAnalyser();
+        this.analyser.fftSize = 512;
+        this.analyser.smoothingTimeConstant = 0.4;
+        this.freqData = new Uint8Array(this.analyser.frequencyBinCount) as Uint8Array<ArrayBuffer>;
+        this.masterGain.connect(this.analyser);
+        this.analyser.connect(this.ctx.destination);
       } catch {
         return null;
       }
@@ -314,18 +353,38 @@ export class TetrisChiptunePlayer {
     return this.ctx;
   }
 
+  private ensureAudioAnalyserConnected(audio: HTMLAudioElement): void {
+    if (this.mediaSource) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.analyser) return;
+    try {
+      this.mediaSource = ctx.createMediaElementSource(audio);
+      this.mediaSource.connect(this.analyser);
+    } catch {
+      // If browser blocks media element graph capture, keep audio playing normally
+      this.mediaSource = null;
+    }
+  }
+
   private ensureAudioElement(url: string): HTMLAudioElement | null {
     if (typeof window === 'undefined') return null;
     if (!this.audioEl) {
       const audio = new Audio();
-      audio.loop = true;
+      audio.loop = false;
       audio.preload = 'auto';
+      audio.addEventListener('ended', () => {
+        if (this.endedFired) return;
+        this.endedFired = true;
+        this.clearAudioSyncTimer();
+        this.onTrackEnded?.();
+      });
       this.audioEl = audio;
     }
     if (this.currentAudioUrl !== url) {
       this.audioEl.pause();
       this.audioEl.src = url;
       this.currentAudioUrl = url;
+      this.endedFired = false;
       try {
         this.audioEl.currentTime = 0;
       } catch {
@@ -392,9 +451,10 @@ export class TetrisChiptunePlayer {
     }
   }
 
-  public start(track: TetrisTrackId): void {
+  public start(track: TetrisTrackId, options?: { restart?: boolean }): void {
     this.stopSynth();
     this.clearAudioSyncTimer();
+    this.endedFired = false;
 
     if (track === 'off') {
       this.audioEl?.pause();
@@ -405,10 +465,23 @@ export class TetrisChiptunePlayer {
     if (meta?.audioUrl) {
       const audio = this.ensureAudioElement(meta.audioUrl);
       if (!audio) return;
+      if (options?.restart) {
+        try {
+          audio.currentTime = 0;
+        } catch {
+          // Ignore seek errors before metadata loads
+        }
+      }
       this.syncAudioVolume();
-      if (this.isAudioAllowed() && audio.paused) {
-        void audio.play().catch(() => {});
-      } else if (!this.isAudioAllowed()) {
+      if (this.isAudioAllowed()) {
+        this.ensureAudioAnalyserConnected(audio);
+        if (this.ctx?.state === 'suspended') {
+          void this.ctx.resume().catch(() => {});
+        }
+        if (audio.paused) {
+          void audio.play().catch(() => {});
+        }
+      } else {
         audio.pause();
       }
       this.audioSyncTimerId = window.setInterval(() => this.syncAudioVolume(), 400);
@@ -433,10 +506,16 @@ export class TetrisChiptunePlayer {
     const ctx = this.ensureContext();
     if (!ctx) return;
 
-    this.trackId = track as SynthTrackId;
+    const synthId = track as SynthTrackId;
+    const isSameTrack = this.lastSynthTrackId === synthId && !options?.restart;
+    this.trackId = synthId;
+    this.lastSynthTrackId = synthId;
     this.playing = true;
-    this.leadIndex = 0;
-    this.bassIndex = 0;
+    if (!isSameTrack) {
+      this.leadIndex = 0;
+      this.bassIndex = 0;
+      this.leadLoops = 0;
+    }
     const startAt = ctx.currentTime + 0.05;
     this.nextLeadTime = startAt;
     this.nextBassTime = startAt;
@@ -452,6 +531,10 @@ export class TetrisChiptunePlayer {
   }
 
   public resetAudio(): void {
+    this.leadIndex = 0;
+    this.bassIndex = 0;
+    this.leadLoops = 0;
+    this.endedFired = false;
     if (!this.audioEl) return;
     try {
       this.audioEl.currentTime = 0;
@@ -460,8 +543,189 @@ export class TetrisChiptunePlayer {
     }
   }
 
+  public sampleAudioEnergy(dtSec = 1 / 60): AudioEnergySample {
+    const dt = Math.min(0.05, Math.max(0.004, dtSec));
+    const lerpRate = (tauSec: number) => 1 - Math.exp(-dt / tauSec);
+
+    const active = this.isPlaying() && this.isAudioAllowed();
+    if (!active) {
+      const decayFast = Math.exp(-dt / 0.16);
+      const decaySlow = Math.exp(-dt / 0.85);
+      this.neonEnergy *= decayFast;
+      this.neonBass *= decayFast;
+      this.neonSurge *= decayFast;
+      this.neonMood *= decaySlow;
+      this.neonPrevBass = 0;
+      this.neonPrevFull = 0;
+      return {
+        energy: this.neonEnergy,
+        bass: this.neonBass,
+        surge: this.neonSurge,
+        mood: this.neonMood,
+        active: false,
+      };
+    }
+
+    let bassRaw = 0;
+    let midRaw = 0;
+    let highRaw = 0;
+    let gotSpectrum = false;
+
+    if (this.analyser && this.freqData && this.ctx?.state === 'running') {
+      try {
+        this.analyser.getByteFrequencyData(this.freqData);
+        const len = this.freqData.length;
+
+        // With fftSize = 512 @ 44.1kHz (~86Hz/bin):
+        // Bins 0..3 ≈ 0..344Hz (tight kick & bass punch)
+        const bassBins = Math.min(4, len);
+        let bassSum = 0;
+        let bassWeight = 0;
+        for (let i = 0; i < bassBins; i++) {
+          const w = bassBins - i + 0.5;
+          bassSum += this.freqData[i] * w;
+          bassWeight += w;
+        }
+        bassRaw = bassWeight > 0 ? bassSum / (bassWeight * 255) : 0;
+
+        // Bins 4..26 ≈ 344..2325Hz (snare snap, chiptune lead, rock guitars)
+        const midStart = bassBins;
+        const midEnd = Math.min(26, len);
+        let midSum = 0;
+        for (let i = midStart; i < midEnd; i++) {
+          midSum += this.freqData[i];
+        }
+        midRaw = midEnd > midStart ? midSum / ((midEnd - midStart) * 255) : 0;
+
+        // Bins 26..68 ≈ 2325..5940Hz (cymbals, sharp square harmonics)
+        const highStart = midEnd;
+        const highEnd = Math.min(68, len);
+        let highSum = 0;
+        for (let i = highStart; i < highEnd; i++) {
+          highSum += this.freqData[i];
+        }
+        highRaw = highEnd > highStart ? highSum / ((highEnd - highStart) * 255) : 0;
+
+        gotSpectrum = bassRaw > 0.004 || midRaw > 0.004 || highRaw > 0.004;
+      } catch {
+        gotSpectrum = false;
+      }
+    }
+
+    if (gotSpectrum) {
+      // Gently compensate for lower volume slider so reactivity stays crisp at quiet listening levels
+      const isMp3 = Boolean(this.audioEl && !this.audioEl.paused);
+      const gainComp = isMp3
+        ? 1 / Math.max(0.28, this.audioEl?.volume ?? 0.9)
+        : 1 / Math.max(0.32, (this.musicVolume / 100) * 1.25);
+      const clampedComp = Math.min(2.6, gainComp);
+
+      const bNorm = Math.min(1, bassRaw * clampedComp);
+      const mNorm = Math.min(1, midRaw * clampedComp * 1.28);
+      const hNorm = Math.min(1, highRaw * clampedComp * 1.7);
+      const fullNorm = bNorm * 0.42 + mNorm * 0.4 + hNorm * 0.18;
+
+      // Adaptive dynamic floor/peak envelopes so heavily compressed 8-bit rock covers still pulse dramatically
+      const bassFloorRate = bNorm < this.neonBassFloor ? lerpRate(0.25) : lerpRate(2.4);
+      const bassPeakRate = bNorm > this.neonBassPeak ? lerpRate(0.08) : lerpRate(1.9);
+      this.neonBassFloor += (bNorm - this.neonBassFloor) * bassFloorRate;
+      this.neonBassPeak += (bNorm - this.neonBassPeak) * bassPeakRate;
+
+      const fullFloorRate = fullNorm < this.neonFullFloor ? lerpRate(0.3) : lerpRate(2.8);
+      const fullPeakRate = fullNorm > this.neonFullPeak ? lerpRate(0.12) : lerpRate(2.2);
+      this.neonFullFloor += (fullNorm - this.neonFullFloor) * fullFloorRate;
+      this.neonFullPeak += (fullNorm - this.neonFullPeak) * fullPeakRate;
+
+      // Fast moving average & positive transient onset (kick/snare punch!)
+      const bassRange = Math.max(0.14, this.neonBassPeak - this.neonBassFloor);
+      const fullRange = Math.max(0.13, this.neonFullPeak - this.neonFullFloor);
+      const bRel = Math.max(0, Math.min(1, (bNorm - this.neonBassFloor) / bassRange));
+      const fRel = Math.max(0, Math.min(1, (fullNorm - this.neonFullFloor) / fullRange));
+
+      const bassFlux = Math.max(0, bNorm - this.neonPrevBass);
+      const fullFlux = Math.max(0, fullNorm - this.neonPrevFull);
+      this.neonPrevBass = bNorm;
+      this.neonPrevFull = fullNorm;
+
+      // Slightly slower baselines for surge ("шквал")
+      this.neonBassAvg += (bNorm - this.neonBassAvg) * lerpRate(1.1);
+      this.neonFullAvg += (fullNorm - this.neonFullAvg) * lerpRate(1.4);
+
+      const bassHit = Math.max(
+        0,
+        Math.min(1, Math.pow(bRel, 1.35) * 0.78 + bassFlux * 4.2 + Math.max(0, bNorm - this.neonBassAvg) * 1.4),
+      );
+      const energyRaw = Math.max(
+        0,
+        Math.min(1, Math.pow(fRel, 1.4) * 0.78 + fullFlux * 3.0 + Math.max(0, fullNorm - this.neonFullAvg) * 1.0),
+      );
+      const surgeRaw = Math.max(
+        0,
+        Math.min(1, (fullNorm - this.neonFullAvg * 0.96) * 2.5 + Math.max(0, fRel - 0.58) * 0.95),
+      );
+
+      // Punchy attack, crisp release so beats visibly flash and settle
+      this.neonBass += (bassHit - this.neonBass) * (bassHit > this.neonBass ? lerpRate(0.022) : lerpRate(0.14));
+      this.neonEnergy += (energyRaw - this.neonEnergy) * (energyRaw > this.neonEnergy ? lerpRate(0.035) : lerpRate(0.18));
+      this.neonSurge += (surgeRaw - this.neonSurge) * (surgeRaw > this.neonSurge ? lerpRate(0.09) : lerpRate(0.32));
+
+      // Separate slow macro loudness tracker for adaptive color mode ("Драйв"):
+      // Ignores individual drum hits so color glides calmly from blue -> orange -> red over phrases/choruses
+      this.neonMacroAvg += (fullNorm - this.neonMacroAvg) * lerpRate(1.25);
+      const macroFloorRate = this.neonMacroAvg < this.neonMacroFloor ? lerpRate(1.6) : lerpRate(12.0);
+      const macroPeakRate = this.neonMacroAvg > this.neonMacroPeak ? lerpRate(1.2) : lerpRate(14.0);
+      this.neonMacroFloor += (this.neonMacroAvg - this.neonMacroFloor) * macroFloorRate;
+      this.neonMacroPeak += (this.neonMacroAvg - this.neonMacroPeak) * macroPeakRate;
+
+      const macroSpan = Math.max(0.18, this.neonMacroPeak - this.neonMacroFloor);
+      const macroRel = Math.max(0, Math.min(1, (this.neonMacroAvg - this.neonMacroFloor) / macroSpan));
+      // Blend sustained relative intensity with gentle absolute energy bias so quiet intros stay blue
+      const targetMood = Math.max(0, Math.min(1, macroRel * 0.72 + Math.max(0, this.neonMacroAvg - 0.25) * 0.65));
+      const moodTau = targetMood > this.neonMood ? 1.4 : 2.6;
+      this.neonMood += (targetMood - this.neonMood) * lerpRate(moodTau);
+    } else {
+      // Punchy fallback beat pulse & calm macro wave when browser blocks spectrum capture
+      const t = performance.now() / 1000;
+      const beat = Math.pow(0.5 + 0.5 * Math.sin(t * Math.PI * 2 * 2.15), 3.6);
+      const offBeat = Math.pow(0.5 + 0.5 * Math.sin(t * Math.PI * 2 * 4.3 + 0.8), 4.0) * 0.45;
+      const wave = 0.5 + 0.5 * Math.sin(t * 0.36); // slow ~17s phrase wave
+      const targetEnergy = Math.min(1, 0.1 + beat * 0.62 + offBeat * 0.32 + wave * 0.2);
+      const targetSurge = Math.max(0, wave - 0.48) * 1.15;
+      const targetMood = Math.max(0, Math.min(1, wave * 0.88));
+      this.neonBass += (Math.min(1, beat + offBeat * 0.5) - this.neonBass) * lerpRate(0.045);
+      this.neonEnergy += (targetEnergy - this.neonEnergy) * lerpRate(0.07);
+      this.neonSurge += (targetSurge - this.neonSurge) * lerpRate(0.18);
+      this.neonMood += (targetMood - this.neonMood) * lerpRate(1.5);
+    }
+
+    return {
+      energy: this.neonEnergy,
+      bass: this.neonBass,
+      surge: this.neonSurge,
+      mood: this.neonMood,
+      active: true,
+    };
+  }
+
   public destroy(): void {
     this.stop();
+    if (this.mediaSource) {
+      try {
+        this.mediaSource.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
+      this.mediaSource = null;
+    }
+    if (this.analyser) {
+      try {
+        this.analyser.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
+      this.analyser = null;
+    }
+    this.freqData = null;
     if (this.audioEl) {
       this.audioEl.pause();
       this.audioEl.removeAttribute('src');
@@ -514,17 +778,32 @@ export class TetrisChiptunePlayer {
   }
 
   private scheduleLoop(): void {
-    if (!this.playing || !this.ctx) return;
+    if (!this.playing || !this.ctx || this.endedFired) return;
     const data = TRACK_DATA[this.trackId];
     const secPerBeat = 60 / data.bpm;
     const horizon = this.ctx.currentTime + 0.25;
+    const maxLoops = this.trackId === 'theme_c' ? 3 : 2;
 
     while (this.nextLeadTime < horizon) {
       const [midi, beats] = data.lead[this.leadIndex];
       const dur = beats * secPerBeat;
       this.scheduleNote(midi, this.nextLeadTime, dur, 'square', 0.55);
       this.nextLeadTime += dur;
-      this.leadIndex = (this.leadIndex + 1) % data.lead.length;
+      this.leadIndex += 1;
+      if (this.leadIndex >= data.lead.length) {
+        this.leadIndex = 0;
+        this.leadLoops += 1;
+        if (this.leadLoops >= maxLoops && !this.endedFired) {
+          this.endedFired = true;
+          const remainingMs = Math.max(0, (this.nextLeadTime - this.ctx.currentTime) * 1000);
+          window.setTimeout(() => {
+            if (this.endedFired && this.playing) {
+              this.onTrackEnded?.();
+            }
+          }, remainingMs);
+          return;
+        }
+      }
     }
 
     while (this.nextBassTime < horizon) {

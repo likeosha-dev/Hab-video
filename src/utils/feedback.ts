@@ -439,6 +439,28 @@ export function triggerFeedback(
   }
 }
 
+export function triggerCustomHaptic(pattern: number | number[]): void {
+  if (!hasUserInteracted || !prefs.hapticsEnabled || prefs.vibrationStrength <= 0) return;
+  if (!isHapticsSupported()) return;
+
+  // Scale relative to the default 60% slider level so relative feel (soft vs medium vs hard) stays clear
+  const scale = Math.max(0.45, Math.min(1.65, prefs.vibrationStrength / 60));
+  const scaled =
+    typeof pattern === 'number'
+      ? Math.max(5, Math.min(120, Math.round(pattern * scale)))
+      : pattern.map((ms, idx) =>
+          idx % 2 === 0
+            ? Math.max(5, Math.min(120, Math.round(ms * scale)))
+            : Math.max(12, Math.min(40, Math.round(ms))),
+        );
+
+  try {
+    navigator.vibrate(scaled);
+  } catch {
+    // Ignore vibrate restrictions
+  }
+}
+
 export function initGlobalInteractionFeedback(): () => void {
   if (typeof document === 'undefined' || globalListenersAttached) {
     return () => {};

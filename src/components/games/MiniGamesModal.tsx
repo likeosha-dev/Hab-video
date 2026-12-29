@@ -331,19 +331,33 @@ export function MiniGamesModal({ isOpen, onClose }: MiniGamesModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 px-3 pt-3 pb-4 sm:px-4 sm:py-6 dark:bg-black/65"
+      className={`fixed inset-0 z-50 flex items-center justify-center bg-black/45 dark:bg-black/65 ${
+        activeGame === 'tetris'
+          ? 'px-1.5 py-1 sm:px-4 sm:py-3'
+          : 'px-3 pt-3 pb-4 sm:px-4 sm:py-6'
+      }`}
       role="dialog"
       aria-modal="true"
       aria-labelledby="minigames-modal-title"
       onClick={onClose}
     >
       <div
-        className="kadr-modal flex max-h-[calc(100dvh-1.5rem)] w-full max-w-2xl flex-col overflow-hidden rounded-xl border shadow-2xl"
+        className={`kadr-modal flex w-full flex-col overflow-hidden rounded-xl border shadow-2xl ${
+          activeGame === 'tetris'
+            ? 'h-[calc(100dvh-0.5rem)] max-h-[calc(100dvh-0.5rem)] max-w-lg sm:h-[min(calc(100dvh-1.5rem),820px)]'
+            : 'max-h-[calc(100dvh-1.5rem)] max-w-2xl'
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="kadr-divider flex items-center justify-between gap-2 border-b px-4 py-3.5 sm:px-6">
-          <div className="flex min-w-0 items-center gap-2.5">
+        <div
+          className={`kadr-divider flex shrink-0 items-center justify-between gap-2 border-b ${
+            activeGame === 'tetris'
+              ? 'px-2.5 py-1.5 sm:px-4 sm:py-2.5'
+              : 'px-4 py-3.5 sm:px-6'
+          }`}
+        >
+          <div className="flex min-w-0 items-center gap-2">
             {activeGame || showRecords ? (
               <button
                 type="button"
@@ -352,9 +366,11 @@ export function MiniGamesModal({ isOpen, onClose }: MiniGamesModalProps) {
                   setShowRecords(false);
                 }}
                 aria-label="Назад к списку игр"
-                className="kadr-control inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs font-semibold"
+                className={`kadr-control inline-flex shrink-0 items-center gap-1 rounded-md border px-2 text-xs font-semibold ${
+                  activeGame === 'tetris' ? 'h-8' : 'h-9 px-2.5 gap-1.5'
+                }`}
               >
-                <ArrowLeft className="h-4 w-4" />
+                <ArrowLeft className="h-3.5 w-3.5" />
                 <span>Игры</span>
               </button>
             ) : (
@@ -407,7 +423,13 @@ export function MiniGamesModal({ isOpen, onClose }: MiniGamesModalProps) {
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
+        <div
+          className={`flex-1 min-h-0 ${
+            activeGame === 'tetris'
+              ? 'flex flex-col overflow-hidden px-2 py-1.5 sm:px-4 sm:py-2.5'
+              : 'overflow-y-auto px-4 py-4 sm:px-6 sm:py-5'
+          }`}
+        >
           {showRecords ? (
             <div className="space-y-4">
               {/* Cloud sync status banner */}
