@@ -44,52 +44,86 @@ export interface SystemNotificationPayload {
  * events in both dev (where vite-plugin-pwa devOptions is disabled) and production
  * (where Workbox sw.js imports /sw-notifications.js).
  */
-export async function ensurePushServiceWorkerRegistration(): Promise<ServiceWorkerRegistration | null> {
-  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return null;
+export function isRunningInCrossOriginIframe(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+export async function ensurePushServiceWorkerRegistration(): Promise<{
+  registration: ServiceWorkerRegistration | null;
+  error?: string;
+}> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+    return { registration: null, error: 'Браузер не поддерживает Service Worker для push-уведомлений.' };
+  }
+
+  const waitForReady = async (fallback: ServiceWorkerRegistration | null, timeoutMs = 5000) => {
+    try {
+      return await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise<ServiceWorkerRegistration | null>((resolve) =>
+          window.setTimeout(() => resolve(fallback), timeoutMs),
+        ),
+      ]);
+    } catch {
+      return fallback;
+    }
+  };
+
   try {
     const existing = await navigator.serviceWorker.getRegistration('/');
     if (existing) {
-      if (existing.active) return existing;
-      try {
-        return await Promise.race([
-          navigator.serviceWorker.ready,
-          new Promise<ServiceWorkerRegistration>((resolve) =>
-            window.setTimeout(() => resolve(existing), 3500),
-          ),
-        ]);
-      } catch {
-        return existing;
-      }
+      if (existing.active) return { registration: existing };
+      const ready = await waitForReady(existing, 4500);
+      return ready
+        ? { registration: ready }
+        : { registration: null, error: 'Фоновый сервис уведомлений ещё не активирован.' };
     }
 
     // In production, Workbox registers /sw.js (which imports /sw-notifications.js).
-    // Wait briefly for /sw.js instead of registering /sw-notifications.js over scope '/'.
+    // If it hasn't registered yet, explicitly register /sw.js and fall back to /sw-notifications.js.
     if (import.meta.env.PROD) {
+      let prodReg: ServiceWorkerRegistration | null = null;
       try {
-        return await Promise.race([
-          navigator.serviceWorker.ready,
-          new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 4000)),
-        ]);
+        prodReg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
       } catch {
-        return null;
+        try {
+          prodReg = await navigator.serviceWorker.register('/sw-notifications.js', { scope: '/' });
+        } catch (fallbackErr) {
+          const msg = fallbackErr instanceof Error ? fallbackErr.message : '';
+          return {
+            registration: null,
+            error: isRunningInCrossOriginIframe()
+              ? 'Откройте приложение в отдельной вкладке Chrome (не внутри окна предпросмотра), чтобы подключить push-уведомления.'
+              : `Не удалось запустить сервис уведомлений${msg ? ` (${msg})` : ''}.`,
+          };
+        }
       }
+      const ready = await waitForReady(prodReg, 5500);
+      return ready
+        ? { registration: ready }
+        : { registration: null, error: 'Не удалось активировать Service Worker. Перезагрузите страницу.' };
     }
 
     const registered = await navigator.serviceWorker.register('/sw-notifications.js', {
       scope: '/',
     });
-    try {
-      return await Promise.race([
-        navigator.serviceWorker.ready,
-        new Promise<ServiceWorkerRegistration>((resolve) =>
-          window.setTimeout(() => resolve(registered), 3500),
-        ),
-      ]);
-    } catch {
-      return registered;
-    }
-  } catch {
-    return null;
+    const ready = await waitForReady(registered, 5000);
+    return ready
+      ? { registration: ready }
+      : { registration: null, error: 'Не удалось активировать сервис уведомлений.' };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    return {
+      registration: null,
+      error: isRunningInCrossOriginIframe()
+        ? 'Откройте приложение в отдельной вкладке Chrome (не внутри окна предпросмотра), чтобы подключить push-уведомления.'
+        : `Ошибка регистрации Service Worker${msg ? `: ${msg}` : '.'}`,
+    };
   }
 }
 
@@ -296,16 +330,45 @@ export interface SubscribeWebPushResult {
   persistent: boolean;
 }
 
-export async function subscribeDeviceToWebPush(): Promise<SubscribeWebPushResult | null> {
-  if (!isWebPushSupported()) return null;
-  if (Notification.permission !== 'granted') return null;
+export type SubscribeWebPushDetailedResult =
+  | { ok: true; subscription: SerializedPushSubscription; publicKey: string; persistent: boolean }
+  | { ok: false; error: string };
 
-  const [vapidInfo, reg] = await Promise.all([
+export async function subscribeDeviceToWebPushDetailed(): Promise<SubscribeWebPushDetailedResult> {
+  if (!isWebPushSupported()) {
+    return {
+      ok: false,
+      error: isRunningInCrossOriginIframe()
+        ? 'Push-уведомления недоступны в окне предпросмотра. Откройте сайт в отдельной вкладке Chrome.'
+        : 'Этот браузер не поддерживает фоновые Web Push уведомления.',
+    };
+  }
+  if (Notification.permission !== 'granted') {
+    return {
+      ok: false,
+      error: 'Сначала разрешите уведомления в браузере.',
+    };
+  }
+
+  const [vapidInfo, swResult] = await Promise.all([
     fetchServerVapidPublicKey(),
     ensurePushServiceWorkerRegistration(),
   ]);
-  if (!vapidInfo || !reg) return null;
 
+  if (!swResult.registration) {
+    return {
+      ok: false,
+      error: swResult.error || 'Не удалось запустить Service Worker для push-уведомлений.',
+    };
+  }
+  if (!vapidInfo) {
+    return {
+      ok: false,
+      error: 'Сервер push-уведомлений не отвечает (/api/push/public-key). Проверьте соединение или обновите страницу.',
+    };
+  }
+
+  const reg = swResult.registration;
   try {
     let existing = await reg.pushManager.getSubscription();
     if (existing && !subscriptionMatchesServerKey(existing, vapidInfo.publicKey)) {
@@ -321,16 +384,51 @@ export async function subscribeDeviceToWebPush(): Promise<SubscribeWebPushResult
       }));
 
     const serialized = serializeSubscription(activeSub);
-    if (!serialized) return null;
+    if (!serialized) {
+      return {
+        ok: false,
+        error: 'Браузер вернул некорректную подписку Web Push.',
+      };
+    }
 
     return {
+      ok: true,
       subscription: serialized,
       publicKey: vapidInfo.publicKey,
       persistent: vapidInfo.persistent,
     };
-  } catch {
-    return null;
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : '';
+    const rawName = err instanceof Error ? err.name : '';
+    if (rawName === 'AbortError' || rawMsg.toLowerCase().includes('push service error')) {
+      return {
+        ok: false,
+        error: isRunningInCrossOriginIframe()
+          ? 'Push-сервис заблокирован в окне предпросмотра. Откройте приложение в отдельной вкладке Chrome.'
+          : 'Браузер не смог связаться с push-сервисом Google (FCM). На телефонах Redmi проверьте интернет/VPN и откройте сайт в Google Chrome.',
+      };
+    }
+    if (rawName === 'NotAllowedError') {
+      return {
+        ok: false,
+        error: 'Доступ к push-уведомлениям запрещён настройками браузера или системы.',
+      };
+    }
+    return {
+      ok: false,
+      error: `Не удалось подключить Web Push${rawName ? ` (${rawName})` : ''}. Попробуйте открыть сайт в Google Chrome.`,
+    };
   }
+}
+
+export async function subscribeDeviceToWebPush(): Promise<SubscribeWebPushResult | null> {
+  const res = await subscribeDeviceToWebPushDetailed();
+  if (!res.ok) return null;
+  return {
+    subscription: res.subscription,
+    publicKey: res.publicKey,
+    persistent: res.persistent,
+  };
 }
 
 async function getBearerAuthHeaders(): Promise<Record<string, string> | null> {

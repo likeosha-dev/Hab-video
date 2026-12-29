@@ -134,13 +134,17 @@ export function MinesweeperGame({
   );
   const longPressTimerRef = useRef<number | null>(null);
   const longPressTriggeredRef = useRef(false);
+  const elapsedSecRef = useRef(0);
+  const savedThisWinRef = useRef(false);
 
   const resetBoard = useCallback((nextDiff: MinesweeperDifficulty) => {
     const nextCfg = DIFF_CONFIG[nextDiff];
     setBoard(createEmptyGrid(nextCfg.rows, nextCfg.cols));
     setMinesPlanted(false);
     setElapsedSec(0);
+    elapsedSecRef.current = 0;
     setSavedThisWin(false);
+    savedThisWinRef.current = false;
     setActiveChordCenter(null);
     setPhase('TITLE_MENU');
   }, []);
@@ -153,7 +157,11 @@ export function MinesweeperGame({
   useEffect(() => {
     if (phase !== 'PLAYING') return;
     const id = window.setInterval(() => {
-      setElapsedSec((prev) => Math.min(999, prev + 1));
+      setElapsedSec((prev) => {
+        const next = Math.min(999, prev + 1);
+        elapsedSecRef.current = next;
+        return next;
+      });
     }, 1000);
     return () => window.clearInterval(id);
   }, [phase]);
@@ -261,7 +269,19 @@ export function MinesweeperGame({
       } else if (checkWin(working)) {
         playGameSfx('win');
         setPhase('WON');
-        onStatsUpdated(recordMinesweeperWin(difficulty, Math.max(1, elapsedSec)));
+        const finalSec = Math.max(1, elapsedSecRef.current);
+        const prevBest = bestTimes[difficulty];
+        onStatsUpdated(recordMinesweeperWin(difficulty, finalSec));
+        if ((prevBest === undefined || finalSec < prevBest) && !savedThisWinRef.current) {
+          savedThisWinRef.current = true;
+          setSavedThisWin(true);
+          void onSaveRecord?.({
+            gameId: 'minesweeper',
+            score: finalSec,
+            difficulty,
+            elapsedSec: finalSec,
+          });
+        }
       } else {
         playGameSfx('reveal');
       }
@@ -286,7 +306,19 @@ export function MinesweeperGame({
     } else if (checkWin(next)) {
       playGameSfx('win');
       setPhase('WON');
-      onStatsUpdated(recordMinesweeperWin(difficulty, Math.max(1, elapsedSec)));
+      const finalSec = Math.max(1, elapsedSecRef.current);
+      const prevBest = bestTimes[difficulty];
+      onStatsUpdated(recordMinesweeperWin(difficulty, finalSec));
+      if ((prevBest === undefined || finalSec < prevBest) && !savedThisWinRef.current) {
+        savedThisWinRef.current = true;
+        setSavedThisWin(true);
+        void onSaveRecord?.({
+          gameId: 'minesweeper',
+          score: finalSec,
+          difficulty,
+          elapsedSec: finalSec,
+        });
+      }
     } else {
       playGameSfx('reveal');
     }
@@ -404,12 +436,14 @@ export function MinesweeperGame({
               <button
                 type="button"
                 onClick={() => {
-                  if (savedThisWin) return;
+                  if (savedThisWinRef.current) return;
+                  savedThisWinRef.current = true;
+                  const finalSec = Math.max(1, elapsedSecRef.current || elapsedSec);
                   void onSaveRecord({
                     gameId: 'minesweeper',
-                    score: elapsedSec,
+                    score: finalSec,
                     difficulty,
-                    elapsedSec: Math.max(1, elapsedSec),
+                    elapsedSec: finalSec,
                   });
                   setSavedThisWin(true);
                   playGameSfx('score');

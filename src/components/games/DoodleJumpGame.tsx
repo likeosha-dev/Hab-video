@@ -107,6 +107,18 @@ export function DoodleJumpGame({ bestScore, onStatsUpdated, onSaveRecord }: Dood
   const phaseRef = useRef<GamePhase>('TITLE_MENU');
   const bestRef = useRef<number>(bestScore);
   bestRef.current = localBest;
+  const savedThisRunRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    setLocalBest((prev) => {
+      const next = Math.max(prev, bestScore);
+      bestRef.current = next;
+      if (bestSpanRef.current) {
+        bestSpanRef.current.textContent = String(Math.max(next, worldRef.current.score));
+      }
+      return next;
+    });
+  }, [bestScore]);
 
   const isDarkRef = useRef<boolean>(
     typeof document !== 'undefined' && document.documentElement.classList.contains('dark'),
@@ -384,6 +396,7 @@ export function DoodleJumpGame({ bestScore, onStatsUpdated, onSaveRecord }: Dood
 
   const startGame = useCallback(() => {
     initWorld();
+    savedThisRunRef.current = false;
     setSavedThisRun(false);
     playGameSfx('bounce');
     setSyncedPhase('PLAYING');
@@ -391,15 +404,17 @@ export function DoodleJumpGame({ bestScore, onStatsUpdated, onSaveRecord }: Dood
 
   const handleSaveCurrent = useCallback(() => {
     const val = worldRef.current.score;
-    if (val <= 0 || savedThisRun) return;
+    if (val <= 0 || savedThisRunRef.current) return;
+    savedThisRunRef.current = true;
     const nextStats = updateDoodleBest(val);
     setLocalBest(nextStats.doodleBest);
+    bestRef.current = nextStats.doodleBest;
     syncHudDom(val);
     onStatsUpdated(nextStats);
     void onSaveRecord?.({ gameId: 'doodle', score: val });
     setSavedThisRun(true);
     playGameSfx('score');
-  }, [onSaveRecord, onStatsUpdated, savedThisRun, syncHudDom]);
+  }, [onSaveRecord, onStatsUpdated, syncHudDom]);
 
   const togglePause = useCallback(() => {
     if (phaseRef.current === 'PLAYING') {
@@ -466,11 +481,18 @@ export function DoodleJumpGame({ bestScore, onStatsUpdated, onSaveRecord }: Dood
       if (phaseRef.current === 'GAME_OVER') return;
       playGameSfx('gameover');
       const finalVal = worldRef.current.score;
+      const prevBest = bestRef.current;
       setFinalScore(finalVal);
       const nextStats = updateDoodleBest(finalVal);
       setLocalBest(nextStats.doodleBest);
+      bestRef.current = nextStats.doodleBest;
       syncHudDom(finalVal);
       onStatsUpdated(nextStats);
+      if (finalVal > 0 && finalVal > prevBest && !savedThisRunRef.current) {
+        savedThisRunRef.current = true;
+        setSavedThisRun(true);
+        void onSaveRecord?.({ gameId: 'doodle', score: finalVal });
+      }
       setSyncedPhase('GAME_OVER');
     };
 

@@ -113,6 +113,7 @@ export function FlappyGame({ bestScore, onStatsUpdated, onSaveRecord }: FlappyGa
   const phaseRef = useRef<GamePhase>('TITLE_MENU');
   const bestRef = useRef(bestScore);
   bestRef.current = localBest;
+  const savedThisRunRef = useRef(false);
 
   const stateRef = useRef<{
     birdY: number;
@@ -142,10 +143,6 @@ export function FlappyGame({ bestScore, onStatsUpdated, onSaveRecord }: FlappyGa
     lastGapY: PLAY_H * 0.48,
   });
 
-  useEffect(() => {
-    setLocalBest((prev) => Math.max(prev, bestScore));
-  }, [bestScore]);
-
   const syncHudDom = useCallback((curScore: number) => {
     if (scoreSpanRef.current) {
       scoreSpanRef.current.textContent = String(curScore);
@@ -154,6 +151,17 @@ export function FlappyGame({ bestScore, onStatsUpdated, onSaveRecord }: FlappyGa
       bestSpanRef.current.textContent = String(Math.max(bestRef.current, curScore));
     }
   }, []);
+
+  useEffect(() => {
+    setLocalBest((prev) => {
+      const next = Math.max(prev, bestScore);
+      bestRef.current = next;
+      if (bestSpanRef.current) {
+        bestSpanRef.current.textContent = String(Math.max(next, stateRef.current.score));
+      }
+      return next;
+    });
+  }, [bestScore]);
 
   const setSyncedPhase = useCallback((next: GamePhase) => {
     phaseRef.current = next;
@@ -172,19 +180,23 @@ export function FlappyGame({ bestScore, onStatsUpdated, onSaveRecord }: FlappyGa
     stateRef.current.lastGapY = PLAY_H * 0.48;
     setScore(0);
     syncHudDom(0);
+    savedThisRunRef.current = false;
     setSavedThisRun(false);
   }, [syncHudDom]);
 
   const handleSaveCurrent = useCallback(() => {
     const val = stateRef.current.score;
-    if (val <= 0 || savedThisRun) return;
+    if (val <= 0 || savedThisRunRef.current) return;
+    savedThisRunRef.current = true;
     const nextStats = updateFlappyBest(val);
     setLocalBest(nextStats.flappyBest);
+    bestRef.current = nextStats.flappyBest;
+    syncHudDom(val);
     onStatsUpdated(nextStats);
     void onSaveRecord?.({ gameId: 'flappy', score: val });
     setSavedThisRun(true);
     playGameSfx('score');
-  }, [onSaveRecord, onStatsUpdated, savedThisRun]);
+  }, [onSaveRecord, onStatsUpdated, syncHudDom]);
 
   const spawnPipe = useCallback((xPos: number) => {
     const s = stateRef.current;
@@ -207,13 +219,20 @@ export function FlappyGame({ bestScore, onStatsUpdated, onSaveRecord }: FlappyGa
     stateRef.current.flashAlpha = 0.55;
     playGameSfx('gameover');
     const finalScore = stateRef.current.score;
+    const prevBest = bestRef.current;
     setScore(finalScore);
     const nextStats = updateFlappyBest(finalScore);
     setLocalBest(nextStats.flappyBest);
+    bestRef.current = nextStats.flappyBest;
     syncHudDom(finalScore);
     onStatsUpdated(nextStats);
+    if (finalScore > 0 && finalScore > prevBest && !savedThisRunRef.current) {
+      savedThisRunRef.current = true;
+      setSavedThisRun(true);
+      void onSaveRecord?.({ gameId: 'flappy', score: finalScore });
+    }
     setSyncedPhase('GAME_OVER');
-  }, [onStatsUpdated, setSyncedPhase, syncHudDom]);
+  }, [onSaveRecord, onStatsUpdated, setSyncedPhase, syncHudDom]);
 
   const flap = useCallback(() => {
     const cur = phaseRef.current;

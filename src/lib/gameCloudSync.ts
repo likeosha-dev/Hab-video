@@ -29,7 +29,7 @@ import { db, handleFirestoreError, OperationType } from './firebase';
 const ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
 const MAX_NOTE_LEN = 80;
 const MAX_DATE_ISO = 40;
-const MAX_RECORDS_SYNC = 50;
+const MAX_RECORDS_SYNC = 100;
 
 function isValidDocId(id: string): boolean {
   return ID_PATTERN.test(id);
@@ -93,23 +93,26 @@ function parseCloudSummary(data: Record<string, unknown> | undefined): MiniGameS
 export async function pushMiniGameStatsToCloud(
   uid: string,
   stats: MiniGameStats,
-): Promise<void> {
-  if (!isValidDocId(uid)) return;
+): Promise<MiniGameStats> {
+  const cleanLocal = sanitizeMiniGameStats(stats);
+  if (!isValidDocId(uid)) return cleanLocal;
   const path = `users/${uid}/gameStats/summary`;
   const ref = doc(db, 'users', uid, 'gameStats', 'summary');
-  const fields = buildSummaryFields(stats);
+  const fields = buildSummaryFields(cleanLocal);
 
   try {
     const snap = await getDoc(ref);
     if (!snap.exists()) {
       await setDoc(ref, { ownerId: uid, ...fields });
+      return cleanLocal;
     } else {
       const cloudStats = parseCloudSummary(snap.data() as Record<string, unknown>);
-      const merged = mergeMiniGameStats(sanitizeMiniGameStats(stats), cloudStats);
+      const merged = mergeMiniGameStats(cleanLocal, cloudStats);
       if (!areMiniGameStatsEqual(merged, cloudStats)) {
         await updateDoc(ref, buildSummaryFields(merged));
       }
       saveMiniGameStats(merged);
+      return merged;
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -241,17 +244,36 @@ export async function syncSavedGameRecordsWithCloud(
       cloudMap.set(d.id, entry);
     }
 
-    // Upload any unsynced local entries created offline
+    // Never wipe local records if Firestore returned an empty offline cache snapshot
+    if (snap.empty && snap.metadata.fromCache && localRecords.length > 0) {
+      return localRecords;
+    }
+
+    // Keep all unsynced local entries created offline and upload in batches of up to 20
     const unsyncedLocal = localRecords.filter(
       (r) => !r.synced && isValidDocId(r.id) && !cloudMap.has(r.id),
     );
     if (unsyncedLocal.length > 0) {
-      const batch = writeBatch(db);
-      for (const rec of unsyncedLocal.slice(0, 20)) {
-        batch.set(doc(db, 'users', uid, 'gameRecords', rec.id), buildRecordPayload(uid, rec));
-        cloudMap.set(rec.id, { ...rec, synced: true });
+      for (let i = 0; i < unsyncedLocal.length; i += 20) {
+        const chunk = unsyncedLocal.slice(i, i + 20);
+        const batch = writeBatch(db);
+        for (const rec of chunk) {
+          batch.set(doc(db, 'users', uid, 'gameRecords', rec.id), buildRecordPayload(uid, rec));
+        }
+        await batch.commit();
+        for (const rec of chunk) {
+          cloudMap.set(rec.id, { ...rec, synced: true });
+        }
       }
-      await batch.commit();
+    }
+
+    // If the cloud query hit the cap, retain any synced local entries missing from the partial page
+    if (snap.docs.length >= MAX_RECORDS_SYNC) {
+      for (const local of localRecords) {
+        if (!cloudMap.has(local.id)) {
+          cloudMap.set(local.id, local);
+        }
+      }
     }
 
     const merged = Array.from(cloudMap.values())

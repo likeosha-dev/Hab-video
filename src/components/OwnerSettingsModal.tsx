@@ -93,7 +93,15 @@ export function OwnerSettingsModal({
   tutorialTotalSteps = 10,
   onStartTutorial,
 }: OwnerSettingsModalProps) {
-  const { user, signingIn, authError, signInWithGoogle, signOutUser } = useFirebase();
+  const {
+    user,
+    signingIn,
+    authError,
+    isWebViewBrowser,
+    signInWithGoogle,
+    signInWithGoogleRedirect,
+    signOutUser,
+  } = useFirebase();
   const [networks, setNetworks] = useState<SocialNetwork[]>(settings.socialNetworks);
   const [customName, setCustomName] = useState('');
   const [customShort, setCustomShort] = useState('');
@@ -367,15 +375,30 @@ export function OwnerSettingsModal({
                       <p className="kadr-muted-text text-xs leading-relaxed text-[#64748B] dark:text-slate-400">
                         Войдите через Google, чтобы синхронизировать очередь видео, подписи и даты между телефоном и компьютером. Сами видеофайлы остаются в памяти устройства.
                       </p>
-                      <button
-                        type="button"
-                        disabled={signingIn}
-                        onClick={() => void signInWithGoogle()}
-                        className="kadr-btn-primary inline-flex h-9 items-center gap-1.5 rounded-md px-3.5 text-xs font-semibold transition-colors disabled:opacity-60"
-                      >
-                        <LogIn className="h-3.5 w-3.5" />
-                        {signingIn ? 'Входим...' : 'Войти через Google'}
-                      </button>
+                      {isWebViewBrowser && (
+                        <p className="rounded-md border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-[11px] leading-snug text-[#92400E] dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200">
+                          Похоже, сайт открыт во встроенном браузере (Telegram/VK/WebView), где Google блокирует вход. Нажмите меню «⋮» → «Открыть в Chrome».
+                        </p>
+                      )}
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={signingIn}
+                          onClick={() => void signInWithGoogle()}
+                          className="kadr-btn-primary inline-flex h-9 items-center gap-1.5 rounded-md px-3.5 text-xs font-semibold transition-colors disabled:opacity-60"
+                        >
+                          <LogIn className="h-3.5 w-3.5" />
+                          {signingIn ? 'Входим...' : 'Войти через Google'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={signingIn}
+                          onClick={() => void signInWithGoogleRedirect()}
+                          className="kadr-control inline-flex h-9 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors disabled:opacity-60"
+                        >
+                          Вход через страницу (для телефонов)
+                        </button>
+                      </div>
                     </div>
                   )}
                   {authError && (

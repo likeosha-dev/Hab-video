@@ -6,6 +6,7 @@ interface NotificationPermissionModalProps {
   permission: BrowserNotificationPermission;
   requestingPermission: boolean;
   pushActive: boolean;
+  pushError?: string | null;
   testingPush: boolean;
   isSignedIn: boolean;
   onAllow: () => void;
@@ -19,6 +20,7 @@ export function NotificationPermissionModal({
   permission,
   requestingPermission,
   pushActive,
+  pushError,
   testingPush,
   isSignedIn,
   onAllow,
@@ -140,6 +142,11 @@ export function NotificationPermissionModal({
                   ? 'Разрешение получено, и устройство подписано на фоновые push-уведомления. Вы будете получать оповещения, даже если приложение закрыто.'
                   : 'Разрешение в браузере уже выдано. Нажмите кнопку ниже, чтобы подключить или обновить фоновую подписку устройства.'}
               </p>
+              {!pushActive && pushError && (
+                <p className="rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 text-xs leading-relaxed text-[#991B1B] dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200">
+                  {pushError}
+                </p>
+              )}
               {!isSignedIn && (
                 <p className="rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-2.5 text-xs leading-relaxed text-[#92400E] dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200">
                   Войдите через Google-аккаунт в настройках или в шапке приложения, чтобы привязать уведомления к вашим группам.

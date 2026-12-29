@@ -242,14 +242,19 @@ export function MiniGamesModal({ isOpen, onClose }: MiniGamesModalProps) {
     setSyncingCloud(true);
     setSyncError(null);
     try {
-      const [mergedStats, mergedRecords] = await Promise.all([
+      const [statsRes, recordsRes] = await Promise.allSettled([
         syncMiniGameStatsWithCloud(user.uid, loadMiniGameStats()),
         syncSavedGameRecordsWithCloud(user.uid, loadSavedGameRecords()),
       ]);
-      setStats(mergedStats);
-      setSavedRecords(mergedRecords);
-    } catch {
-      setSyncError('Не удалось синхронизировать рекорды с облаком. Изменения сохранены локально.');
+      if (statsRes.status === 'fulfilled') {
+        setStats(statsRes.value);
+      }
+      if (recordsRes.status === 'fulfilled') {
+        setSavedRecords(recordsRes.value);
+      }
+      if (statsRes.status === 'rejected' || recordsRes.status === 'rejected') {
+        setSyncError('Не удалось синхронизировать часть рекордов с облаком. Изменения сохранены локально.');
+      }
     } finally {
       setSyncingCloud(false);
     }
@@ -268,9 +273,13 @@ export function MiniGamesModal({ isOpen, onClose }: MiniGamesModalProps) {
     (next: MiniGameStats) => {
       setStats(next);
       if (user && profileReady) {
-        void pushMiniGameStatsToCloud(user.uid, next).catch(() => {
-          setSyncError('Рекорд сохранён локально; облако обновится при подключении.');
-        });
+        void pushMiniGameStatsToCloud(user.uid, next)
+          .then((merged) => {
+            setStats(merged);
+          })
+          .catch(() => {
+            setSyncError('Рекорд сохранён локально; облако обновится при подключении.');
+          });
       }
     },
     [profileReady, user],
@@ -286,9 +295,11 @@ export function MiniGamesModal({ isOpen, onClose }: MiniGamesModalProps) {
       if (user && profileReady) {
         try {
           await saveGameRecordToCloud(user.uid, entry);
-          const marked = afterLocal.map((r) => (r.id === entry.id ? { ...r, synced: true } : r));
-          saveSavedGameRecords(marked);
-          setSavedRecords(marked);
+          const latest = loadSavedGameRecords().map((r) =>
+            r.id === entry.id ? { ...r, synced: true } : r,
+          );
+          saveSavedGameRecords(latest);
+          setSavedRecords(latest);
         } catch {
           setSyncError('Запись сохранена локально; синхронизация с облаком не удалась.');
         }

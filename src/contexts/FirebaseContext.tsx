@@ -30,11 +30,32 @@ interface FirebaseContextValue {
   profileReady: boolean;
   authError: string | null;
   signingIn: boolean;
+  isWebViewBrowser: boolean;
+  isEmbeddedIframe: boolean;
   signInWithGoogle: () => Promise<void>;
+  signInWithGoogleRedirect: () => Promise<void>;
   signOutUser: () => Promise<void>;
 }
 
 const FirebaseContext = createContext<FirebaseContextValue | null>(null);
+
+function detectEmbeddedWebView(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  // Detect Android WebView / common in-app browsers that break Google OAuth popups
+  return /; wv\)|\bWebView\b|Telegram|Instagram|FBAN|FBAV|TikTok|BytedanceWebview|VKAndroidApp/i.test(
+    ua,
+  );
+}
+
+function detectIframe(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
 
 function formatAuthErrorMessage(err: unknown): string {
   const code = (err as { code?: string })?.code;
@@ -47,13 +68,22 @@ function formatAuthErrorMessage(err: unknown): string {
     return 'Нет соединения с сервером входа Google. Проверьте интернет или VPN.';
   }
   if (code === 'auth/popup-blocked') {
-    return 'Браузер заблокировал окно входа. Разрешите всплывающие окна и попробуйте снова.';
+    return 'Браузер заблокировал окно входа. Разрешите всплывающие окна или используйте кнопку «Войти через страницу Google».';
+  }
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return 'Окно входа закрылось до завершения. На телефонах Redmi/Xiaomi нажмите «Войти через страницу Google» или откройте сайт в браузере Chrome.';
+  }
+  if (code === 'auth/web-storage-unsupported') {
+    return 'Браузер ограничивает хранение данных входа (cookies/storage). Отключите режим инкогнито или откройте сайт в Google Chrome.';
+  }
+  if (code === 'auth/internal-error') {
+    return 'Ошибка окна входа Google. На телефоне попробуйте кнопку «Войти через страницу Google» или откройте сайт в Chrome.';
   }
   if (code === 'auth/operation-not-allowed') {
     return 'Вход через Google выключен в настройках Firebase Authentication.';
   }
   if (code) {
-    return `Не удалось войти через Google (${code}). Попробуйте ещё раз.`;
+    return `Не удалось войти через Google (${code}). Попробуйте «Войти через страницу Google» или браузер Chrome.`;
   }
   return 'Не удалось войти через Google. Попробуйте ещё раз.';
 }
@@ -64,6 +94,8 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
   const [profileReady, setProfileReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
+  const isWebViewBrowser = useMemo(() => detectEmbeddedWebView(), []);
+  const isEmbeddedIframe = useMemo(() => detectIframe(), []);
 
   useEffect(() => {
     let active = true;
@@ -141,16 +173,36 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  const signInWithGoogleRedirect = async () => {
+    setAuthError(null);
+    if (isWebViewBrowser) {
+      setAuthError(
+        'Google блокирует вход внутри встроенного браузера (Telegram/VK/WebView). Нажмите «⋮» → «Открыть в Chrome».',
+      );
+      return;
+    }
+    setSigningIn(true);
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch (redirectErr) {
+      setAuthError(formatAuthErrorMessage(redirectErr));
+      setSigningIn(false);
+    }
+  };
+
   const signInWithGoogle = async () => {
     setAuthError(null);
+    if (isWebViewBrowser) {
+      setAuthError(
+        'Google блокирует вход внутри встроенного браузера (Telegram/VK/WebView). Нажмите «⋮» → «Открыть в Chrome».',
+      );
+      return;
+    }
     setSigningIn(true);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
       const code = (err as { code?: string })?.code;
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        return;
-      }
       if (
         code === 'auth/popup-blocked' ||
         code === 'auth/operation-not-supported-in-this-environment'
@@ -191,10 +243,13 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
       profileReady,
       authError,
       signingIn,
+      isWebViewBrowser,
+      isEmbeddedIframe,
       signInWithGoogle,
+      signInWithGoogleRedirect,
       signOutUser,
     }),
-    [user, authReady, profileReady, authError, signingIn],
+    [user, authReady, profileReady, authError, signingIn, isWebViewBrowser, isEmbeddedIframe],
   );
 
   return <FirebaseContext.Provider value={value}>{children}</FirebaseContext.Provider>;

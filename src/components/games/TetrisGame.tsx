@@ -211,8 +211,16 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
     particles: [],
   });
 
+  const savedThisRunRef = useRef(false);
+  const localBestRef = useRef(bestScore);
+  localBestRef.current = localBest;
+
   useEffect(() => {
-    setLocalBest((prev) => Math.max(prev, bestScore));
+    setLocalBest((prev) => {
+      const next = Math.max(prev, bestScore);
+      localBestRef.current = next;
+      return next;
+    });
     setLocalBestLines((prev) => Math.max(prev, bestLines));
   }, [bestScore, bestLines]);
 
@@ -330,12 +338,19 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
     musicRef.current?.stop();
     playGameSfx('gameover');
     const g = gameRef.current;
+    const prevBest = localBestRef.current;
     const nextStats = updateTetrisBest(g.score, g.lines);
     setLocalBest(nextStats.tetrisBest);
+    localBestRef.current = nextStats.tetrisBest;
     setLocalBestLines(nextStats.tetrisBestLines);
     onStatsUpdated(nextStats);
+    if (g.score > 0 && g.score > prevBest && !savedThisRunRef.current) {
+      savedThisRunRef.current = true;
+      setSavedThisRun(true);
+      void onSaveRecord?.({ gameId: 'tetris', score: g.score, lines: g.lines });
+    }
     setSyncedPhase('GAME_OVER');
-  }, [onStatsUpdated, setSyncedPhase]);
+  }, [onSaveRecord, onStatsUpdated, setSyncedPhase]);
 
   const lockPiece = useCallback(() => {
     const g = gameRef.current;
@@ -505,6 +520,7 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
     setScore(0);
     setLines(0);
     setLevel(1);
+    savedThisRunRef.current = false;
     setSavedThisRun(false);
     spawnNextPiece();
     setSyncedPhase('PLAYING');
@@ -515,7 +531,8 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
 
   const handleSaveCurrent = useCallback(() => {
     const g = gameRef.current;
-    if (g.score <= 0 || savedThisRun) return;
+    if (g.score <= 0 || savedThisRunRef.current) return;
+    savedThisRunRef.current = true;
     const nextStats = updateTetrisBest(g.score, g.lines);
     setLocalBest(nextStats.tetrisBest);
     setLocalBestLines(nextStats.tetrisBestLines);
@@ -523,7 +540,7 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
     void onSaveRecord?.({ gameId: 'tetris', score: g.score, lines: g.lines });
     setSavedThisRun(true);
     playGameSfx('score');
-  }, [onSaveRecord, onStatsUpdated, savedThisRun]);
+  }, [onSaveRecord, onStatsUpdated]);
 
   const togglePause = useCallback(() => {
     if (phaseRef.current === 'PLAYING') setSyncedPhase('PAUSED');

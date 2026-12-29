@@ -149,7 +149,7 @@ import {
   saveSeenNotificationIds,
   sendTestWebPush,
   showSystemNotification,
-  subscribeDeviceToWebPush,
+  subscribeDeviceToWebPushDetailed,
   type BrowserNotificationPermission,
   type SerializedPushSubscription,
 } from './utils/notifications';
@@ -501,9 +501,19 @@ function applyAppearanceToDocument(
 }
 
 export default function App() {
-  const { user, authReady, profileReady, signingIn, authError, signInWithGoogle } = useFirebase();
+  const {
+    user,
+    authReady,
+    profileReady,
+    signingIn,
+    authError,
+    isWebViewBrowser,
+    signInWithGoogle,
+    signInWithGoogleRedirect,
+  } = useFirebase();
   const [localVideos, setLocalVideos] = useState<VideoItem[]>(() => loadVideos());
   const [cloudVideos, setCloudVideos] = useState<VideoItem[]>([]);
+  const [pendingCloudVideoIds, setPendingCloudVideoIds] = useState<Set<string>>(() => new Set());
   const [localHistory, setLocalHistory] = useState<PublishedHistoryItem[]>(() =>
     loadPublishedHistory(),
   );
@@ -579,6 +589,7 @@ export default function App() {
     useState<BrowserNotificationPermission>(() => getNotificationPermissionState());
   const [requestingNotifPerm, setRequestingNotifPerm] = useState(false);
   const [pushActive, setPushActive] = useState(false);
+  const [pushError, setPushError] = useState<string | null>(null);
   const [pushPersistent, setPushPersistent] = useState(true);
   const [testingPush, setTestingPush] = useState(false);
   const currentPushSubRef = useRef<SerializedPushSubscription | null>(null);
@@ -742,7 +753,26 @@ export default function App() {
 
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
 
-  // Merge local thumbnail previews into cloud records so we don't store base64 blobs in Firestore
+  // Drop IDs from pendingCloudVideoIds once Firestore snapshot confirms them
+  useEffect(() => {
+    if (pendingCloudVideoIds.size === 0 || cloudVideos.length === 0) return;
+    const cloudIds = new Set(cloudVideos.map((cv) => cv.id));
+    setPendingCloudVideoIds((prev) => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (cloudIds.has(id)) {
+          changed = true;
+        } else {
+          next.add(id);
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [cloudVideos, pendingCloudVideoIds.size]);
+
+  // Merge local thumbnail previews and any newly added pending videos into cloud records
+  // so an uploaded video never disappears while Firestore sync finishes or retries.
   const personalVideos = useMemo(() => {
     if (!isCloudActive) return localVideos;
     if (!cloudSynced && cloudVideos.length === 0) return localVideos;
@@ -750,11 +780,24 @@ export default function App() {
     for (const lv of localVideos) {
       if (lv.thumbnailDataUrl) thumbMap.set(lv.id, lv.thumbnailDataUrl);
     }
-    return cloudVideos.map((cv) => ({
-      ...cv,
-      thumbnailDataUrl: thumbMap.get(cv.id) ?? cv.thumbnailDataUrl,
-    }));
-  }, [isCloudActive, cloudSynced, localVideos, cloudVideos]);
+    const cloudIdSet = new Set<string>();
+    const merged = cloudVideos.map((cv) => {
+      cloudIdSet.add(cv.id);
+      return {
+        ...cv,
+        thumbnailDataUrl: thumbMap.get(cv.id) ?? cv.thumbnailDataUrl,
+      };
+    });
+    if (pendingCloudVideoIds.size > 0) {
+      const pendingLocal = localVideos.filter(
+        (lv) => pendingCloudVideoIds.has(lv.id) && !cloudIdSet.has(lv.id),
+      );
+      if (pendingLocal.length > 0) {
+        return [...pendingLocal, ...merged];
+      }
+    }
+    return merged;
+  }, [isCloudActive, cloudSynced, localVideos, cloudVideos, pendingCloudVideoIds]);
 
   const videos = useMemo(() => {
     if (isGroupMode) {
@@ -802,7 +845,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [isCloudActive, isGroupMode, cloudSynced]);
+  }, [isCloudActive, isGroupMode, cloudSynced, cloudVideos.length]);
 
   const localUnsyncedFileVideos = useMemo(() => {
     if (!isCloudActive || isGroupMode || !cloudSynced || !storedPersonalBlobKeys) return [];
@@ -1274,12 +1317,14 @@ export default function App() {
 
     let cancelled = false;
     void (async () => {
-      const result = await subscribeDeviceToWebPush();
+      const result = await subscribeDeviceToWebPushDetailed();
       if (cancelled) return;
-      if (!result) {
+      if (!result.ok) {
         setPushActive(false);
+        setPushError(result.error);
         return;
       }
+      setPushError(null);
       currentPushSubRef.current = result.subscription;
       setPushActive(true);
       setPushPersistent(result.persistent);
@@ -1411,8 +1456,9 @@ export default function App() {
 
         if (perm === 'granted') {
           setNotifPromptDismissed(false);
-          const result = await subscribeDeviceToWebPush();
-          if (result) {
+          const result = await subscribeDeviceToWebPushDetailed();
+          if (result.ok) {
+            setPushError(null);
             currentPushSubRef.current = result.subscription;
             setPushActive(true);
             setPushPersistent(result.persistent);
@@ -1427,13 +1473,10 @@ export default function App() {
             setToast('Фоновые push-уведомления включены — придут даже при закрытом приложении.');
           } else {
             setPushActive(false);
-            setToast(
-              user
-                ? 'Разрешение выдано, но браузер не смог подключить фоновый Web Push.'
-                : 'Разрешение на уведомления выдано.',
-            );
+            setPushError(result.error);
+            setToast(result.error);
           }
-          if (closePromptOnSuccess) {
+          if (closePromptOnSuccess && result.ok) {
             setIsNotifPromptOpen(false);
           }
         } else if (perm === 'denied') {
@@ -1458,8 +1501,9 @@ export default function App() {
       setNotificationPermission(perm);
       if (perm === 'granted') {
         setNotifPromptDismissed(false);
-        const result = await subscribeDeviceToWebPush();
-        if (result) {
+        const result = await subscribeDeviceToWebPushDetailed();
+        if (result.ok) {
+          setPushError(null);
           currentPushSubRef.current = result.subscription;
           setPushActive(true);
           setPushPersistent(result.persistent);
@@ -1472,11 +1516,12 @@ export default function App() {
             lastSyncedPushSigRef.current = `${user.uid}|${result.publicKey}|${result.subscription.endpoint}|${groupIdsSignature}`;
           }
           setToast('Уведомления разрешены и подключены!');
+          setIsNotifPromptOpen(false);
         } else {
           setPushActive(false);
-          setToast('Разрешение выдано!');
+          setPushError(result.error);
+          setToast(result.error);
         }
-        setIsNotifPromptOpen(false);
       } else if (perm === 'denied') {
         setToast('Уведомления всё ещё заблокированы в настройках браузера.');
       }
@@ -1490,24 +1535,27 @@ export default function App() {
     try {
       let sub = currentPushSubRef.current;
       if (!sub) {
-        const subscribed = await subscribeDeviceToWebPush();
-        if (subscribed) {
+        const subscribed = await subscribeDeviceToWebPushDetailed();
+        if (subscribed.ok) {
+          setPushError(null);
           sub = subscribed.subscription;
           currentPushSubRef.current = sub;
           setPushActive(true);
           setPushPersistent(subscribed.persistent);
+        } else {
+          setPushActive(false);
+          setPushError(subscribed.error);
+          setToast(subscribed.error);
+          return;
         }
-      }
-      if (!sub) {
-        setToast('Подписка не найдена. Нажмите «Включить» заново.');
-        return;
       }
       const res = await sendTestWebPush(sub);
       if (res.ok) {
         setToast('Тестовый push отправлен сервером — проверьте шторку уведомлений.');
       } else if (res.expired) {
-        const resub = await subscribeDeviceToWebPush();
-        if (resub) {
+        const resub = await subscribeDeviceToWebPushDetailed();
+        if (resub.ok) {
+          setPushError(null);
           currentPushSubRef.current = resub.subscription;
           setPushPersistent(resub.persistent);
           if (user && groupRefs.length > 0) {
@@ -1524,7 +1572,8 @@ export default function App() {
               : retry.error || 'Не удалось отправить тестовый push.',
           );
         } else {
-          setToast('Подписка устарела. Попробуйте включить уведомления заново.');
+          setPushError(resub.error);
+          setToast(resub.error);
         }
       } else {
         setToast(res.error || 'Не удалось отправить тестовый push.');
@@ -2162,6 +2211,13 @@ export default function App() {
     setLocalVideos((prev) =>
       isEdit ? prev.map((v) => (v.id === saved.id ? saved : v)) : [saved, ...prev],
     );
+    if (!isEdit) {
+      setPendingCloudVideoIds((prev) => {
+        const next = new Set(prev);
+        next.add(saved.id);
+        return next;
+      });
+    }
     if (!isEdit && saved.thumbnailDataUrl) {
       void saveVideoThumbnail(saved.id, saved.thumbnailDataUrl).catch(() => {});
     }
@@ -2180,7 +2236,11 @@ export default function App() {
         try {
           await trackServerSync(op);
         } catch {
-          showToast('Не удалось сохранить изменения в облако.');
+          showToast(
+            isEdit
+              ? 'Изменения сохранены локально — облако обновится при подключении.'
+              : 'Видео сохранено на устройстве, но не удалось отправить в облако.',
+          );
           return;
         }
 
@@ -2262,6 +2322,11 @@ export default function App() {
   ) => {
     if (items.length === 0) return;
     setLocalVideos((prev) => [...items.slice().reverse(), ...prev]);
+    setPendingCloudVideoIds((prev) => {
+      const next = new Set(prev);
+      for (const item of items) next.add(item.id);
+      return next;
+    });
     for (const item of items) {
       if (item.thumbnailDataUrl) {
         void saveVideoThumbnail(item.id, item.thumbnailDataUrl).catch(() => {});
@@ -3050,6 +3115,12 @@ export default function App() {
     }
 
     setLocalVideos((prev) => prev.filter((v) => v.id !== video.id));
+    setPendingCloudVideoIds((prev) => {
+      if (!prev.has(video.id)) return prev;
+      const next = new Set(prev);
+      next.delete(video.id);
+      return next;
+    });
     if (playingVideoId === video.id) setPlayingVideoId(null);
     if (publishingVideoId === video.id) setPublishingVideoId(null);
     if (deleteTarget?.id === video.id) setDeleteTarget(null);
@@ -4107,17 +4178,29 @@ export default function App() {
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-[#DBEAFE] bg-[#EFF6FF] px-4 py-2.5 text-xs text-[#1E3A8A] dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-200">
             <span className="flex items-center gap-2">
               <Cloud className="h-4 w-4 shrink-0 text-[#1D4ED8] dark:text-blue-400" />
-              Войдите через Google, чтобы сохранять и синхронизировать список видео в облаке Firebase.
+              {isWebViewBrowser
+                ? 'Откройте сайт в браузере Chrome, чтобы войти через Google (встроенный браузер блокирует вход).'
+                : 'Войдите через Google, чтобы сохранять и синхронизировать список видео в облаке Firebase.'}
             </span>
-            <button
-              type="button"
-              disabled={signingIn}
-              onClick={() => void signInWithGoogle()}
-              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-[#1D4ED8] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#1E40AF] disabled:opacity-60 dark:bg-blue-600 dark:hover:bg-blue-500"
-            >
-              <LogIn className="h-3.5 w-3.5" />
-              {signingIn ? 'Входим...' : 'Войти'}
-            </button>
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={signingIn}
+                onClick={() => void signInWithGoogle()}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#1D4ED8] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#1E40AF] disabled:opacity-60 dark:bg-blue-600 dark:hover:bg-blue-500"
+              >
+                <LogIn className="h-3.5 w-3.5" />
+                {signingIn ? 'Входим...' : 'Войти'}
+              </button>
+              <button
+                type="button"
+                disabled={signingIn}
+                onClick={() => void signInWithGoogleRedirect()}
+                className="inline-flex h-8 items-center rounded-md border border-[#93C5FD] bg-white/70 px-2.5 text-xs font-medium text-[#1E3A8A] transition-colors hover:bg-white disabled:opacity-60 dark:border-blue-800 dark:bg-blue-900/50 dark:text-blue-100 dark:hover:bg-blue-900"
+              >
+                Через страницу
+              </button>
+            </div>
           </div>
         )}
 
@@ -4411,6 +4494,45 @@ export default function App() {
         }}
         onDelete={(v) => setDeleteTarget(v)}
         onTransferToGroup={canOfferGroupTransfer ? (v) => setTransferTargets([v]) : undefined}
+        onAttachLocalFile={
+          !isGroupMode
+            ? (targetVideo, file) => {
+                setStoredPersonalBlobKeys((prev) => {
+                  const next = new Set(prev ?? []);
+                  next.add(targetVideo.id);
+                  return next;
+                });
+                if (!isCloudActive || !user) {
+                  showToast('Файл открыт и сохранён локально на этом устройстве.');
+                  return;
+                }
+                if (file.size > PERSONAL_MAX_FILE_BYTES) {
+                  showToast('Файл открыт локально (>100 МБ — не загружается в облако).');
+                  return;
+                }
+                showToast('Файл открыт локально. Загружаем копию в облако...');
+                void trackServerSync(
+                  uploadPersonalVideoChunks({
+                    uid: user.uid,
+                    videoId: targetVideo.id,
+                    fileBlob: file,
+                    oldChunkCount: targetVideo.chunkCount ?? 0,
+                    onProgress: (pct) => {
+                      updateSyncProgress('Синхронизация с сервером', {
+                        current: 1,
+                        total: 1,
+                        percent: pct,
+                        itemTitle: targetVideo.title,
+                      });
+                    },
+                  }),
+                  { successMessage: 'Видео загружено в облако' },
+                ).catch(() => {
+                  showToast('Файл доступен локально на устройстве, но загрузка в облако не удалась.');
+                });
+              }
+            : undefined
+        }
       />
 
       <PublishModal
@@ -4577,6 +4699,7 @@ export default function App() {
         permission={notificationPermission}
         requestingPermission={requestingNotifPerm}
         pushActive={pushActive}
+        pushError={pushError}
         testingPush={testingPush}
         isSignedIn={Boolean(user)}
         onAllow={() => void handleRequestNotificationPermission(true)}

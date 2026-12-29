@@ -7,6 +7,7 @@ import {
   Download,
   ExternalLink,
   FolderInput,
+  FolderOpen,
   Lock,
   Pencil,
   Send,
@@ -17,7 +18,12 @@ import {
 import { downloadPersonalVideoBlob } from '../lib/firestoreSync';
 import { downloadGroupVideoBlob } from '../lib/groupSync';
 import type { SocialNetwork, VideoItem, VideoPlatform } from '../types/video';
-import { getVideoBlob, isBlobReadable, saveVideoThumbnail } from '../utils/videoDb';
+import {
+  getVideoBlob,
+  isBlobReadable,
+  saveVideoBlob,
+  saveVideoThumbnail,
+} from '../utils/videoDb';
 import {
   copyToClipboard,
   extractVideoMetadata,
@@ -50,6 +56,7 @@ interface VideoPlayerModalProps {
   onEdit: (video: VideoItem) => void;
   onDelete: (video: VideoItem) => void;
   onTransferToGroup?: (video: VideoItem) => void;
+  onAttachLocalFile?: (video: VideoItem, file: File) => void;
 }
 
 export function VideoPlayerModal({
@@ -71,6 +78,7 @@ export function VideoPlayerModal({
   onEdit,
   onDelete,
   onTransferToGroup,
+  onAttachLocalFile,
 }: VideoPlayerModalProps) {
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [loadedBlob, setLoadedBlob] = useState<Blob | null>(null);
@@ -81,6 +89,8 @@ export function VideoPlayerModal({
   const [copied, setCopied] = useState(false);
   const mp4FallbackTriedRef = useRef(false);
   const fallbackObjectUrlRef = useRef<string | null>(null);
+  const localFileInputRef = useRef<HTMLInputElement | null>(null);
+  const manualObjectUrlRef = useRef<string | null>(null);
 
   const canMark = canMarkStatus ?? canEdit;
   const canModify = canEditMeta ?? canEdit;
@@ -98,6 +108,10 @@ export function VideoPlayerModal({
     if (fallbackObjectUrlRef.current) {
       URL.revokeObjectURL(fallbackObjectUrlRef.current);
       fallbackObjectUrlRef.current = null;
+    }
+    if (manualObjectUrlRef.current) {
+      URL.revokeObjectURL(manualObjectUrlRef.current);
+      manualObjectUrlRef.current = null;
     }
     mp4FallbackTriedRef.current = false;
     setPlaybackError(null);
@@ -123,6 +137,12 @@ export function VideoPlayerModal({
         const localBlob = await getVideoBlob(effectiveStorageKey).catch(() => null);
         if (localBlob && (await isBlobReadable(localBlob))) {
           return normalizePlayableVideoBlob(localBlob, videoFileName, videoMimeType);
+        }
+        if (videoId && videoId !== effectiveStorageKey) {
+          const fallbackLocal = await getVideoBlob(videoId).catch(() => null);
+          if (fallbackLocal && (await isBlobReadable(fallbackLocal))) {
+            return normalizePlayableVideoBlob(fallbackLocal, videoFileName, videoMimeType);
+          }
         }
       }
 
@@ -205,6 +225,10 @@ export function VideoPlayerModal({
         URL.revokeObjectURL(fallbackObjectUrlRef.current);
         fallbackObjectUrlRef.current = null;
       }
+      if (manualObjectUrlRef.current) {
+        URL.revokeObjectURL(manualObjectUrlRef.current);
+        manualObjectUrlRef.current = null;
+      }
     };
   }, [
     videoId,
@@ -234,6 +258,25 @@ export function VideoPlayerModal({
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     }
+  };
+
+  const handlePickLocalFile = (file: File | null | undefined) => {
+    if (!file) return;
+    if (manualObjectUrlRef.current) {
+      URL.revokeObjectURL(manualObjectUrlRef.current);
+    }
+    const nextUrl = URL.createObjectURL(file);
+    manualObjectUrlRef.current = nextUrl;
+    mp4FallbackTriedRef.current = false;
+    setBlobError(null);
+    setPlaybackError(null);
+    setLoadedBlob(file);
+    setBlobUrl(nextUrl);
+
+    if (!groupId || canDownload) {
+      void saveVideoBlob(effectiveStorageKey, file, file.name).catch(() => {});
+    }
+    onAttachLocalFile?.(video, file);
   };
 
   const handleDownloadFile = async () => {
@@ -326,16 +369,26 @@ export function VideoPlayerModal({
             ) : playbackError ? (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center text-sm text-slate-200">
                 <p className="max-w-md leading-relaxed text-slate-300">{playbackError}</p>
-                {canDownload && (
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {canDownload && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadFile()}
+                      className="inline-flex h-10 items-center gap-2 rounded-lg bg-white px-4 text-xs font-semibold text-[#0F172A] transition-colors hover:bg-slate-100"
+                    >
+                      <Download className="h-4 w-4" />
+                      Скачать и открыть на телефоне
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => void handleDownloadFile()}
-                    className="inline-flex h-10 items-center gap-2 rounded-lg bg-white px-4 text-xs font-semibold text-[#0F172A] transition-colors hover:bg-slate-100"
+                    onClick={() => localFileInputRef.current?.click()}
+                    className="inline-flex h-10 items-center gap-2 rounded-lg border border-white/25 bg-white/10 px-4 text-xs font-semibold text-white transition-colors hover:bg-white/20"
                   >
-                    <Download className="h-4 w-4" />
-                    Скачать и открыть на телефоне
+                    <FolderOpen className="h-4 w-4" />
+                    Открыть файл с устройства
                   </button>
-                )}
+                </div>
               </div>
             ) : blobUrl ? (
               <video
@@ -343,7 +396,7 @@ export function VideoPlayerModal({
                 src={blobUrl}
                 poster={video.thumbnailDataUrl || undefined}
                 controls
-                preload="auto"
+                preload="metadata"
                 controlsList={canDownload ? undefined : 'nodownload noplaybackrate'}
                 disablePictureInPicture={!canDownload}
                 onContextMenu={(e) => {
@@ -368,15 +421,25 @@ export function VideoPlayerModal({
                     return;
                   }
                   setPlaybackError(
-                    'Браузер на этом устройстве не поддерживает видеокодек этого файла (например, HEVC/MKV). Вы можете скачать файл и открыть его во встроенном плеере телефона.',
+                    'Браузер на этом устройстве не поддерживает видеокодек этого файла (например, HEVC/MKV). Вы можете скачать файл или выбрать другой локальный файл с устройства.',
                   );
                 }}
                 playsInline
                 className="absolute inset-0 h-full w-full bg-black object-contain"
               />
             ) : (
-              <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center text-sm text-slate-300">
-                <p>{blobError || 'Видеофайл недоступен.'}</p>
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center text-sm text-slate-300">
+                <p className="max-w-md leading-relaxed">
+                  {blobError || 'Видеофайл недоступен.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => localFileInputRef.current?.click()}
+                  className="inline-flex h-10 items-center gap-2 rounded-lg bg-white px-4 text-xs font-semibold text-[#0F172A] transition-colors hover:bg-slate-100"
+                >
+                  <FolderOpen className="h-4 w-4" />
+                  Открыть файл с устройства
+                </button>
               </div>
             )
           ) : parsed?.kind === 'direct-video' && parsed.embedUrl ? (
@@ -428,6 +491,16 @@ export function VideoPlayerModal({
           >
             <X className="h-4 w-4" />
           </button>
+          <input
+            ref={localFileInputRef}
+            type="file"
+            accept="video/*,.mp4,.mov,.webm,.m4v,.mkv,.avi,.3gp"
+            className="hidden"
+            onChange={(e) => {
+              handlePickLocalFile(e.target.files?.[0]);
+              e.target.value = '';
+            }}
+          />
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
@@ -548,6 +621,17 @@ export function VideoPlayerModal({
                 >
                   <Download className="h-3.5 w-3.5" />
                   Скачать
+                </button>
+              )}
+              {video.sourceType === 'file' && !groupId && (
+                <button
+                  type="button"
+                  onClick={() => localFileInputRef.current?.click()}
+                  className="kadr-control inline-flex h-9 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors"
+                  title="Выбрать локальный видеофайл с этого устройства для просмотра"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  С устройства
                 </button>
               )}
               {video.sourceType === 'file' && !canDownload && (

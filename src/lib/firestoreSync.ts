@@ -543,6 +543,41 @@ export async function deletePersonalVideoChunks(
   }
 }
 
+function isTransientUploadError(error: unknown): boolean {
+  const code = (error as { code?: string })?.code ?? '';
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return (
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    code === 'resource-exhausted' ||
+    code === 'aborted' ||
+    code === 'internal' ||
+    msg.includes('unavailable') ||
+    msg.includes('network') ||
+    msg.includes('offline') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('timeout') ||
+    msg.includes('deadline')
+  );
+}
+
+async function commitWithRetry(commitFn: () => Promise<void>, maxAttempts = 3): Promise<void> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      await commitFn();
+      return;
+    } catch (error) {
+      lastError = error;
+      if (attempt >= maxAttempts || !isTransientUploadError(error)) {
+        throw error;
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 600 * attempt));
+    }
+  }
+  throw lastError;
+}
+
 export async function uploadPersonalVideoChunks(params: {
   uid: string;
   videoId: string;
@@ -569,10 +604,14 @@ export async function uploadPersonalVideoChunks(params: {
   const videoPath = `users/${uid}/videos/${videoId}`;
   const videoRef = doc(db, 'users', uid, 'videos', videoId);
   try {
-    await updateDoc(videoRef, {
-      chunkCount,
-      updatedAt: serverTimestamp(),
-    });
+    await commitWithRetry(
+      () =>
+        updateDoc(videoRef, {
+          chunkCount,
+          updatedAt: serverTimestamp(),
+        }),
+      3,
+    );
     onProgress?.(5);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, videoPath);
@@ -580,41 +619,38 @@ export async function uploadPersonalVideoChunks(params: {
 
   const uploadedIndices: number[] = [];
   try {
-    const BATCH_LIMIT = 4;
-    let batch = writeBatch(db);
-    let opsInBatch = 0;
-
+    // Commit one chunk (~680 KB base64) at a time so slow/unstable mobile connections
+    // do not drop large multi-megabyte Firestore batches.
     for (let idx = 0; idx < chunkCount; idx++) {
       const start = idx * PERSONAL_CHUNK_SIZE;
       const end = Math.min(fileBlob.size, start + PERSONAL_CHUNK_SIZE);
       const buffer = await fileBlob.slice(start, end).arrayBuffer();
       const data = bytesToBase64Chunk(new Uint8Array(buffer));
 
-      batch.set(doc(db, 'users', uid, 'videos', videoId, 'chunks', String(idx)), {
-        ownerId: uid,
-        videoId,
-        chunkIndex: idx,
-        data,
-        createdAt: serverTimestamp(),
-      });
-      uploadedIndices.push(idx);
-      opsInBatch += 1;
-
-      if (opsInBatch >= BATCH_LIMIT || idx === chunkCount - 1) {
+      await commitWithRetry(async () => {
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'users', uid, 'videos', videoId, 'chunks', String(idx)), {
+          ownerId: uid,
+          videoId,
+          chunkIndex: idx,
+          data,
+          createdAt: serverTimestamp(),
+        });
         await batch.commit();
-        batch = writeBatch(db);
-        opsInBatch = 0;
-        onProgress?.(Math.min(100, Math.round(((idx + 1) / chunkCount) * 95) + 5));
-      }
+      }, 3);
+
+      uploadedIndices.push(idx);
+      onProgress?.(Math.min(100, Math.round(((idx + 1) / chunkCount) * 95) + 5));
     }
 
     return chunkCount;
   } catch (error) {
     // Roll back partial chunks and reset chunkCount so video never looks half-uploaded
     try {
-      if (uploadedIndices.length > 0) {
+      const ROLLBACK_BATCH = 20;
+      for (let i = 0; i < uploadedIndices.length; i += ROLLBACK_BATCH) {
         const rollback = writeBatch(db);
-        for (const idx of uploadedIndices) {
+        for (const idx of uploadedIndices.slice(i, i + ROLLBACK_BATCH)) {
           rollback.delete(doc(db, 'users', uid, 'videos', videoId, 'chunks', String(idx)));
         }
         await rollback.commit();

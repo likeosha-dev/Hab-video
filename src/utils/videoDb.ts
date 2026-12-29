@@ -56,16 +56,21 @@ async function materializePersistentBlob(blob: Blob, fileName?: string): Promise
     (typeof File !== 'undefined' && blob instanceof File) || !blob.type || blob.type !== safeType;
   if (!needsCopy) return blob;
 
-  // Read in 8 MB slices so mobile browsers never keep a lazy content:// reference
-  const SLICE_SIZE = 8 * 1024 * 1024;
-  if (blob.size <= 220 * 1024 * 1024) {
-    const parts: BlobPart[] = [];
-    for (let offset = 0; offset < blob.size; offset += SLICE_SIZE) {
-      const end = Math.min(blob.size, offset + SLICE_SIZE);
-      const buf = await blob.slice(offset, end).arrayBuffer();
-      parts.push(buf);
+  // Read in 4 MB slices on mobile up to 64 MB so revoked content:// handles stay readable
+  // without exhausting RAM on budget Android devices.
+  const SLICE_SIZE = 4 * 1024 * 1024;
+  if (blob.size <= 64 * 1024 * 1024) {
+    try {
+      const parts: BlobPart[] = [];
+      for (let offset = 0; offset < blob.size; offset += SLICE_SIZE) {
+        const end = Math.min(blob.size, offset + SLICE_SIZE);
+        const buf = await blob.slice(offset, end).arrayBuffer();
+        parts.push(buf);
+      }
+      return new Blob(parts, { type: safeType });
+    } catch {
+      return new Blob([blob], { type: safeType });
     }
-    return new Blob(parts, { type: safeType });
   }
   return new Blob([blob], { type: safeType });
 }
