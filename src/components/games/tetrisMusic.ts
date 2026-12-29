@@ -461,6 +461,10 @@ export class TetrisChiptunePlayer {
     this.clearAudioSyncTimer();
     this.endedFired = false;
     if (options?.restart) {
+      this.neonBassFloor = 0.08;
+      this.neonBassPeak = 0.45;
+      this.neonFullFloor = 0.08;
+      this.neonFullPeak = 0.45;
       this.neonDriveFast = 0;
       this.neonDriveLow = 0.18;
       this.neonDriveHigh = 0.5;
@@ -672,20 +676,20 @@ export class TetrisChiptunePlayer {
       const hNorm = Math.min(1, highRaw * clampedComp * 1.7);
       const fullNorm = bNorm * 0.42 + mNorm * 0.4 + hNorm * 0.18;
 
-      // Adaptive dynamic floor/peak envelopes so heavily compressed 8-bit rock covers still pulse dramatically
-      const bassFloorRate = bNorm < this.neonBassFloor ? lerpRate(0.25) : lerpRate(2.4);
-      const bassPeakRate = bNorm > this.neonBassPeak ? lerpRate(0.08) : lerpRate(1.9);
-      this.neonBassFloor += (bNorm - this.neonBassFloor) * bassFloorRate;
-      this.neonBassPeak += (bNorm - this.neonBassPeak) * bassPeakRate;
+      // Keep floor envelopes anchored to GENUINE quiet levels so a long loud "шквал" never becomes the new "silence"
+      const bassFloorRate = bNorm < this.neonBassFloor ? lerpRate(0.25) : lerpRate(32.0);
+      const bassPeakRate = bNorm > this.neonBassPeak ? lerpRate(0.12) : lerpRate(12.0);
+      this.neonBassFloor = Math.min(0.26, this.neonBassFloor + (bNorm - this.neonBassFloor) * bassFloorRate);
+      this.neonBassPeak = Math.max(0.42, this.neonBassPeak + (bNorm - this.neonBassPeak) * bassPeakRate);
 
-      const fullFloorRate = fullNorm < this.neonFullFloor ? lerpRate(0.3) : lerpRate(2.8);
-      const fullPeakRate = fullNorm > this.neonFullPeak ? lerpRate(0.12) : lerpRate(2.2);
-      this.neonFullFloor += (fullNorm - this.neonFullFloor) * fullFloorRate;
-      this.neonFullPeak += (fullNorm - this.neonFullPeak) * fullPeakRate;
+      const fullFloorRate = fullNorm < this.neonFullFloor ? lerpRate(0.3) : lerpRate(34.0);
+      const fullPeakRate = fullNorm > this.neonFullPeak ? lerpRate(0.15) : lerpRate(14.0);
+      this.neonFullFloor = Math.min(0.24, this.neonFullFloor + (fullNorm - this.neonFullFloor) * fullFloorRate);
+      this.neonFullPeak = Math.max(0.42, this.neonFullPeak + (fullNorm - this.neonFullPeak) * fullPeakRate);
 
-      // Fast moving average & positive transient onset (kick/snare punch!)
-      const bassRange = Math.max(0.14, this.neonBassPeak - this.neonBassFloor);
-      const fullRange = Math.max(0.13, this.neonFullPeak - this.neonFullFloor);
+      // Relative level against true song quiet floor -> stays HIGH for the entire duration of a loud chorus!
+      const bassRange = Math.max(0.22, this.neonBassPeak - this.neonBassFloor);
+      const fullRange = Math.max(0.22, this.neonFullPeak - this.neonFullFloor);
       const bRel = Math.max(0, Math.min(1, (bNorm - this.neonBassFloor) / bassRange));
       const fRel = Math.max(0, Math.min(1, (fullNorm - this.neonFullFloor) / fullRange));
 
@@ -694,27 +698,49 @@ export class TetrisChiptunePlayer {
       this.neonPrevBass = bNorm;
       this.neonPrevFull = fullNorm;
 
-      // Slightly slower baselines for surge ("шквал")
-      this.neonBassAvg += (bNorm - this.neonBassAvg) * lerpRate(1.1);
-      this.neonFullAvg += (fullNorm - this.neonFullAvg) * lerpRate(1.4);
+      // Fast moving average ONLY for subtle extra punch on sudden new hits (never used to kill sustained loudness)
+      this.neonBassAvg += (bNorm - this.neonBassAvg) * lerpRate(0.5);
+      this.neonFullAvg += (fullNorm - this.neonFullAvg) * lerpRate(0.6);
 
       const bassHit = Math.max(
         0,
-        Math.min(1, Math.pow(bRel, 1.35) * 0.78 + bassFlux * 4.2 + Math.max(0, bNorm - this.neonBassAvg) * 1.4),
+        Math.min(1, Math.pow(bRel, 1.1) * 0.85 + bassFlux * 3.8 + Math.max(0, bNorm - this.neonBassAvg) * 1.1),
       );
       const energyRaw = Math.max(
         0,
-        Math.min(1, Math.pow(fRel, 1.4) * 0.78 + fullFlux * 3.0 + Math.max(0, fullNorm - this.neonFullAvg) * 1.0),
-      );
-      const surgeRaw = Math.max(
-        0,
-        Math.min(1, (fullNorm - this.neonFullAvg * 0.96) * 2.5 + Math.max(0, fRel - 0.58) * 0.95),
+        Math.min(1, Math.pow(fRel, 1.12) * 0.84 + fullFlux * 2.8 + Math.max(0, fullNorm - this.neonFullAvg) * 0.9),
       );
 
-      // Punchy attack, crisp release so beats visibly flash and settle
+      // Responsive sustained "wall of sound" / "шквал" power (never self-cancels over time!)
+      const densityBoost = Math.min(1, densityRaw * 1.28);
+      const rawHeavy = fullNorm * 0.5 + densityBoost * 0.34 + bNorm * 0.16;
+      const driveTau = rawHeavy > this.neonDriveFast ? 0.16 : 0.38;
+      this.neonDriveFast += (rawHeavy - this.neonDriveFast) * lerpRate(driveTau);
+
+      // Anchor Drive low/high bounds firmly so long choruses stay bright & red without fading out after 3s
+      const lowRate = this.neonDriveFast < this.neonDriveLow ? lerpRate(1.2) : lerpRate(45.0);
+      const highRate = this.neonDriveFast > this.neonDriveHigh ? lerpRate(0.5) : lerpRate(28.0);
+      this.neonDriveLow = Math.min(0.26, this.neonDriveLow + (this.neonDriveFast - this.neonDriveLow) * lowRate);
+      this.neonDriveHigh = Math.max(0.48, this.neonDriveHigh + (this.neonDriveFast - this.neonDriveHigh) * highRate);
+
+      const driveSpan = Math.max(0.22, this.neonDriveHigh - this.neonDriveLow);
+      const relDrive = Math.max(0, Math.min(1, (this.neonDriveFast - this.neonDriveLow) / driveSpan));
+      // Absolute floor gate prevents quiet/sparse parts from drifting up into red
+      const absGate = Math.max(0, Math.min(1, (this.neonDriveFast - 0.18) / 0.3));
+      const sustainedMood = Math.max(
+        0,
+        Math.min(1, Math.pow(relDrive, 1.08) * absGate * 0.92 + Math.max(0, this.neonDriveFast - 0.48) * 0.95),
+      );
+      this.neonMood = sustainedMood;
+
+      // Surge stays elevated for the ENTIRE duration of a heavy section, plus an instant boost on sudden new swells
+      const onsetBoost = Math.max(0, (fullNorm - this.neonFullAvg * 0.94) * 1.8);
+      const surgeRaw = Math.max(0, Math.min(1, sustainedMood * 0.92 + onsetBoost * 0.45));
+
+      // Punchy attack, crisp release so beats visibly flash and settle while sustained power holds firm
       this.neonBass += (bassHit - this.neonBass) * (bassHit > this.neonBass ? lerpRate(0.022) : lerpRate(0.14));
       this.neonEnergy += (energyRaw - this.neonEnergy) * (energyRaw > this.neonEnergy ? lerpRate(0.035) : lerpRate(0.18));
-      this.neonSurge += (surgeRaw - this.neonSurge) * (surgeRaw > this.neonSurge ? lerpRate(0.09) : lerpRate(0.32));
+      this.neonSurge += (surgeRaw - this.neonSurge) * (surgeRaw > this.neonSurge ? lerpRate(0.09) : lerpRate(0.28));
 
       // Dedicated multi-band drum transient detector (kick + snare crack + hi-hat/crash)
       // Uses short-term moving average so sharp hits pop crisply even inside a loud rock chorus
@@ -732,29 +758,6 @@ export class TetrisChiptunePlayer {
         Math.min(1, Math.max(kickSpike * 1.35, snareSpike * 1.25, hatSpike * 0.95) + bassFlux * 2.8),
       );
       this.neonDrum += (drumRaw - this.neonDrum) * (drumRaw > this.neonDrum ? lerpRate(0.012) : lerpRate(0.11));
-
-      // Responsive Drive ("Драйв") intensity in sync with the actual music (no multi-second lag):
-      // Combines full-band loudness + spectral density ("wall of sound") + bass weight.
-      // Single-stage fast smoothing ignores 50ms drum blips yet shifts RIGHT ON TIME for choruses & calms cleanly in quiet parts.
-      const densityBoost = Math.min(1, densityRaw * 1.25);
-      const rawHeavy = fullNorm * 0.5 + densityBoost * 0.34 + bNorm * 0.16;
-      const driveTau = rawHeavy > this.neonDriveFast ? 0.16 : 0.36;
-      this.neonDriveFast += (rawHeavy - this.neonDriveFast) * lerpRate(driveTau);
-
-      // Slow per-song reference bounds (conservative defaults so sparse intros start blue)
-      const lowRate = this.neonDriveFast < this.neonDriveLow ? lerpRate(1.2) : lerpRate(16.0);
-      const highRate = this.neonDriveFast > this.neonDriveHigh ? lerpRate(0.45) : lerpRate(22.0);
-      this.neonDriveLow += (this.neonDriveFast - this.neonDriveLow) * lowRate;
-      this.neonDriveHigh += (this.neonDriveFast - this.neonDriveHigh) * highRate;
-
-      const driveSpan = Math.max(0.18, this.neonDriveHigh - this.neonDriveLow);
-      const relDrive = Math.max(0, Math.min(1, (this.neonDriveFast - this.neonDriveLow) / driveSpan));
-      // Absolute floor gate prevents quiet/sparse parts from drifting up into red
-      const absGate = Math.max(0, Math.min(1, (this.neonDriveFast - 0.18) / 0.34));
-      this.neonMood = Math.max(
-        0,
-        Math.min(1, Math.pow(relDrive, 1.15) * absGate * 0.92 + Math.max(0, this.neonDriveFast - 0.58) * 0.85),
-      );
     } else {
       // Punchy fallback beat pulse when browser blocks spectrum capture; keep Drive cool blue instead of fake red
       const t = performance.now() / 1000;
