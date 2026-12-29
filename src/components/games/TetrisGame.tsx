@@ -148,20 +148,20 @@ function hueToNeonRgb(hueDeg: number): { r: number; g: number; b: number } {
 
 function dynamicRockColor(heat: number): { r: number; g: number; b: number } {
   const h = Math.max(0, Math.min(1, heat));
-  // Smooth, non-strobing rock progression:
-  // 0.00..0.38: calm electric blue
-  // 0.38..0.72: gradual warm shift blue -> amber -> vivid orange
-  // 0.72..1.00: fiery orange -> deep rock crimson red
-  if (h <= 0.38) {
-    const s = h / 0.38;
+  // Smooth, accurate rock progression:
+  // 0.00..0.34: calm electric blue
+  // 0.34..0.66: gradual warm shift blue -> amber -> vivid orange
+  // 0.66..1.00: fiery orange -> deep rock crimson red
+  if (h <= 0.34) {
+    const s = h / 0.34;
     return {
       r: Math.round(38 + 26 * s),
       g: Math.round(126 + 52 * s),
       b: 255,
     };
   }
-  if (h < 0.72) {
-    const raw = (h - 0.38) / 0.34;
+  if (h < 0.66) {
+    const raw = (h - 0.34) / 0.32;
     const s = raw * raw * (3 - 2 * raw);
     // Gentle warm coral bridge avoids muddy gray in the middle of blue -> orange
     const warmBridge = Math.sin(s * Math.PI);
@@ -171,7 +171,7 @@ function dynamicRockColor(heat: number): { r: number; g: number; b: number } {
       b: Math.max(18, Math.min(255, Math.round(255 + (18 - 255) * s - warmBridge * 24))),
     };
   }
-  const raw = (h - 0.72) / 0.28;
+  const raw = (h - 0.66) / 0.34;
   const s = raw * raw * (3 - 2 * raw);
   return {
     r: Math.round(255 - 10 * s),
@@ -1508,7 +1508,7 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
       // GPU-composited audio-reactive neon side lighting (zero layout reflow, zero box-shadow repaint)
       const sample = musicRef.current?.sampleAudioEnergy(dtSec);
       const targetHeat = sample?.active ? sample.mood : 0;
-      const heatTau = targetHeat > neonHeatRef.current ? 1.15 : 2.2;
+      const heatTau = targetHeat > neonHeatRef.current ? 0.22 : 0.45;
       neonHeatRef.current += (targetHeat - neonHeatRef.current) * (1 - Math.exp(-dtSec / heatTau));
 
       const s = neonIntensityRef.current / 100;
@@ -1660,22 +1660,35 @@ export function TetrisGame({ bestScore, bestLines, onStatsUpdated, onSaveRecord 
           }
         }
 
-        // High-contrast beat pulse: constant dim base that flares brightly right on kicks, hits & surges
-        const idleBreath = 0.22 + 0.08 * Math.sin(now * 0.0018);
+        // Tri-layer brightness for all neon modes:
+        // 1) Bright sustained glow + soft slow shimmer during a heavy "шквал" (wall of sound)
+        // 2) Rhythmic beat/bass pulse
+        // 3) Crisp drum transient flash (kick + snare + crash) layered on top with headroom so drums ALWAYS pop
+        const idleBreath = 0.18 + 0.08 * Math.sin(now * 0.0022);
         let brightness = idleBreath;
         let surge = 0;
         if (sample?.active) {
-          const rawDrive = Math.min(1, sample.bass * 0.58 + sample.energy * 0.34 + sample.surge * 0.26);
-          brightness = Math.pow(rawDrive, 1.32);
-          surge = sample.surge;
+          const beatPunch = Math.min(1, sample.bass * 0.62 + sample.energy * 0.38);
+          const drumHit = Math.min(1, Math.pow(sample.drum, 1.02));
+          const wallOfSound = Math.min(1, Math.max(0, neonHeatRef.current * 0.92 + sample.surge * 0.42));
+          // Gentle slow shimmer wave (~0.85 Hz) that comes alive during sustained heavy sections
+          const slowShimmer = 0.5 + 0.5 * Math.sin(now * 0.0054);
+          const shimmerBoost = wallOfSound * (0.04 + slowShimmer * 0.16);
+
+          // Leave headroom above sustained glow so every kick/snare/crash visibly pops on top
+          const sustainLevel = wallOfSound * 0.68 + shimmerBoost;
+          const beatLevel = Math.pow(beatPunch, 1.18) * 0.72;
+          const baseGlow = Math.max(sustainLevel, beatLevel);
+          brightness = Math.min(1, baseGlow + drumHit * (0.48 - baseGlow * 0.22));
+          surge = Math.min(1, Math.max(sample.surge, wallOfSound * (0.62 + slowShimmer * 0.24), drumHit * 0.85));
         }
 
         const strengthScale = 0.28 + 0.72 * s;
-        const coreOp = Math.min(1, (0.18 + brightness * 0.88) * strengthScale);
-        const coreScale = 0.75 + brightness * 0.65 + surge * 0.25;
-        const haloOp = Math.min(0.92, (0.06 + brightness * 0.82 + surge * 0.18) * (0.18 + 0.82 * s));
-        const haloScale = 0.28 + brightness * 0.72 + surge * 0.22;
-        const edgeOp = Math.min(0.9, (0.1 + brightness * 0.78) * (0.2 + 0.8 * s));
+        const coreOp = Math.min(1, (0.16 + brightness * 0.9) * strengthScale);
+        const coreScale = 0.72 + brightness * 0.68 + surge * 0.3;
+        const haloOp = Math.min(0.95, (0.05 + brightness * 0.84 + surge * 0.2) * (0.18 + 0.82 * s));
+        const haloScale = 0.24 + brightness * 0.72 + surge * 0.32;
+        const edgeOp = Math.min(0.92, (0.08 + brightness * 0.82) * (0.2 + 0.8 * s));
 
         if (Math.abs(coreOp - neonCache.coreOp) > 0.008) {
           neonCache.coreOp = coreOp;

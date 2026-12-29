@@ -280,8 +280,9 @@ function midiToFreq(midi: number): number {
 export interface AudioEnergySample {
   energy: number; // 0..1 crisp overall rhythmic brightness drive
   bass: number; // 0..1 punchy kick/bass hit pulse
+  drum: number; // 0..1 sharp multi-band drum transient (kick + snare + hats)
   surge: number; // 0..1 "шквал" intensity spike above moving baseline
-  mood: number; // 0..1 slow, calm macro intensity for adaptive blue -> orange -> red color
+  mood: number; // 0..1 responsive sustained intensity ("wall of sound")
   active: boolean; // whether music is actively playing aloud
 }
 
@@ -315,11 +316,15 @@ export class TetrisChiptunePlayer {
   private neonFullPeak = 0.45;
   private neonPrevBass = 0;
   private neonPrevFull = 0;
-  private neonMacroAvg = 0.22;
-  private neonMacroFloor = 0.14;
-  private neonMacroPeak = 0.52;
+  private neonDriveFast = 0;
+  private neonDriveLow = 0.18;
+  private neonDriveHigh = 0.5;
+  private neonKickAvg = 0.16;
+  private neonSnareAvg = 0.12;
+  private neonHatAvg = 0.08;
   private neonEnergy = 0;
   private neonBass = 0;
+  private neonDrum = 0;
   private neonSurge = 0;
   private neonMood = 0;
 
@@ -455,6 +460,13 @@ export class TetrisChiptunePlayer {
     this.stopSynth();
     this.clearAudioSyncTimer();
     this.endedFired = false;
+    if (options?.restart) {
+      this.neonDriveFast = 0;
+      this.neonDriveLow = 0.18;
+      this.neonDriveHigh = 0.5;
+      this.neonDrum = 0;
+      this.neonMood = 0;
+    }
 
     if (track === 'off') {
       this.audioEl?.pause();
@@ -550,9 +562,11 @@ export class TetrisChiptunePlayer {
     const active = this.isPlaying() && this.isAudioAllowed();
     if (!active) {
       const decayFast = Math.exp(-dt / 0.16);
+      const decayDrum = Math.exp(-dt / 0.09);
       const decaySlow = Math.exp(-dt / 0.85);
       this.neonEnergy *= decayFast;
       this.neonBass *= decayFast;
+      this.neonDrum *= decayDrum;
       this.neonSurge *= decayFast;
       this.neonMood *= decaySlow;
       this.neonPrevBass = 0;
@@ -560,6 +574,7 @@ export class TetrisChiptunePlayer {
       return {
         energy: this.neonEnergy,
         bass: this.neonBass,
+        drum: this.neonDrum,
         surge: this.neonSurge,
         mood: this.neonMood,
         active: false,
@@ -569,6 +584,9 @@ export class TetrisChiptunePlayer {
     let bassRaw = 0;
     let midRaw = 0;
     let highRaw = 0;
+    let snareBandRaw = 0;
+    let hatBandRaw = 0;
+    let densityRaw = 0;
     let gotSpectrum = false;
 
     if (this.analyser && this.freqData && this.ctx?.state === 'running') {
@@ -606,6 +624,24 @@ export class TetrisChiptunePlayer {
         }
         highRaw = highEnd > highStart ? highSum / ((highEnd - highStart) * 255) : 0;
 
+        // Snare/clap crack band: bins 14..48 ≈ 1200..4130Hz
+        const snareStart = Math.min(14, len);
+        const snareEnd = Math.min(48, len);
+        let snareSum = 0;
+        for (let i = snareStart; i < snareEnd; i++) {
+          snareSum += this.freqData[i];
+        }
+        snareBandRaw = snareEnd > snareStart ? snareSum / ((snareEnd - snareStart) * 255) : 0;
+
+        // Hi-hat / crash noise transient band: bins 44..96 ≈ 3780..8260Hz
+        const hatStart = Math.min(44, len);
+        const hatEnd = Math.min(96, len);
+        let hatSum = 0;
+        for (let i = hatStart; i < hatEnd; i++) {
+          hatSum += this.freqData[i];
+        }
+        hatBandRaw = hatEnd > hatStart ? hatSum / ((hatEnd - hatStart) * 255) : 0;
+
         gotSpectrum = bassRaw > 0.004 || midRaw > 0.004 || highRaw > 0.004;
       } catch {
         gotSpectrum = false;
@@ -619,6 +655,17 @@ export class TetrisChiptunePlayer {
         ? 1 / Math.max(0.28, this.audioEl?.volume ?? 0.9)
         : 1 / Math.max(0.32, (this.musicVolume / 100) * 1.25);
       const clampedComp = Math.min(2.6, gainComp);
+
+      // Compute spectral density scaled to current volume so quiet listening levels detect "шквал" identically
+      if (this.freqData) {
+        const densEnd = Math.min(68, this.freqData.length);
+        const binThresh = Math.max(18, Math.round(56 / clampedComp));
+        let activeBins = 0;
+        for (let i = 2; i < densEnd; i++) {
+          if (this.freqData[i] >= binThresh) activeBins += 1;
+        }
+        densityRaw = densEnd > 2 ? activeBins / (densEnd - 2) : 0;
+      }
 
       const bNorm = Math.min(1, bassRaw * clampedComp);
       const mNorm = Math.min(1, midRaw * clampedComp * 1.28);
@@ -669,38 +716,65 @@ export class TetrisChiptunePlayer {
       this.neonEnergy += (energyRaw - this.neonEnergy) * (energyRaw > this.neonEnergy ? lerpRate(0.035) : lerpRate(0.18));
       this.neonSurge += (surgeRaw - this.neonSurge) * (surgeRaw > this.neonSurge ? lerpRate(0.09) : lerpRate(0.32));
 
-      // Separate slow macro loudness tracker for adaptive color mode ("Драйв"):
-      // Ignores individual drum hits so color glides calmly from blue -> orange -> red over phrases/choruses
-      this.neonMacroAvg += (fullNorm - this.neonMacroAvg) * lerpRate(1.25);
-      const macroFloorRate = this.neonMacroAvg < this.neonMacroFloor ? lerpRate(1.6) : lerpRate(12.0);
-      const macroPeakRate = this.neonMacroAvg > this.neonMacroPeak ? lerpRate(1.2) : lerpRate(14.0);
-      this.neonMacroFloor += (this.neonMacroAvg - this.neonMacroFloor) * macroFloorRate;
-      this.neonMacroPeak += (this.neonMacroAvg - this.neonMacroPeak) * macroPeakRate;
+      // Dedicated multi-band drum transient detector (kick + snare crack + hi-hat/crash)
+      // Uses short-term moving average so sharp hits pop crisply even inside a loud rock chorus
+      const sNorm = Math.min(1, snareBandRaw * clampedComp * 1.35);
+      const hatNorm = Math.min(1, hatBandRaw * clampedComp * 1.9);
+      this.neonKickAvg += (bNorm - this.neonKickAvg) * lerpRate(0.12);
+      this.neonSnareAvg += (sNorm - this.neonSnareAvg) * lerpRate(0.11);
+      this.neonHatAvg += (hatNorm - this.neonHatAvg) * lerpRate(0.1);
 
-      const macroSpan = Math.max(0.18, this.neonMacroPeak - this.neonMacroFloor);
-      const macroRel = Math.max(0, Math.min(1, (this.neonMacroAvg - this.neonMacroFloor) / macroSpan));
-      // Blend sustained relative intensity with gentle absolute energy bias so quiet intros stay blue
-      const targetMood = Math.max(0, Math.min(1, macroRel * 0.72 + Math.max(0, this.neonMacroAvg - 0.25) * 0.65));
-      const moodTau = targetMood > this.neonMood ? 1.4 : 2.6;
-      this.neonMood += (targetMood - this.neonMood) * lerpRate(moodTau);
+      const kickSpike = Math.max(0, (bNorm - this.neonKickAvg * 1.06) / Math.max(0.14, this.neonKickAvg + 0.08));
+      const snareSpike = Math.max(0, (sNorm - this.neonSnareAvg * 1.08) / Math.max(0.14, this.neonSnareAvg + 0.08));
+      const hatSpike = Math.max(0, (hatNorm - this.neonHatAvg * 1.12) / Math.max(0.12, this.neonHatAvg + 0.08));
+      const drumRaw = Math.max(
+        0,
+        Math.min(1, Math.max(kickSpike * 1.35, snareSpike * 1.25, hatSpike * 0.95) + bassFlux * 2.8),
+      );
+      this.neonDrum += (drumRaw - this.neonDrum) * (drumRaw > this.neonDrum ? lerpRate(0.012) : lerpRate(0.11));
+
+      // Responsive Drive ("Драйв") intensity in sync with the actual music (no multi-second lag):
+      // Combines full-band loudness + spectral density ("wall of sound") + bass weight.
+      // Single-stage fast smoothing ignores 50ms drum blips yet shifts RIGHT ON TIME for choruses & calms cleanly in quiet parts.
+      const densityBoost = Math.min(1, densityRaw * 1.25);
+      const rawHeavy = fullNorm * 0.5 + densityBoost * 0.34 + bNorm * 0.16;
+      const driveTau = rawHeavy > this.neonDriveFast ? 0.16 : 0.36;
+      this.neonDriveFast += (rawHeavy - this.neonDriveFast) * lerpRate(driveTau);
+
+      // Slow per-song reference bounds (conservative defaults so sparse intros start blue)
+      const lowRate = this.neonDriveFast < this.neonDriveLow ? lerpRate(1.2) : lerpRate(16.0);
+      const highRate = this.neonDriveFast > this.neonDriveHigh ? lerpRate(0.45) : lerpRate(22.0);
+      this.neonDriveLow += (this.neonDriveFast - this.neonDriveLow) * lowRate;
+      this.neonDriveHigh += (this.neonDriveFast - this.neonDriveHigh) * highRate;
+
+      const driveSpan = Math.max(0.18, this.neonDriveHigh - this.neonDriveLow);
+      const relDrive = Math.max(0, Math.min(1, (this.neonDriveFast - this.neonDriveLow) / driveSpan));
+      // Absolute floor gate prevents quiet/sparse parts from drifting up into red
+      const absGate = Math.max(0, Math.min(1, (this.neonDriveFast - 0.18) / 0.34));
+      this.neonMood = Math.max(
+        0,
+        Math.min(1, Math.pow(relDrive, 1.15) * absGate * 0.92 + Math.max(0, this.neonDriveFast - 0.58) * 0.85),
+      );
     } else {
-      // Punchy fallback beat pulse & calm macro wave when browser blocks spectrum capture
+      // Punchy fallback beat pulse when browser blocks spectrum capture; keep Drive cool blue instead of fake red
       const t = performance.now() / 1000;
       const beat = Math.pow(0.5 + 0.5 * Math.sin(t * Math.PI * 2 * 2.15), 3.6);
       const offBeat = Math.pow(0.5 + 0.5 * Math.sin(t * Math.PI * 2 * 4.3 + 0.8), 4.0) * 0.45;
-      const wave = 0.5 + 0.5 * Math.sin(t * 0.36); // slow ~17s phrase wave
+      const wave = 0.5 + 0.5 * Math.sin(t * 0.42);
       const targetEnergy = Math.min(1, 0.1 + beat * 0.62 + offBeat * 0.32 + wave * 0.2);
-      const targetSurge = Math.max(0, wave - 0.48) * 1.15;
-      const targetMood = Math.max(0, Math.min(1, wave * 0.88));
+      const targetSurge = Math.max(0, wave - 0.5) * 1.0;
+      const targetDrum = Math.min(1, Math.pow(beat, 1.5) * 0.95 + offBeat * 0.65);
       this.neonBass += (Math.min(1, beat + offBeat * 0.5) - this.neonBass) * lerpRate(0.045);
+      this.neonDrum += (targetDrum - this.neonDrum) * lerpRate(0.025);
       this.neonEnergy += (targetEnergy - this.neonEnergy) * lerpRate(0.07);
       this.neonSurge += (targetSurge - this.neonSurge) * lerpRate(0.18);
-      this.neonMood += (targetMood - this.neonMood) * lerpRate(1.5);
+      this.neonMood += (0.14 - this.neonMood) * lerpRate(0.6);
     }
 
     return {
       energy: this.neonEnergy,
       bass: this.neonBass,
+      drum: this.neonDrum,
       surge: this.neonSurge,
       mood: this.neonMood,
       active: true,
