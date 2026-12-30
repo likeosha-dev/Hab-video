@@ -2726,7 +2726,7 @@ export function TetrisGame({
             <p className="kadr-muted-text truncate text-[10px]">
               {musicPaused || trackId === 'off' || musicVolume === 0
                 ? 'Тонарм поднят · нажмите Play'
-                : 'Винил · усилитель · 2 колонки в такт музыке'}
+                : activeTrackMeta.artist || (isPlayingCustom ? 'Моя музыка' : '8-bit')}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">

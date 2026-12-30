@@ -46,6 +46,7 @@ export interface TetrisTrackMeta {
   id: TetrisTrackId;
   label: string;
   shortLabel: string;
+  artist?: string;
   group: 'classic' | 'covers' | 'custom' | 'none';
   audioUrl?: string;
 }
@@ -70,13 +71,14 @@ export function isCustomTrackId(id: string): id is CustomTrackId {
 }
 
 export const TETRIS_TRACKS: TetrisTrackMeta[] = [
-  { id: 'theme_a', label: 'Тема A (Коробейники)', shortLabel: 'Коробейники', group: 'classic' },
-  { id: 'theme_b', label: 'Тема B (Аркада)', shortLabel: 'Тема B', group: 'classic' },
-  { id: 'theme_c', label: 'Тема C (Бах)', shortLabel: 'Тема C (Бах)', group: 'classic' },
+  { id: 'theme_a', label: 'Тема A (Коробейники)', shortLabel: 'Коробейники', artist: 'Tetris Classic', group: 'classic' },
+  { id: 'theme_b', label: 'Тема B (Аркада)', shortLabel: 'Тема B', artist: 'Arcade Edition', group: 'classic' },
+  { id: 'theme_c', label: 'Тема C (Бах)', shortLabel: 'Тема C (Бах)', artist: 'Иоганн Себастьян Бах', group: 'classic' },
   {
     id: 'revenga',
     label: 'SOAD — Revenga (8-bit)',
     shortLabel: 'Revenga',
+    artist: 'System Of A Down',
     group: 'covers',
     audioUrl: '/audio/tetris-revenga.mp3',
   },
@@ -84,6 +86,7 @@ export const TETRIS_TRACKS: TetrisTrackMeta[] = [
     id: 'question',
     label: 'SOAD — Question! (8-bit)',
     shortLabel: 'Question!',
+    artist: 'System Of A Down',
     group: 'covers',
     audioUrl: '/audio/tetris-question.mp3',
   },
@@ -91,6 +94,7 @@ export const TETRIS_TRACKS: TetrisTrackMeta[] = [
     id: 'radio_video',
     label: 'SOAD — Radio/Video (8-bit)',
     shortLabel: 'Radio/Video',
+    artist: 'System Of A Down',
     group: 'covers',
     audioUrl: '/audio/tetris-radio-video.mp3',
   },
@@ -98,6 +102,7 @@ export const TETRIS_TRACKS: TetrisTrackMeta[] = [
     id: 'toxicity',
     label: 'SOAD — Toxicity (8-bit)',
     shortLabel: 'Toxicity',
+    artist: 'System Of A Down',
     group: 'covers',
     audioUrl: '/audio/tetris-toxicity.mp3',
   },
@@ -105,6 +110,7 @@ export const TETRIS_TRACKS: TetrisTrackMeta[] = [
     id: 'innervision',
     label: 'SOAD — Innervision (8-bit)',
     shortLabel: 'Innervision',
+    artist: 'System Of A Down',
     group: 'covers',
     audioUrl: '/audio/tetris-innervision.mp3',
   },
@@ -112,6 +118,7 @@ export const TETRIS_TRACKS: TetrisTrackMeta[] = [
     id: 'faint',
     label: 'Linkin Park — Faint (8-bit)',
     shortLabel: 'Faint',
+    artist: 'Linkin Park',
     group: 'covers',
     audioUrl: '/audio/tetris-faint.mp3',
   },
@@ -119,6 +126,7 @@ export const TETRIS_TRACKS: TetrisTrackMeta[] = [
     id: 'american_idiot',
     label: 'Green Day — American Idiot (8-bit)',
     shortLabel: 'American Idiot',
+    artist: 'Green Day',
     group: 'covers',
     audioUrl: '/audio/tetris-american-idiot.mp3',
   },
@@ -126,6 +134,7 @@ export const TETRIS_TRACKS: TetrisTrackMeta[] = [
     id: 'whatsername',
     label: 'Green Day — Whatsername (8-bit)',
     shortLabel: 'Whatsername',
+    artist: 'Green Day',
     group: 'covers',
     audioUrl: '/audio/tetris-whatsername.mp3',
   },
@@ -133,6 +142,7 @@ export const TETRIS_TRACKS: TetrisTrackMeta[] = [
     id: 'blow_out',
     label: 'Radiohead — Blow Out (8-bit)',
     shortLabel: 'Blow Out',
+    artist: 'Radiohead',
     group: 'covers',
     audioUrl: '/audio/tetris-blow-out.mp3',
   },
@@ -140,6 +150,7 @@ export const TETRIS_TRACKS: TetrisTrackMeta[] = [
     id: 'chop_suey',
     label: 'SOAD — Chop Suey! (8-bit)',
     shortLabel: 'Chop Suey!',
+    artist: 'System Of A Down',
     group: 'covers',
     audioUrl: '/audio/tetris-chop-suey.mp3',
   },
@@ -147,6 +158,7 @@ export const TETRIS_TRACKS: TetrisTrackMeta[] = [
     id: 'symphony_of_destruction',
     label: 'Megadeth — Symphony of Destruction (8-bit)',
     shortLabel: 'Symphony of Destruction',
+    artist: 'Megadeth',
     group: 'covers',
     audioUrl: '/audio/tetris-symphony-of-destruction.mp3',
   },
@@ -154,6 +166,7 @@ export const TETRIS_TRACKS: TetrisTrackMeta[] = [
     id: 'dig',
     label: 'Mudvayne — Dig (8-bit)',
     shortLabel: 'Dig',
+    artist: 'Mudvayne',
     group: 'covers',
     audioUrl: '/audio/tetris-dig.mp3',
   },
@@ -161,6 +174,7 @@ export const TETRIS_TRACKS: TetrisTrackMeta[] = [
     id: 'sin',
     label: 'Nine Inch Nails — Sin (8-bit)',
     shortLabel: 'Sin',
+    artist: 'Nine Inch Nails',
     group: 'covers',
     audioUrl: '/audio/tetris-sin.mp3',
   },
@@ -168,6 +182,7 @@ export const TETRIS_TRACKS: TetrisTrackMeta[] = [
     id: 'freak_on_a_leash',
     label: 'Korn — Freak On A Leash (8-bit)',
     shortLabel: 'Freak On A Leash',
+    artist: 'Korn',
     group: 'covers',
     audioUrl: '/audio/tetris-freak-on-a-leash.mp3',
   },
@@ -175,6 +190,7 @@ export const TETRIS_TRACKS: TetrisTrackMeta[] = [
     id: 'knights_of_cydonia',
     label: 'Muse — Knights Of Cydonia (8-bit)',
     shortLabel: 'Knights Of Cydonia',
+    artist: 'Muse',
     group: 'covers',
     audioUrl: '/audio/tetris-knights-of-cydonia.mp3',
   },
@@ -182,6 +198,7 @@ export const TETRIS_TRACKS: TetrisTrackMeta[] = [
     id: 'dragula',
     label: 'Rob Zombie — Dragula (8-bit)',
     shortLabel: 'Dragula',
+    artist: 'Rob Zombie',
     group: 'covers',
     audioUrl: '/audio/tetris-dragula.mp3',
   },
@@ -189,6 +206,7 @@ export const TETRIS_TRACKS: TetrisTrackMeta[] = [
     id: 'james_dean',
     label: "Sleeping With Sirens — If I'm James Dean, You're Audrey Hepburn (8-bit)",
     shortLabel: "If I'm James Dean",
+    artist: 'Sleeping With Sirens',
     group: 'covers',
     audioUrl: '/audio/tetris-if-im-james-dean.mp3',
   },
@@ -196,6 +214,7 @@ export const TETRIS_TRACKS: TetrisTrackMeta[] = [
     id: 'got_the_life',
     label: 'Korn — Got The Life (8-bit)',
     shortLabel: 'Got The Life',
+    artist: 'Korn',
     group: 'covers',
     audioUrl: '/audio/tetris-got-the-life.mp3',
   },
@@ -1544,12 +1563,175 @@ function ensureCustomUnloadCleanup(): void {
   window.addEventListener('pagehide', revokeCustomTrackUrls);
 }
 
-function formatCustomTrackNames(fileName: string, slot: number): { label: string; shortLabel: string } {
+function formatCustomTrackNames(
+  fileName: string,
+  slot: number,
+): { label: string; shortLabel: string; artist: string } {
   const withoutExt = fileName.replace(/\.[^./\\]+$/, '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim();
   const base = withoutExt || `Моя песня ${slot}`;
   const label = base.length > 64 ? `${base.slice(0, 61).trimEnd()}…` : base;
   const shortLabel = base.length > 22 ? `${base.slice(0, 19).trimEnd()}…` : base;
-  return { label, shortLabel };
+  const sepMatch = base.match(/^(.+?)\s+[—–-]\s+(.+)$/);
+  let artist = 'Моя музыка';
+  if (sepMatch) {
+    const candidate = sepMatch[1].trim();
+    if (candidate && !/^\d{1,3}$/.test(candidate)) {
+      artist = candidate.length > 48 ? `${candidate.slice(0, 45).trimEnd()}…` : candidate;
+    }
+  }
+  return { label, shortLabel, artist };
+}
+
+function decodeTextBytes(bytes: Uint8Array, encoding: number): string {
+  try {
+    if (encoding === 1) {
+      if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+        return new TextDecoder('utf-16be').decode(bytes.subarray(2));
+      }
+      if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+        return new TextDecoder('utf-16le').decode(bytes.subarray(2));
+      }
+      return new TextDecoder('utf-16le').decode(bytes);
+    }
+    if (encoding === 2) return new TextDecoder('utf-16be').decode(bytes);
+    if (encoding === 3) return new TextDecoder('utf-8').decode(bytes);
+    return new TextDecoder('iso-8859-1').decode(bytes);
+  } catch {
+    return '';
+  }
+}
+
+function parseEmbeddedArtistFromBuffer(buf: ArrayBuffer): string | null {
+  const u8 = new Uint8Array(buf);
+  const view = new DataView(buf);
+  if (u8.length < 16) return null;
+
+  // 1) ID3v2 (MP3 / WAV / some FLAC)
+  if (u8[0] === 0x49 && u8[1] === 0x44 && u8[2] === 0x33) {
+    const ver = u8[3];
+    const tagSize =
+      ((u8[6] & 0x7f) << 21) | ((u8[7] & 0x7f) << 14) | ((u8[8] & 0x7f) << 7) | (u8[9] & 0x7f);
+    const limit = Math.min(u8.length, 10 + tagSize);
+    let pos = 10;
+    let fallbackArtist = '';
+    while (pos + 10 <= limit) {
+      const id = String.fromCharCode(u8[pos], u8[pos + 1], u8[pos + 2], u8[pos + 3]);
+      if (id === '\0\0\0\0') break;
+      const frameSize =
+        ver === 4
+          ? ((u8[pos + 4] & 0x7f) << 21) |
+            ((u8[pos + 5] & 0x7f) << 14) |
+            ((u8[pos + 6] & 0x7f) << 7) |
+            (u8[pos + 7] & 0x7f)
+          : view.getUint32(pos + 4, false);
+      if (frameSize <= 0 || pos + 10 + frameSize > limit) break;
+      if (id === 'TPE1' || id === 'TPE2') {
+        const encoding = u8[pos + 10];
+        const raw = decodeTextBytes(u8.subarray(pos + 11, pos + 10 + frameSize), encoding)
+          .replace(/\0/g, '')
+          .trim();
+        if (raw) {
+          if (id === 'TPE1') return raw.length > 48 ? `${raw.slice(0, 45).trimEnd()}…` : raw;
+          if (!fallbackArtist) fallbackArtist = raw;
+        }
+      }
+      pos += 10 + frameSize;
+    }
+    if (fallbackArtist) {
+      return fallbackArtist.length > 48 ? `${fallbackArtist.slice(0, 45).trimEnd()}…` : fallbackArtist;
+    }
+  }
+
+  // 2) FLAC Vorbis comment block (type 4)
+  if (u8[0] === 0x66 && u8[1] === 0x4c && u8[2] === 0x61 && u8[3] === 0x43) {
+    let pos = 4;
+    const utf8 = new TextDecoder('utf-8');
+    while (pos + 4 <= u8.length) {
+      const header = u8[pos];
+      const isLast = (header & 0x80) !== 0;
+      const blockType = header & 0x7f;
+      const blockLen = (u8[pos + 1] << 16) | (u8[pos + 2] << 8) | u8[pos + 3];
+      const bodyStart = pos + 4;
+      const bodyEnd = bodyStart + blockLen;
+      if (blockType === 4 && bodyEnd <= u8.length && blockLen >= 8) {
+        let p = bodyStart;
+        const vendorLen = view.getUint32(p, true);
+        p += 4 + vendorLen;
+        if (p + 4 <= bodyEnd) {
+          const count = view.getUint32(p, true);
+          p += 4;
+          let fallbackArtist = '';
+          for (let i = 0; i < count && p + 4 <= bodyEnd; i++) {
+            const len = view.getUint32(p, true);
+            p += 4;
+            if (p + len > bodyEnd) break;
+            const entry = utf8.decode(u8.subarray(p, p + len));
+            p += len;
+            const eq = entry.indexOf('=');
+            if (eq > 0) {
+              const key = entry.slice(0, eq).toUpperCase();
+              const val = entry.slice(eq + 1).trim();
+              if (val) {
+                if (key === 'ARTIST') return val.length > 48 ? `${val.slice(0, 45).trimEnd()}…` : val;
+                if (key === 'ALBUMARTIST' && !fallbackArtist) fallbackArtist = val;
+              }
+            }
+          }
+          if (fallbackArtist) {
+            return fallbackArtist.length > 48 ? `${fallbackArtist.slice(0, 45).trimEnd()}…` : fallbackArtist;
+          }
+        }
+        break;
+      }
+      if (isLast || bodyEnd > u8.length) break;
+      pos = bodyEnd;
+    }
+  }
+
+  // 3) Lightweight MP4/M4A ©ART atom scan
+  for (let i = 0; i + 24 < u8.length; i++) {
+    if (u8[i] === 0xa9 && u8[i + 1] === 0x41 && u8[i + 2] === 0x52 && u8[i + 3] === 0x54) {
+      const dataPos = i + 4;
+      if (
+        dataPos + 16 < u8.length &&
+        u8[dataPos + 4] === 0x64 &&
+        u8[dataPos + 5] === 0x61 &&
+        u8[dataPos + 6] === 0x74 &&
+        u8[dataPos + 7] === 0x61
+      ) {
+        const size = view.getUint32(dataPos, false);
+        if (size > 16 && dataPos + size <= u8.length) {
+          const val = new TextDecoder('utf-8').decode(u8.subarray(dataPos + 16, dataPos + size)).trim();
+          if (val) return val.length > 48 ? `${val.slice(0, 45).trimEnd()}…` : val;
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
+function hydrateCustomTrackArtist(file: File, targetId: CustomTrackId, expectedUrl: string): void {
+  try {
+    void file
+      .slice(0, 262144)
+      .arrayBuffer()
+      .then((buf) => {
+        const parsedArtist = parseEmbeddedArtistFromBuffer(buf);
+        if (!parsedArtist) return;
+        const idx = customTracks.findIndex((t) => t.id === targetId && t.audioUrl === expectedUrl);
+        if (idx === -1 || customTracks[idx].artist === parsedArtist) return;
+        const nextTracks = [...customTracks];
+        nextTracks[idx] = { ...nextTracks[idx], artist: parsedArtist };
+        customTracks = nextTracks;
+        updateMusicState({ customTracks }, { restart: false });
+      })
+      .catch(() => {
+        // Ignore unreadable metadata headers
+      });
+  } catch {
+    // Ignore slice errors
+  }
 }
 
 function isSupportedAudioFile(file: File): boolean {
@@ -1739,12 +1921,13 @@ export function addOrReplaceCustomTrack(
     return { ok: false, error: 'Не удалось открыть выбранный аудиофайл.' };
   }
 
-  const { label, shortLabel } = formatCustomTrackNames(file.name, targetSlot);
+  const { label, shortLabel, artist } = formatCustomTrackNames(file.name, targetSlot);
   const entry: CustomTrackEntry = {
     id: targetId,
     slot: targetSlot,
     label,
     shortLabel,
+    artist,
     group: 'custom',
     audioUrl: objectUrl,
     fileName: file.name,
@@ -1777,6 +1960,8 @@ export function addOrReplaceCustomTrack(
     },
     { restart: true },
   );
+
+  hydrateCustomTrackArtist(file, targetId, objectUrl);
 
   if (urlToRevoke) {
     try {
