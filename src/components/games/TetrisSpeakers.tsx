@@ -169,6 +169,7 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
     const [exitingMoved, setExitingMoved] = useState(false);
 
     const prevTrackRef = useRef<TetrisTrackId>(trackId);
+    const prevShortLabelRef = useRef<string>(trackShortLabel);
     const swapTimersRef = useRef<number[]>([]);
     const swapStageRef = useRef<SwapStage>('idle');
     swapStageRef.current = swapStage;
@@ -176,9 +177,10 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
     isPlayingRef.current = isPlaying;
 
     useEffect(() => {
-      if (prevTrackRef.current === trackId) return;
+      if (prevTrackRef.current === trackId && prevShortLabelRef.current === trackShortLabel) return;
       const prevId = prevTrackRef.current;
       prevTrackRef.current = trackId;
+      prevShortLabelRef.current = trackShortLabel;
 
       for (const timer of swapTimersRef.current) {
         window.clearTimeout(timer);
@@ -281,6 +283,7 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
       vuLeft: 0,
       vuRight: 0,
       lastColorKey: ['', ''],
+      lastCenterKey: '',
       lastColorPaintTs: 0,
     });
 
@@ -317,10 +320,11 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
           const activeNeonMix = neonAmt > 0.01 ? neonAmt : 0.16;
           const centerColor = visual.leftColor;
           const rightColor = visual.rightColor;
-          const canRepaintColor = now - st.lastColorPaintTs >= 75;
+          const canRepaintColor = now - st.lastColorPaintTs >= 120;
           const centerKey = `${centerColor.r},${centerColor.g},${centerColor.b}`;
 
-          if (st.lastColorKey[0] === '' || (st.lastColorKey[0] !== centerKey && canRepaintColor)) {
+          if (st.lastCenterKey === '' || (st.lastCenterKey !== centerKey && canRepaintColor)) {
+            st.lastCenterKey = centerKey;
             const cStr = `${centerColor.r}, ${centerColor.g}, ${centerColor.b}`;
             const rStr = `${rightColor.r}, ${rightColor.g}, ${rightColor.b}`;
             if (platterGlowRef.current) {

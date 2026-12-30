@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
   ArrowDown,
   ArrowDownToLine,
@@ -12,11 +12,14 @@ import {
   Music,
   Pause,
   Play,
+  Plus,
+  RefreshCw,
   RotateCcw,
   RotateCw,
   SlidersHorizontal,
   Sparkles,
   Speaker,
+  Trash2,
   Volume1,
   Volume2,
   VolumeX,
@@ -31,7 +34,11 @@ import {
   type SaveGameRecordInput,
 } from './gameScores';
 import {
+  addOrReplaceCustomTrack,
   getSharedTetrisPlayer,
+  getTetrisTrackMeta,
+  MAX_CUSTOM_TRACKS,
+  removeCustomTrack,
   selectTetrisMusicTrack,
   setTetrisLifecycle,
   setTetrisMusicVolumeLevel,
@@ -41,6 +48,7 @@ import {
   toggleTetrisMusicMute,
   toggleTetrisMusicPause,
   useTetrisMusicStore,
+  type CustomTrackId,
   type TetrisTrackId,
 } from './tetrisMusic';
 import { triggerCustomHaptic } from '../../utils/feedback';
@@ -411,7 +419,8 @@ export function TetrisGame({
   const speakersRef = useRef<TetrisSpeakersHandle | null>(null);
 
   const musicStore = useTetrisMusicStore();
-  const { trackId, musicVolume, musicPaused, speakersMode } = musicStore;
+  const { trackId, musicVolume, musicPaused, speakersMode, customTracks } = musicStore;
+  const activeTrackMeta = getTetrisTrackMeta(trackId);
 
   const [boardSize, setBoardSize] = useState<{ w: number; h: number }>({ w: 200, h: 400 });
   const [phase, setPhase] = useState<GamePhase>('TITLE_MENU');
@@ -421,6 +430,10 @@ export function TetrisGame({
   const [neonPrefs, setNeonPrefs] = useState<NeonPrefs>(() => loadNeonPrefs());
   const [garlandEnabled, setGarlandEnabled] = useState<boolean>(() => loadGarlandEnabled());
   const [neonSettingsOpen, setNeonSettingsOpen] = useState(false);
+  const [customSongsOpen, setCustomSongsOpen] = useState(false);
+  const [customError, setCustomError] = useState<string | null>(null);
+  const customFileInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingReplaceSlotRef = useRef<CustomTrackId | undefined>(undefined);
   const [themeAccentHex, setThemeAccentHex] = useState<string>(() => resolveThemeAccentHex());
   const [localBest, setLocalBest] = useState(bestScore);
   const [localBestLines, setLocalBestLines] = useState(bestLines);
@@ -509,6 +522,11 @@ export function TetrisGame({
 
   useEffect(() => {
     onSpeakersModeChange?.(speakersMode);
+    if (!speakersMode) {
+      setCustomSongsOpen(false);
+      setCustomError(null);
+      pendingReplaceSlotRef.current = undefined;
+    }
   }, [onSpeakersModeChange, speakersMode]);
 
   useEffect(() => {
@@ -1030,6 +1048,34 @@ export function TetrisGame({
 
   const handleToggleMute = () => {
     toggleTetrisMusicMute();
+  };
+
+  const handleOpenCustomPicker = (replaceId?: CustomTrackId) => {
+    setCustomError(null);
+    pendingReplaceSlotRef.current = replaceId;
+    if (customFileInputRef.current) {
+      customFileInputRef.current.value = '';
+      customFileInputRef.current.click();
+    }
+  };
+
+  const handleCustomFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    const replaceId = pendingReplaceSlotRef.current;
+    pendingReplaceSlotRef.current = undefined;
+    e.target.value = '';
+    if (!file) return;
+    const result = addOrReplaceCustomTrack(file, replaceId);
+    if (!result.ok) {
+      setCustomError(result.error);
+    } else {
+      setCustomError(null);
+    }
+  };
+
+  const handleRemoveCustomTrack = (id: CustomTrackId) => {
+    removeCustomTrack(id);
+    setCustomError(null);
   };
 
   const updateNeonPrefs = (patch: Partial<NeonPrefs>) => {
@@ -1566,7 +1612,7 @@ export function TetrisGame({
           const hue = neonRgbHueRef.current;
           const hueBucket = Math.floor(hue / 3);
           const shouldPaintRgb =
-            modeChanged || (hueBucket !== neonCache.hueBucket && now - neonCache.lastColorUpdateTs >= 75);
+            modeChanged || (hueBucket !== neonCache.hueBucket && now - neonCache.lastColorUpdateTs >= 105);
 
           if (shouldPaintRgb) {
             neonCache.mode = mode;
@@ -1633,7 +1679,7 @@ export function TetrisGame({
             modeChanged ||
             neonCache.r < 0 ||
             (!isDynamic && colorDelta > 0) ||
-            (isDynamic && colorDelta >= 8 && now - neonCache.lastColorUpdateTs >= 80);
+            (isDynamic && colorDelta >= 10 && now - neonCache.lastColorUpdateTs >= 105);
 
           if (shouldPaintColor) {
             neonCache.mode = mode;
@@ -1848,6 +1894,15 @@ export function TetrisGame({
                 </option>
               ))}
             </optgroup>
+            {speakersMode && customTracks.length > 0 && (
+              <optgroup label={`Мои песни (${customTracks.length}/${MAX_CUSTOM_TRACKS})`}>
+                {customTracks.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.slot}. {t.label}
+                  </option>
+                ))}
+              </optgroup>
+            )}
             {TETRIS_TRACKS.filter((t) => t.group === 'none').map((t) => (
               <option key={t.id} value={t.id}>
                 {t.label}
@@ -2230,8 +2285,8 @@ export function TetrisGame({
           <TetrisSpeakers
             ref={speakersRef}
             trackId={trackId}
-            trackLabel={TETRIS_TRACKS.find((t) => t.id === trackId)?.label ?? 'Музыка'}
-            trackShortLabel={TETRIS_TRACKS.find((t) => t.id === trackId)?.shortLabel ?? 'Трек'}
+            trackLabel={activeTrackMeta.label}
+            trackShortLabel={activeTrackMeta.shortLabel}
             isPlaying={!musicPaused && trackId !== 'off' && musicVolume > 0}
             musicVolume={trackId === 'off' ? 0 : musicVolume}
             onTogglePlayPause={handleToggleMusicPause}
@@ -2418,25 +2473,161 @@ export function TetrisGame({
 
       {/* Bottom Bar in Speakers Mode OR Main Tetris Keypad */}
       {speakersMode ? (
-        <div className="relative z-20 flex w-full max-w-[660px] shrink-0 items-center justify-between gap-2 rounded-xl border kadr-subsurface px-3 py-2">
-          <div className="min-w-0">
-            <p className="truncate text-xs font-semibold">
-              {TETRIS_TRACKS.find((t) => t.id === trackId)?.label ?? 'Музыка'}
-            </p>
+        <div className="relative z-30 flex w-full max-w-[660px] shrink-0 items-center justify-between gap-2 rounded-xl border kadr-subsurface px-3 py-2">
+          <input
+            ref={customFileInputRef}
+            type="file"
+            accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac,.webm,.opus"
+            onChange={handleCustomFileChange}
+            className="hidden"
+          />
+
+          {/* Popover: Ephemeral Custom Songs (max 5 slots, speakers mode only) */}
+          {customSongsOpen && (
+            <div className="kadr-modal absolute inset-x-0 bottom-full z-40 mb-2 rounded-xl border p-3 shadow-2xl backdrop-blur-md">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <Music className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
+                    <span className="text-xs font-semibold">
+                      Мои песни ({customTracks.length}/{MAX_CUSTOM_TRACKS})
+                    </span>
+                  </div>
+                  <p className="kadr-muted-text mt-0.5 text-[10px] leading-snug">
+                    Только в режиме колонок · без сервера · сбросятся при выходе
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCustomSongsOpen(false)}
+                  aria-label="Закрыть мои песни"
+                  className="kadr-muted-text flex h-6 w-6 shrink-0 items-center justify-center rounded-md hover:bg-black/5 dark:hover:bg-white/10"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              {customTracks.length > 0 && (
+                <div className="mt-2.5 max-h-[210px] space-y-1.5 overflow-y-auto pr-0.5">
+                  {customTracks.map((song) => {
+                    const isCurrent = trackId === song.id;
+                    return (
+                      <div
+                        key={song.id}
+                        className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 transition-colors ${
+                          isCurrent
+                            ? 'border-blue-500/60 bg-blue-500/10 dark:border-blue-400/60 dark:bg-blue-500/15'
+                            : 'kadr-control'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleSelectTrack(song.id)}
+                          aria-label={`Включить ${song.label}`}
+                          className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                        >
+                          <span
+                            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[10px] font-bold ${
+                              isCurrent
+                                ? 'bg-blue-600 text-white dark:bg-blue-500'
+                                : 'kadr-subsurface border kadr-muted-text'
+                            }`}
+                          >
+                            {isCurrent && !musicPaused ? (
+                              <Pause className="h-3 w-3" />
+                            ) : (
+                              <Play className="h-3 w-3" />
+                            )}
+                          </span>
+                          <span className="truncate text-[11px] font-semibold">
+                            {song.slot}. {song.label}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenCustomPicker(song.id)}
+                          aria-label={`Заменить песню ${song.slot}`}
+                          title="Заменить песню"
+                          className="kadr-control inline-flex h-6 shrink-0 items-center gap-1 rounded-md border px-1.5 text-[10px] font-semibold hover:border-blue-500/50 dark:hover:border-blue-400/50"
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                          <span className="hidden sm:inline">Заменить</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveCustomTrack(song.id)}
+                          aria-label={`Удалить песню ${song.slot}`}
+                          title="Удалить"
+                          className="kadr-muted-text flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-transparent hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {customError && (
+                <p className="mt-2 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-700 dark:text-rose-300">
+                  {customError}
+                </p>
+              )}
+
+              <div className="mt-2.5 flex items-center justify-between gap-2">
+                {customTracks.length < MAX_CUSTOM_TRACKS ? (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenCustomPicker()}
+                    className="kadr-btn-primary inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>
+                      Добавить песню ({customTracks.length}/{MAX_CUSTOM_TRACKS})
+                    </span>
+                  </button>
+                ) : (
+                  <p className="kadr-subsurface kadr-muted-text w-full rounded-lg border px-2.5 py-1.5 text-center text-[11px]">
+                    Лимит 5/5 — можно только заменить любую песню выше
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-xs font-semibold">{activeTrackMeta.label}</p>
             <p className="kadr-muted-text truncate text-[10px]">
               {musicPaused || trackId === 'off' || musicVolume === 0
                 ? 'Тонарм поднят · нажмите Play'
                 : 'Винил · усилитель · 2 колонки в такт музыке'}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={handleToggleSpeakersMode}
-            className="kadr-btn-primary inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-3 text-xs font-semibold whitespace-nowrap"
-          >
-            <Gamepad2 className="h-3.5 w-3.5" />
-            <span>Вернуться в игру</span>
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setCustomSongsOpen((v) => !v)}
+              aria-expanded={customSongsOpen}
+              title="Добавить или заменить свои песни (до 5 шт.)"
+              className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-md border px-2.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+                customSongsOpen || customTracks.length > 0
+                  ? 'border-blue-500/60 bg-blue-500/15 text-blue-600 dark:border-blue-400/60 dark:text-blue-300'
+                  : 'kadr-control hover:border-[#1D4ED8]/50 dark:hover:border-blue-400/50'
+              }`}
+            >
+              <Plus className="h-3.5 w-3.5 shrink-0" />
+              <span>Мои ({customTracks.length}/{MAX_CUSTOM_TRACKS})</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleToggleSpeakersMode}
+              className="kadr-btn-primary inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-3 text-xs font-semibold whitespace-nowrap"
+            >
+              <Gamepad2 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Вернуться в игру</span>
+              <span className="sm:hidden">Игра</span>
+            </button>
+          </div>
         </div>
       ) : (
         <>

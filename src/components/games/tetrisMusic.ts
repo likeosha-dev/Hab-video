@@ -15,16 +15,58 @@ export type AudioTrackId =
   | 'blow_out'
   | 'chop_suey'
   | 'symphony_of_destruction'
-  | 'dig';
+  | 'dig'
+  | 'sin'
+  | 'freak_on_a_leash'
+  | 'knights_of_cydonia'
+  | 'dragula'
+  | 'james_dean'
+  | 'got_the_life';
 
-export type TetrisTrackId = SynthTrackId | AudioTrackId | 'off';
+export type CustomTrackId =
+  | 'custom_1'
+  | 'custom_2'
+  | 'custom_3'
+  | 'custom_4'
+  | 'custom_5';
+
+export const MAX_CUSTOM_TRACKS = 5;
+
+export const CUSTOM_TRACK_IDS: readonly CustomTrackId[] = [
+  'custom_1',
+  'custom_2',
+  'custom_3',
+  'custom_4',
+  'custom_5',
+];
+
+export type TetrisTrackId = SynthTrackId | AudioTrackId | CustomTrackId | 'off';
 
 export interface TetrisTrackMeta {
   id: TetrisTrackId;
   label: string;
   shortLabel: string;
-  group: 'classic' | 'covers' | 'none';
+  group: 'classic' | 'covers' | 'custom' | 'none';
   audioUrl?: string;
+}
+
+export interface CustomTrackEntry extends TetrisTrackMeta {
+  id: CustomTrackId;
+  slot: 1 | 2 | 3 | 4 | 5;
+  group: 'custom';
+  audioUrl: string;
+  fileName: string;
+  fileSize: number;
+}
+
+export function isCustomTrackId(id: string): id is CustomTrackId {
+  return (
+    id === 'custom_1' ||
+    id === 'custom_2' ||
+    id === 'custom_3' ||
+    id === 'custom_4' ||
+    id === 'custom_5'
+  );
 }
 
 export const TETRIS_TRACKS: TetrisTrackMeta[] = [
@@ -115,6 +157,48 @@ export const TETRIS_TRACKS: TetrisTrackMeta[] = [
     group: 'covers',
     audioUrl: '/audio/tetris-dig.mp3',
   },
+  {
+    id: 'sin',
+    label: 'Nine Inch Nails — Sin (8-bit)',
+    shortLabel: 'Sin',
+    group: 'covers',
+    audioUrl: '/audio/tetris-sin.mp3',
+  },
+  {
+    id: 'freak_on_a_leash',
+    label: 'Korn — Freak On A Leash (8-bit)',
+    shortLabel: 'Freak On A Leash',
+    group: 'covers',
+    audioUrl: '/audio/tetris-freak-on-a-leash.mp3',
+  },
+  {
+    id: 'knights_of_cydonia',
+    label: 'Muse — Knights Of Cydonia (8-bit)',
+    shortLabel: 'Knights Of Cydonia',
+    group: 'covers',
+    audioUrl: '/audio/tetris-knights-of-cydonia.mp3',
+  },
+  {
+    id: 'dragula',
+    label: 'Rob Zombie — Dragula (8-bit)',
+    shortLabel: 'Dragula',
+    group: 'covers',
+    audioUrl: '/audio/tetris-dragula.mp3',
+  },
+  {
+    id: 'james_dean',
+    label: "Sleeping With Sirens — If I'm James Dean, You're Audrey Hepburn (8-bit)",
+    shortLabel: "If I'm James Dean",
+    group: 'covers',
+    audioUrl: '/audio/tetris-if-im-james-dean.mp3',
+  },
+  {
+    id: 'got_the_life',
+    label: 'Korn — Got The Life (8-bit)',
+    shortLabel: 'Got The Life',
+    group: 'covers',
+    audioUrl: '/audio/tetris-got-the-life.mp3',
+  },
   { id: 'off', label: 'Без музыки', shortLabel: 'Выкл', group: 'none' },
 ];
 
@@ -123,6 +207,10 @@ const TRACK_BY_ID = new Map<TetrisTrackId, TetrisTrackMeta>(
 );
 
 export function getTetrisTrackMeta(id: TetrisTrackId): TetrisTrackMeta {
+  if (isCustomTrackId(id)) {
+    const found = customTracks.find((t) => t.id === id);
+    if (found) return found;
+  }
   return TRACK_BY_ID.get(id) ?? TETRIS_TRACKS[0];
 }
 
@@ -239,6 +327,83 @@ export const VINYL_THEMES: Record<TetrisTrackId, VinylTheme> = {
     labelText: '#f0fdfa',
     subText: 'MUDVAYNE',
     edition: 'BASS 8B',
+  },
+  sin: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #475569 0%, #1e293b 68%, #020617 100%)',
+    labelAccent: '#7dd3fc',
+    labelText: '#f1f5f9',
+    subText: 'NINE INCH NAILS',
+    edition: 'LP · 8-BIT',
+  },
+  freak_on_a_leash: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #d97706 0%, #92400e 68%, #451a03 100%)',
+    labelAccent: '#fcd34d',
+    labelText: '#fffbeb',
+    subText: 'KORN · 8-BIT',
+    edition: 'NU-METAL',
+  },
+  knights_of_cydonia: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #ea580c 0%, #9a3412 68%, #431407 100%)',
+    labelAccent: '#fdba74',
+    labelText: '#fff7ed',
+    subText: 'MUSE · 8-BIT',
+    edition: '33 RPM',
+  },
+  dragula: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #0f766e 0%, #14532d 68%, #052e16 100%)',
+    labelAccent: '#fb923c',
+    labelText: '#f0fdf4',
+    subText: 'ROB ZOMBIE',
+    edition: 'LP · 8-BIT',
+  },
+  james_dean: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #dc2626 0%, #7f1d1d 68%, #111827 100%)',
+    labelAccent: '#f8fafc',
+    labelText: '#fef2f2',
+    subText: 'SLEEPING W/ SIRENS',
+    edition: '8-BIT MIX',
+  },
+  got_the_life: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #a16207 0%, #44403c 68%, #1c1917 100%)',
+    labelAccent: '#fde68a',
+    labelText: '#fefce8',
+    subText: 'KORN · 8-BIT',
+    edition: 'NU-METAL',
+  },
+  custom_1: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #ec4899 0%, #9d174d 68%, #500724 100%)',
+    labelAccent: '#fbcfe8',
+    labelText: '#fdf2f8',
+    subText: 'МОЯ ПЛАСТИНКА · 1',
+    edition: 'USER LP',
+  },
+  custom_2: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #8b5cf6 0%, #5b21b6 68%, #2e1065 100%)',
+    labelAccent: '#ddd6fe',
+    labelText: '#f5f3ff',
+    subText: 'МОЯ ПЛАСТИНКА · 2',
+    edition: 'USER LP',
+  },
+  custom_3: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #06b6d4 0%, #0e7490 68%, #083344 100%)',
+    labelAccent: '#a5f3fc',
+    labelText: '#ecfeff',
+    subText: 'МОЯ ПЛАСТИНКА · 3',
+    edition: 'USER LP',
+  },
+  custom_4: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #22c55e 0%, #15803d 68%, #052e16 100%)',
+    labelAccent: '#bbf7d0',
+    labelText: '#f0fdf4',
+    subText: 'МОЯ ПЛАСТИНКА · 4',
+    edition: 'USER LP',
+  },
+  custom_5: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #f59e0b 0%, #b45309 68%, #451a03 100%)',
+    labelAccent: '#fde68a',
+    labelText: '#fffbeb',
+    subText: 'МОЯ ПЛАСТИНКА · 5',
+    edition: 'USER LP',
   },
   off: {
     labelBg: 'radial-gradient(circle at 35% 30%, #334155 0%, #1e293b 70%, #0f172a 100%)',
@@ -368,6 +533,7 @@ export function loadSavedTetrisTrack(): TetrisTrackId {
 
 export function saveTetrisTrack(track: TetrisTrackId): void {
   if (typeof window === 'undefined') return;
+  if (isCustomTrackId(track)) return;
   try {
     window.localStorage.setItem(TRACK_STORAGE_KEY, track);
   } catch {
@@ -469,7 +635,11 @@ export class TetrisChiptunePlayer {
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!Ctor) return null;
       try {
-        this.ctx = new Ctor();
+        try {
+          this.ctx = new Ctor({ latencyHint: 'playback' });
+        } catch {
+          this.ctx = new Ctor();
+        }
         this.masterGain = this.ctx.createGain();
         this.analyser = this.ctx.createAnalyser();
         this.analyser.fftSize = 512;
@@ -541,11 +711,6 @@ export class TetrisChiptunePlayer {
       this.audioEl.src = url;
       this.currentAudioUrl = url;
       this.endedFired = false;
-      try {
-        this.audioEl.currentTime = 0;
-      } catch {
-        // Ignore seek errors before metadata loads
-      }
     }
     return this.audioEl;
   }
@@ -569,8 +734,13 @@ export class TetrisChiptunePlayer {
     const audio = this.audioEl;
     if (!audio) return;
     const vol = this.getAudioVolume();
-    audio.volume = vol;
-    audio.muted = vol <= 0;
+    if (Math.abs(audio.volume - vol) > 0.002) {
+      audio.volume = vol;
+    }
+    const shouldMute = vol <= 0;
+    if (audio.muted !== shouldMute) {
+      audio.muted = shouldMute;
+    }
   }
 
   public isPlaying(): boolean {
@@ -608,7 +778,7 @@ export class TetrisChiptunePlayer {
   }
 
   public start(track: TetrisTrackId, options?: { restart?: boolean }): void {
-    const meta = TRACK_BY_ID.get(track);
+    const meta = getTetrisTrackMeta(track);
     if (!options?.restart && track !== 'off' && this.isPlaying()) {
       if (meta?.audioUrl && this.currentAudioUrl === meta.audioUrl) {
         this.syncAudioVolume();
@@ -661,7 +831,7 @@ export class TetrisChiptunePlayer {
       } else {
         audio.pause();
       }
-      this.audioSyncTimerId = window.setInterval(() => this.syncAudioVolume(), 400);
+      this.audioSyncTimerId = window.setInterval(() => this.syncAudioVolume(), 750);
       return;
     }
 
@@ -698,7 +868,7 @@ export class TetrisChiptunePlayer {
     this.nextBassTime = startAt;
 
     this.scheduleLoop();
-    this.timerId = window.setInterval(() => this.scheduleLoop(), 60);
+    this.timerId = window.setInterval(() => this.scheduleLoop(), 80);
   }
 
   public stop(): void {
@@ -1018,7 +1188,7 @@ export class TetrisChiptunePlayer {
     if (!this.playing || !this.ctx || this.endedFired) return;
     const data = TRACK_DATA[this.trackId];
     const secPerBeat = 60 / data.bpm;
-    const horizon = this.ctx.currentTime + 0.25;
+    const horizon = this.ctx.currentTime + 0.45;
     const maxLoops = this.trackId === 'theme_c' ? 3 : 2;
 
     while (this.nextLeadTime < horizon) {
@@ -1063,31 +1233,77 @@ export interface TetrisMusicState {
   tetrisMounted: boolean;
   tetrisPlaying: boolean;
   isPlayingNow: boolean;
+  customTracks: readonly CustomTrackEntry[];
 }
 
+const ACCEPTED_AUDIO_EXT_RE = /\.(mp3|wav|ogg|m4a|aac|flac|webm|opus|mp4)$/i;
+
+let customTracks: CustomTrackEntry[] = [];
+let customUnloadBound = false;
+
+function revokeCustomTrackUrls(): void {
+  for (const entry of customTracks) {
+    try {
+      URL.revokeObjectURL(entry.audioUrl);
+    } catch {
+      // Ignore revoke failures
+    }
+  }
+  customTracks = [];
+}
+
+function ensureCustomUnloadCleanup(): void {
+  if (customUnloadBound || typeof window === 'undefined') return;
+  customUnloadBound = true;
+  window.addEventListener('pagehide', revokeCustomTrackUrls);
+}
+
+function formatCustomTrackNames(fileName: string, slot: number): { label: string; shortLabel: string } {
+  const withoutExt = fileName.replace(/\.[^./\\]+$/, '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const base = withoutExt || `Моя песня ${slot}`;
+  const label = base.length > 64 ? `${base.slice(0, 61).trimEnd()}…` : base;
+  const shortLabel = base.length > 22 ? `${base.slice(0, 19).trimEnd()}…` : base;
+  return { label, shortLabel };
+}
+
+function isSupportedAudioFile(file: File): boolean {
+  if (file.type && file.type.startsWith('audio/')) return true;
+  return ACCEPTED_AUDIO_EXT_RE.test(file.name);
+}
+
+const initialBuiltInTrack = loadSavedTetrisTrack();
+let lastBuiltInTrackId: TetrisTrackId = initialBuiltInTrack === 'off' ? 'theme_a' : initialBuiltInTrack;
 const initialVol = loadSavedTetrisVolume();
 let lastNonZeroVolume = initialVol > 0 ? initialVol : 65;
 
 let musicState: TetrisMusicState = {
-  trackId: loadSavedTetrisTrack(),
+  trackId: initialBuiltInTrack,
   musicVolume: initialVol,
   musicPaused: false,
   speakersMode: false,
   tetrisMounted: false,
   tetrisPlaying: false,
   isPlayingNow: false,
+  customTracks: [],
 };
 
 let sharedPlayer: TetrisChiptunePlayer | null = null;
 const musicListeners = new Set<() => void>();
 
+function getPlayableTracks(st: TetrisMusicState): TetrisTrackMeta[] {
+  const builtIn = TETRIS_TRACKS.filter((t) => t.id !== 'off');
+  if (st.speakersMode && st.customTracks.length > 0) {
+    return [...builtIn, ...st.customTracks];
+  }
+  return builtIn;
+}
+
 function computePlayingNow(st: TetrisMusicState): boolean {
-  return (
-    st.trackId !== 'off' &&
-    !st.musicPaused &&
-    st.musicVolume > 0 &&
-    (st.tetrisPlaying || st.speakersMode)
-  );
+  if (st.trackId === 'off' || st.musicPaused || st.musicVolume <= 0) return false;
+  if (isCustomTrackId(st.trackId)) {
+    return st.speakersMode && st.customTracks.some((t) => t.id === st.trackId);
+  }
+  return st.tetrisPlaying || st.speakersMode;
 }
 
 function emitMusicState(): void {
@@ -1129,11 +1345,14 @@ export function getSharedTetrisPlayer(): TetrisChiptunePlayer {
     sharedPlayer.setMusicVolume(musicState.musicVolume);
     sharedPlayer.setOnTrackEnded(() => {
       if (!musicState.isPlayingNow) return;
-      const playable = TETRIS_TRACKS.filter((t) => t.id !== 'off');
+      const playable = getPlayableTracks(musicState);
       if (playable.length === 0) return;
       const curIdx = playable.findIndex((t) => t.id === musicState.trackId);
       const nextTrack = playable[(curIdx + 1) % playable.length].id;
-      saveTetrisTrack(nextTrack);
+      if (!isCustomTrackId(nextTrack)) {
+        lastBuiltInTrackId = nextTrack;
+        saveTetrisTrack(nextTrack);
+      }
       updateMusicState({ trackId: nextTrack }, { restart: true });
     });
   }
@@ -1156,7 +1375,15 @@ export function useTetrisMusicStore(): TetrisMusicState {
 }
 
 export function selectTetrisMusicTrack(nextTrack: TetrisTrackId): void {
-  saveTetrisTrack(nextTrack);
+  if (isCustomTrackId(nextTrack)) {
+    if (!musicState.speakersMode) return;
+    if (!customTracks.some((t) => t.id === nextTrack)) return;
+  } else {
+    if (nextTrack !== 'off') {
+      lastBuiltInTrackId = nextTrack;
+    }
+    saveTetrisTrack(nextTrack);
+  }
   updateMusicState(
     {
       trackId: nextTrack,
@@ -1166,8 +1393,141 @@ export function selectTetrisMusicTrack(nextTrack: TetrisTrackId): void {
   );
 }
 
+export function addOrReplaceCustomTrack(
+  file: File,
+  replaceId?: CustomTrackId,
+): { ok: true; track: CustomTrackEntry } | { ok: false; error: string } {
+  if (!musicState.speakersMode) {
+    return { ok: false, error: 'Свои песни можно добавлять только в режиме колонок.' };
+  }
+  if (!file || file.size <= 0) {
+    return { ok: false, error: 'Файл пустой или не удалось его прочитать.' };
+  }
+  if (!isSupportedAudioFile(file)) {
+    return { ok: false, error: 'Выберите аудиофайл (MP3, WAV, M4A, OGG, FLAC).' };
+  }
+
+  ensureCustomUnloadCleanup();
+
+  let targetId: CustomTrackId;
+  let targetSlot: 1 | 2 | 3 | 4 | 5;
+  let existingIndex = -1;
+
+  if (replaceId) {
+    existingIndex = customTracks.findIndex((t) => t.id === replaceId);
+    if (existingIndex === -1) {
+      return { ok: false, error: 'Слот для замены не найден.' };
+    }
+    targetId = replaceId;
+    targetSlot = customTracks[existingIndex].slot;
+  } else {
+    if (customTracks.length >= MAX_CUSTOM_TRACKS) {
+      return {
+        ok: false,
+        error: 'Добавлено максимум 5 песен. Замените любой из существующих слотов.',
+      };
+    }
+    const usedIds = new Set(customTracks.map((t) => t.id));
+    const freeIdx = CUSTOM_TRACK_IDS.findIndex((id) => !usedIds.has(id));
+    if (freeIdx === -1) {
+      return {
+        ok: false,
+        error: 'Добавлено максимум 5 песен. Замените любой из существующих слотов.',
+      };
+    }
+    targetId = CUSTOM_TRACK_IDS[freeIdx];
+    targetSlot = (freeIdx + 1) as 1 | 2 | 3 | 4 | 5;
+  }
+
+  let objectUrl: string;
+  try {
+    objectUrl = URL.createObjectURL(file);
+  } catch {
+    return { ok: false, error: 'Не удалось открыть выбранный аудиофайл.' };
+  }
+
+  const { label, shortLabel } = formatCustomTrackNames(file.name, targetSlot);
+  const entry: CustomTrackEntry = {
+    id: targetId,
+    slot: targetSlot,
+    label,
+    shortLabel,
+    group: 'custom',
+    audioUrl: objectUrl,
+    fileName: file.name,
+    fileSize: file.size,
+  };
+
+  const nextTracks = [...customTracks];
+  let urlToRevoke: string | null = null;
+  if (existingIndex >= 0) {
+    urlToRevoke = nextTracks[existingIndex].audioUrl;
+    nextTracks[existingIndex] = entry;
+    customTracks = nextTracks;
+  } else {
+    nextTracks.push(entry);
+    nextTracks.sort((a, b) => a.slot - b.slot);
+    customTracks = nextTracks;
+  }
+
+  const restoredVol = musicState.musicVolume === 0 ? lastNonZeroVolume || 65 : musicState.musicVolume;
+  if (musicState.musicVolume === 0) {
+    saveTetrisVolume(restoredVol);
+  }
+
+  updateMusicState(
+    {
+      customTracks,
+      trackId: entry.id,
+      musicPaused: false,
+      musicVolume: restoredVol,
+    },
+    { restart: true },
+  );
+
+  if (urlToRevoke) {
+    try {
+      URL.revokeObjectURL(urlToRevoke);
+    } catch {
+      // Ignore revoke failures
+    }
+  }
+
+  return { ok: true, track: entry };
+}
+
+export function removeCustomTrack(id: CustomTrackId): void {
+  const idx = customTracks.findIndex((t) => t.id === id);
+  if (idx === -1) return;
+  const nextTracks = [...customTracks];
+  const [removed] = nextTracks.splice(idx, 1);
+  customTracks = nextTracks;
+
+  if (musicState.trackId === id) {
+    const fallback: TetrisTrackId = isCustomTrackId(lastBuiltInTrackId)
+      ? 'theme_a'
+      : lastBuiltInTrackId;
+    saveTetrisTrack(fallback);
+    updateMusicState(
+      {
+        customTracks,
+        trackId: fallback,
+      },
+      { restart: true },
+    );
+  } else {
+    updateMusicState({ customTracks }, { restart: false });
+  }
+
+  try {
+    URL.revokeObjectURL(removed.audioUrl);
+  } catch {
+    // Ignore revoke failures
+  }
+}
+
 export function stepTetrisMusicTrack(delta: -1 | 1): void {
-  const playable = TETRIS_TRACKS.filter((t) => t.id !== 'off');
+  const playable = getPlayableTracks(musicState);
   if (playable.length === 0) return;
   const curIdx = playable.findIndex((t) => t.id === musicState.trackId);
   const nextIdx = curIdx === -1 ? 0 : (curIdx + delta + playable.length) % playable.length;
@@ -1183,6 +1543,7 @@ export function setTetrisMusicVolumeLevel(nextVol: number): void {
 
 export function toggleTetrisMusicMute(): void {
   if (musicState.trackId === 'off') {
+    lastBuiltInTrackId = 'theme_a';
     saveTetrisTrack('theme_a');
     if (musicState.musicVolume === 0) {
       saveTetrisVolume(lastNonZeroVolume);
@@ -1205,6 +1566,7 @@ export function toggleTetrisMusicMute(): void {
 
 export function toggleTetrisMusicPause(): void {
   if (musicState.trackId === 'off') {
+    lastBuiltInTrackId = 'theme_a';
     saveTetrisTrack('theme_a');
     const restoredVol = musicState.musicVolume === 0 ? lastNonZeroVolume || 65 : musicState.musicVolume;
     saveTetrisVolume(restoredVol);
@@ -1226,7 +1588,10 @@ export function toggleTetrisMusicPause(): void {
 export function setTetrisSpeakersMode(active: boolean): void {
   if (active) {
     const nextTrack = musicState.trackId === 'off' ? 'theme_a' : musicState.trackId;
-    if (musicState.trackId === 'off') saveTetrisTrack('theme_a');
+    if (musicState.trackId === 'off') {
+      lastBuiltInTrackId = 'theme_a';
+      saveTetrisTrack('theme_a');
+    }
     const restoredVol = musicState.musicVolume === 0 ? lastNonZeroVolume || 65 : musicState.musicVolume;
     if (musicState.musicVolume === 0) saveTetrisVolume(restoredVol);
     updateMusicState(
@@ -1239,12 +1604,29 @@ export function setTetrisSpeakersMode(active: boolean): void {
       { restart: false },
     );
   } else {
-    updateMusicState({ speakersMode: false }, { restart: false });
+    const mustRevertCustom = isCustomTrackId(musicState.trackId);
+    const nextTrack = mustRevertCustom
+      ? (isCustomTrackId(lastBuiltInTrackId) ? 'theme_a' : lastBuiltInTrackId)
+      : musicState.trackId;
+    updateMusicState(
+      {
+        speakersMode: false,
+        trackId: nextTrack,
+      },
+      { restart: mustRevertCustom },
+    );
   }
 }
 
 export function stopBackgroundListening(): void {
-  updateMusicState({ speakersMode: false, musicPaused: true }, { restart: false });
+  const mustRevertCustom = isCustomTrackId(musicState.trackId);
+  const nextTrack = mustRevertCustom
+    ? (isCustomTrackId(lastBuiltInTrackId) ? 'theme_a' : lastBuiltInTrackId)
+    : musicState.trackId;
+  updateMusicState(
+    { speakersMode: false, musicPaused: true, trackId: nextTrack },
+    { restart: false },
+  );
 }
 
 export function setTetrisLifecycle(patch: { mounted?: boolean; playing?: boolean }): void {
@@ -1253,11 +1635,15 @@ export function setTetrisLifecycle(patch: { mounted?: boolean; playing?: boolean
   // If exiting Tetris while listening mode is ON and music is actively playing, keep it playing in background!
   // Otherwise, if paused/muted/off upon exit, clear speakersMode cleanly so nothing lingers silently.
   let nextSpeakersMode = musicState.speakersMode;
+  let nextTrack = musicState.trackId;
   if (!nextMounted && nextSpeakersMode) {
     const activeListening =
       musicState.trackId !== 'off' && !musicState.musicPaused && musicState.musicVolume > 0;
     if (!activeListening) {
       nextSpeakersMode = false;
+      if (isCustomTrackId(nextTrack)) {
+        nextTrack = isCustomTrackId(lastBuiltInTrackId) ? 'theme_a' : lastBuiltInTrackId;
+      }
     }
   }
   updateMusicState(
@@ -1265,6 +1651,7 @@ export function setTetrisLifecycle(patch: { mounted?: boolean; playing?: boolean
       tetrisMounted: nextMounted,
       tetrisPlaying: nextPlaying,
       speakersMode: nextSpeakersMode,
+      trackId: nextTrack,
     },
     { restart: false },
   );
