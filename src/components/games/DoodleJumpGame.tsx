@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Bookmark, BookmarkCheck, ChevronLeft, ChevronRight, Crosshair, Pause, Play, RotateCcw } from 'lucide-react';
-import { useLandscapeMode } from '../../hooks/useLandscapeMode';
 import {
   playGameSfx,
   updateDoodleBest,
@@ -96,7 +95,6 @@ function buildGridTile(isDark: boolean): HTMLCanvasElement {
 }
 
 export function DoodleJumpGame({ bestScore, onStatsUpdated, onSaveRecord }: DoodleJumpGameProps) {
-  const { isCompactLandscape } = useLandscapeMode();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const scoreSpanRef = useRef<HTMLSpanElement | null>(null);
   const bestSpanRef = useRef<HTMLElement | null>(null);
@@ -1046,67 +1044,50 @@ export function DoodleJumpGame({ bestScore, onStatsUpdated, onSaveRecord }: Dood
     }
   };
 
-  const hudBlock = (
-    <div
-      className={
-        isCompactLandscape
-          ? 'kadr-subsurface flex w-full flex-col gap-2 rounded-xl border p-2.5'
-          : 'flex w-full max-w-[360px] items-center justify-between px-1'
-      }
-    >
-      <div className={isCompactLandscape ? 'flex flex-col gap-1' : 'flex items-baseline gap-3'}>
-        <div className="text-sm font-semibold text-[#0F172A] dark:text-slate-100">
-          Счёт:{' '}
-          <span ref={scoreSpanRef} className="font-mono text-base font-bold tabular-nums">
-            0
+  return (
+    <div className="flex flex-col items-center gap-3">
+      {/* Zero-rerender HUD */}
+      <div className="flex w-full max-w-[360px] items-center justify-between px-1">
+        <div className="flex items-baseline gap-3">
+          <div className="text-sm font-semibold text-[#0F172A] dark:text-slate-100">
+            Счёт:{' '}
+            <span ref={scoreSpanRef} className="font-mono text-base font-bold tabular-nums">
+              0
+            </span>
+          </div>
+          <span className="kadr-muted-text text-xs tabular-nums">
+            Рекорд:{' '}
+            <strong ref={bestSpanRef} className="font-mono">
+              {localBest}
+            </strong>
           </span>
         </div>
-        <span className="kadr-muted-text text-xs tabular-nums">
-          Рекорд:{' '}
-          <strong ref={bestSpanRef} className="font-mono">
-            {localBest}
-          </strong>
-        </span>
+
+        {(phase === 'PLAYING' || phase === 'PAUSED') && (
+          <button
+            type="button"
+            onClick={togglePause}
+            className="kadr-control inline-flex h-9 items-center gap-1.5 rounded-md border px-3 text-xs font-semibold"
+          >
+            {phase === 'PAUSED' ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+            {phase === 'PAUSED' ? 'Дальше' : 'Пауза'}
+          </button>
+        )}
       </div>
 
-      {(phase === 'PLAYING' || phase === 'PAUSED') && (
-        <button
-          type="button"
-          onClick={togglePause}
-          className={`kadr-control inline-flex h-9 items-center justify-center gap-1.5 rounded-md border px-3 text-xs font-semibold ${
-            isCompactLandscape ? 'w-full' : ''
-          }`}
-        >
-          {phase === 'PAUSED' ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-          {phase === 'PAUSED' ? 'Дальше' : 'Пауза'}
-        </button>
-      )}
-    </div>
-  );
-
-  const canvasBox = (
-    <div
-      className={
-        isCompactLandscape
-          ? 'relative aspect-[3/4] h-full max-h-[440px] w-auto shrink-0 overflow-hidden rounded-xl border border-[#CBD5E1] shadow-md dark:border-slate-700'
-          : 'relative w-full max-w-[360px] overflow-hidden rounded-xl border border-[#CBD5E1] shadow-md dark:border-slate-700'
-      }
-    >
-      <canvas
-        ref={canvasRef}
-        data-no-feedback
-        onPointerDown={handleCanvasPointerDown}
-        onPointerMove={handleCanvasPointerMove}
-        onPointerUp={handleCanvasPointerUp}
-        onPointerCancel={() => {
-          touchSteerRef.current.active = false;
-        }}
-        className={
-          isCompactLandscape
-            ? 'block h-full w-full cursor-crosshair touch-none select-none'
-            : 'block aspect-[3/4] w-full cursor-crosshair touch-none select-none'
-        }
-      />
+      {/* Canvas */}
+      <div className="relative w-full max-w-[360px] overflow-hidden rounded-xl border border-[#CBD5E1] shadow-md dark:border-slate-700">
+        <canvas
+          ref={canvasRef}
+          data-no-feedback
+          onPointerDown={handleCanvasPointerDown}
+          onPointerMove={handleCanvasPointerMove}
+          onPointerUp={handleCanvasPointerUp}
+          onPointerCancel={() => {
+            touchSteerRef.current.active = false;
+          }}
+          className="block aspect-[3/4] w-full cursor-crosshair touch-none select-none"
+        />
 
         {phase === 'TITLE_MENU' && (
           <div className="absolute inset-0 flex flex-col items-center justify-between py-10 text-center">
@@ -1195,89 +1176,6 @@ export function DoodleJumpGame({ bestScore, onStatsUpdated, onSaveRecord }: Dood
           </div>
         )}
       </div>
-  );
-
-  if (isCompactLandscape) {
-    return (
-      <div className="mx-auto flex h-[calc(100dvh-5rem)] min-h-[240px] max-w-[740px] items-stretch justify-center gap-3">
-        {/* Left handheld wing: HUD + Left steer */}
-        <div className="flex w-[145px] shrink-0 flex-col justify-between gap-2 py-0.5 sm:w-[175px]">
-          {hudBlock}
-          <button
-            type="button"
-            data-no-feedback
-            onPointerDown={(e) => {
-              e.preventDefault();
-              keysRef.current.left = true;
-            }}
-            onPointerUp={() => {
-              keysRef.current.left = false;
-            }}
-            onPointerLeave={() => {
-              keysRef.current.left = false;
-            }}
-            onPointerCancel={() => {
-              keysRef.current.left = false;
-            }}
-            className="kadr-control flex h-14 touch-manipulation items-center justify-center gap-1 rounded-xl border text-sm font-semibold active:scale-95 active:opacity-80 select-none"
-          >
-            <ChevronLeft className="h-5 w-5" />
-            Влево
-          </button>
-        </div>
-
-        {/* Center vertical playfield */}
-        {canvasBox}
-
-        {/* Right handheld wing: Fire + Tip + Right steer */}
-        <div className="flex w-[145px] shrink-0 flex-col justify-between gap-2 py-0.5 sm:w-[175px]">
-          <div className="space-y-2">
-            <button
-              type="button"
-              data-no-feedback
-              onPointerDown={(e) => {
-                e.preventDefault();
-                fireShot();
-              }}
-              className="kadr-btn-primary flex h-12 w-full touch-manipulation items-center justify-center gap-1.5 rounded-xl text-sm font-semibold shadow-sm active:scale-95 select-none"
-            >
-              <Crosshair className="h-4 w-4" />
-              Огонь
-            </button>
-            <p className="kadr-muted-text text-[10px] leading-snug">
-              ← / → или свайп · Тап по врагу / ↑ / Пробел — выстрел
-            </p>
-          </div>
-          <button
-            type="button"
-            data-no-feedback
-            onPointerDown={(e) => {
-              e.preventDefault();
-              keysRef.current.right = true;
-            }}
-            onPointerUp={() => {
-              keysRef.current.right = false;
-            }}
-            onPointerLeave={() => {
-              keysRef.current.right = false;
-            }}
-            onPointerCancel={() => {
-              keysRef.current.right = false;
-            }}
-            className="kadr-control flex h-14 touch-manipulation items-center justify-center gap-1 rounded-xl border text-sm font-semibold active:scale-95 active:opacity-80 select-none"
-          >
-            Вправо
-            <ChevronRight className="h-5 w-5" />
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex flex-col items-center gap-3">
-      {hudBlock}
-      {canvasBox}
 
       {/* Mobile Touch Steering + Fire Controls */}
       <div className="grid w-full max-w-[360px] grid-cols-3 gap-2 sm:hidden">

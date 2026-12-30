@@ -7,7 +7,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Flame,
-  FolderOpen,
   Gamepad2,
   Lightbulb,
   Music,
@@ -29,8 +28,6 @@ import {
 import { NewYearGarland, type NewYearGarlandHandle } from '../NewYearGarland';
 import { TetrisSpeakers, type SpeakerRgbColor, type TetrisSpeakersHandle } from './TetrisSpeakers';
 import { ScrollingTrackText } from './ScrollingTrackText';
-import { MusicFolderLibraryPanel } from './MusicFolderLibraryPanel';
-import { useLandscapeMode } from '../../hooks/useLandscapeMode';
 import {
   playGameSfx,
   updateTetrisBest,
@@ -40,13 +37,11 @@ import {
 import {
   addCustomTracksBatch,
   addOrReplaceCustomTrack,
-  connectMusicFolderFiles,
-  disconnectMusicFolder,
   formatTrackDuration,
   getSharedTetrisPlayer,
   getTetrisPlaybackProgress,
   getTetrisTrackMeta,
-  isUserAudioTrackId,
+  isCustomTrackId,
   MAX_CUSTOM_TRACKS,
   removeCustomTrack,
   selectTetrisMusicTrack,
@@ -493,22 +488,12 @@ export function TetrisGame({
   const topPanMoverRef = useRef<HTMLDivElement | null>(null);
   const topPanSparkRef = useRef<HTMLDivElement | null>(null);
   const boardFrameRef = useRef<HTMLDivElement | null>(null);
-  const { isCompactLandscape } = useLandscapeMode();
   const garlandRef = useRef<NewYearGarlandHandle | null>(null);
   const speakersRef = useRef<TetrisSpeakersHandle | null>(null);
 
   const musicStore = useTetrisMusicStore();
-  const {
-    trackId,
-    musicVolume,
-    musicPaused,
-    speakersMode,
-    customTracks,
-    folderName,
-    folderTracks,
-    customNeonProfile,
-  } = musicStore;
-  const isPlayingCustom = speakersMode && isUserAudioTrackId(trackId);
+  const { trackId, musicVolume, musicPaused, speakersMode, customTracks, customNeonProfile } = musicStore;
+  const isPlayingCustom = speakersMode && isCustomTrackId(trackId);
   const activeTrackMeta = getTetrisTrackMeta(trackId);
 
   const [boardSize, setBoardSize] = useState<{ w: number; h: number }>({ w: 200, h: 400 });
@@ -523,17 +508,6 @@ export function TetrisGame({
   const [customError, setCustomError] = useState<string | null>(null);
   const customFileInputRef = useRef<HTMLInputElement | null>(null);
   const pendingReplaceSlotRef = useRef<CustomTrackId | undefined>(undefined);
-  const [folderLibraryOpen, setFolderLibraryOpen] = useState(false);
-  const [folderError, setFolderError] = useState<string | null>(null);
-  const folderInputRef = useRef<HTMLInputElement | null>(null);
-  const setFolderInputRef = useCallback((el: HTMLInputElement | null) => {
-    folderInputRef.current = el;
-    if (el) {
-      el.webkitdirectory = true;
-      el.setAttribute('webkitdirectory', '');
-      el.setAttribute('directory', '');
-    }
-  }, []);
   const [themeAccentHex, setThemeAccentHex] = useState<string>(() => resolveThemeAccentHex());
   const [localBest, setLocalBest] = useState(bestScore);
   const [localBestLines, setLocalBestLines] = useState(bestLines);
@@ -664,18 +638,10 @@ export function TetrisGame({
     const measure = () => {
       const rect = el.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
-      const sideW = isCompactLandscape
-        ? rect.width < 580
-          ? 226
-          : 268
-        : rect.width < 360
-          ? 84
-          : rect.width < 430
-            ? 96
-            : 118;
-      const gap = isCompactLandscape ? 12 : rect.width < 360 ? 6 : 10;
+      const sideW = rect.width < 360 ? 84 : rect.width < 430 ? 96 : 118;
+      const gap = rect.width < 360 ? 6 : 10;
       const availW = Math.max(80, rect.width - sideW - gap - 4);
-      const availH = Math.max(150, rect.height - 4);
+      const availH = Math.max(160, rect.height - 4);
       const w = Math.floor(Math.min(availW, availH / 2));
       const h = w * 2;
       setBoardSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
@@ -689,7 +655,7 @@ export function TetrisGame({
       ro.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, [isCompactLandscape, speakersMode]);
+  }, []);
 
   useEffect(() => {
     setTetrisLifecycle({ mounted: true, playing: phaseRef.current === 'PLAYING' });
@@ -1201,32 +1167,6 @@ export function TetrisGame({
   const handleRemoveCustomTrack = (id: CustomTrackId) => {
     removeCustomTrack(id);
     setCustomError(null);
-  };
-
-  const handleOpenFolderPicker = () => {
-    setFolderError(null);
-    if (folderInputRef.current) {
-      folderInputRef.current.value = '';
-      folderInputRef.current.click();
-    }
-  };
-
-  const handleFolderInputChange = (e: ChangeEvent<HTMLInputElement>) => {
-    const fileList = Array.from(e.target.files ?? []);
-    e.target.value = '';
-    if (fileList.length === 0) return;
-    const result = connectMusicFolderFiles(fileList);
-    setFolderError(result.error ?? null);
-    if (result.tracks.length > 0) {
-      setFolderLibraryOpen(true);
-      setCustomSongsOpen(false);
-      setNeonSettingsOpen(false);
-    }
-  };
-
-  const handleDisconnectFolder = () => {
-    disconnectMusicFolder();
-    setFolderError(null);
   };
 
   const updateNeonPrefs = (patch: Partial<NeonPrefs>) => {
@@ -2304,15 +2244,11 @@ export function TetrisGame({
 
       {/* Clean Music Bar + Popover Neon Settings */}
       <div
-        className={`kadr-control relative z-30 flex w-full shrink-0 flex-col gap-1.5 rounded-xl border px-2.5 py-1.5 shadow-sm transition-[max-width] duration-300 sm:py-2 min-[620px]:short-landscape:flex-row min-[620px]:short-landscape:items-center min-[620px]:short-landscape:gap-2 short-landscape:py-1 ${
-          speakersMode
-            ? 'max-w-[720px] short-landscape:max-w-[920px]'
-            : isCompactLandscape
-              ? 'max-w-[740px]'
-              : 'max-w-[440px]'
+        className={`kadr-control relative z-30 flex w-full shrink-0 flex-col gap-1.5 rounded-xl border px-2.5 py-1.5 shadow-sm transition-[max-width] duration-300 sm:py-2 ${
+          speakersMode ? 'max-w-[720px]' : 'max-w-[440px]'
         }`}
       >
-        <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-1.5">
+        <div className="flex items-center gap-1 sm:gap-1.5">
           <Music className="kadr-muted-text hidden h-3.5 w-3.5 shrink-0 sm:block" />
           <button
             type="button"
@@ -2367,17 +2303,6 @@ export function TetrisGame({
                     {t.slot}. {t.label}
                   </option>
                 ))}
-              </optgroup>
-            )}
-            {speakersMode && folderTracks.length > 0 && (
-              <optgroup label={`Папка: ${folderName || 'Музыка'} (${folderTracks.length})`}>
-                {folderTracks
-                  .filter((t, idx) => idx < 200 || t.id === trackId)
-                  .map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.label}
-                    </option>
-                  ))}
               </optgroup>
             )}
             {TETRIS_TRACKS.filter((t) => t.group === 'none').map((t) => (
@@ -2445,7 +2370,7 @@ export function TetrisGame({
         </div>
 
         {/* Clean volume slider + quick Speakers mode switch */}
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={handleToggleMute}
@@ -2473,7 +2398,7 @@ export function TetrisGame({
               handleVolumeChange(val);
             }}
             aria-label="Громкость музыки"
-            className="h-1.5 min-w-0 flex-1 cursor-pointer accent-blue-600 dark:accent-blue-400 min-[620px]:short-landscape:w-20 min-[620px]:short-landscape:flex-none"
+            className="h-1.5 min-w-0 flex-1 cursor-pointer accent-blue-600 dark:accent-blue-400"
           />
           {!speakersMode && trackId !== 'off' && (
             <span
@@ -2513,7 +2438,7 @@ export function TetrisGame({
 
         {/* Floating Neon Settings Panel */}
         {neonSettingsOpen && (
-          <div className="kadr-modal absolute inset-x-0 top-full z-40 mt-1.5 max-h-[calc(100dvh-6.5rem)] space-y-3 overflow-y-auto rounded-xl border p-3.5 shadow-2xl backdrop-blur-md">
+          <div className="kadr-modal absolute inset-x-0 top-full z-40 mt-1.5 space-y-3 rounded-xl border p-3.5 shadow-2xl backdrop-blur-md">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 <Sparkles
@@ -2905,11 +2830,7 @@ export function TetrisGame({
       <div
         aria-hidden="true"
         className={`pointer-events-none relative z-20 flex h-2.5 w-full shrink-0 items-center overflow-hidden rounded-full transition-[max-width] duration-300 ${
-          speakersMode
-            ? 'max-w-[720px] short-landscape:max-w-[920px]'
-            : isCompactLandscape
-              ? 'max-w-[740px]'
-              : 'max-w-[440px]'
+          speakersMode ? 'max-w-[720px]' : 'max-w-[440px]'
         }`}
       >
         <div
@@ -2942,7 +2863,7 @@ export function TetrisGame({
       {speakersMode && (
         <div
           key={`speakers-${launchFromVinylKey}`}
-          className="relative z-20 flex min-h-0 w-full max-w-[720px] flex-1 items-center justify-center overflow-hidden py-1 animate-[kadrSpeakersLaunch_360ms_cubic-bezier(0.16,1,0.3,1)_both] motion-reduce:animate-none short-landscape:max-w-[920px] short-landscape:py-0.5"
+          className="relative z-20 flex min-h-0 w-full max-w-[720px] flex-1 items-center justify-center overflow-hidden py-1 animate-[kadrSpeakersLaunch_360ms_cubic-bezier(0.16,1,0.3,1)_both] motion-reduce:animate-none"
         >
           <TetrisSpeakers
             ref={speakersRef}
@@ -2961,15 +2882,13 @@ export function TetrisGame({
         </div>
       )}
 
-      {/* Main Area: Auto-Maximized Board (exact 10×20 grid) + Telemetry (+ Side Keypad in Compact Landscape) */}
+      {/* Main Area: Auto-Maximized Board (exact 10×20 grid) + Compact Side Telemetry */}
       <div
         ref={mainRowRef}
         className={
           speakersMode
             ? 'hidden'
-            : isCompactLandscape
-              ? 'relative z-20 flex min-h-0 w-full max-w-[740px] flex-1 items-center justify-center gap-3 overflow-hidden'
-              : 'relative z-20 flex min-h-0 w-full max-w-[440px] flex-1 items-center justify-center gap-1.5 overflow-hidden sm:gap-2.5'
+            : 'relative z-20 flex min-h-0 w-full max-w-[440px] flex-1 items-center justify-center gap-1.5 overflow-hidden sm:gap-2.5'
         }
       >
         {/* Game Canvas */}
@@ -3082,49 +3001,34 @@ export function TetrisGame({
           )}
         </div>
 
-        {/* Side Info Panel (+ Keypad beside board in compact landscape) */}
-        <div
-          className={
-            isCompactLandscape
-              ? 'flex h-full max-h-[340px] w-[226px] shrink-0 flex-col justify-between gap-2 sm:w-[268px]'
-              : 'flex w-[84px] shrink-0 flex-col gap-1.5 sm:w-[116px] sm:gap-2'
-          }
-        >
-          <div className={isCompactLandscape ? 'grid grid-cols-[auto_minmax(0,1fr)] items-stretch gap-2' : 'contents'}>
-            <div className="kadr-subsurface flex flex-col items-center justify-center rounded-xl border p-1.5 sm:p-2">
-              <span className="kadr-muted-text text-[10px] font-medium">Следующая</span>
-              <canvas
-                ref={nextCanvasRef}
-                className={
-                  isCompactLandscape
-                    ? 'mt-0.5 h-[48px] w-[48px]'
-                    : 'mt-0.5 h-[48px] w-[48px] sm:h-[68px] sm:w-[68px]'
-                }
-              />
-            </div>
+        {/* Side Info Panel */}
+        <div className="flex w-[84px] shrink-0 flex-col gap-1.5 sm:w-[116px] sm:gap-2">
+          <div className="kadr-subsurface flex flex-col items-center rounded-xl border p-1.5 sm:p-2">
+            <span className="kadr-muted-text text-[10px] font-medium">Следующая</span>
+            <canvas ref={nextCanvasRef} className="mt-0.5 h-[48px] w-[48px] sm:h-[68px] sm:w-[68px]" />
+          </div>
 
-            <div className="kadr-subsurface flex flex-col justify-between space-y-1.5 rounded-xl border p-2 text-xs sm:p-2.5 short-landscape:space-y-1 short-landscape:p-2">
-              <div className={isCompactLandscape ? 'flex items-baseline justify-between gap-2' : ''}>
-                <span className="kadr-muted-text block text-[10px]">Счёт</span>
-                <span className="font-mono text-sm font-bold tabular-nums sm:text-base">{score}</span>
-              </div>
-              <div className={isCompactLandscape ? 'flex items-baseline justify-between gap-2' : ''}>
-                <span className="kadr-muted-text block text-[10px]">Линии · Ур.</span>
-                <span className="font-mono text-xs font-semibold tabular-nums sm:text-sm">
-                  {lines} · {level}
+          <div className="kadr-subsurface space-y-1.5 rounded-xl border p-2 text-xs sm:p-2.5">
+            <div>
+              <span className="kadr-muted-text block text-[10px]">Счёт</span>
+              <span className="font-mono text-sm font-bold tabular-nums sm:text-base">{score}</span>
+            </div>
+            <div>
+              <span className="kadr-muted-text block text-[10px]">Линии · Ур.</span>
+              <span className="font-mono text-xs font-semibold tabular-nums sm:text-sm">
+                {lines} · {level}
+              </span>
+            </div>
+            <div className="kadr-divider border-t pt-1">
+              <span className="kadr-muted-text block text-[10px]">Рекорд</span>
+              <span className="font-mono text-xs font-bold tabular-nums sm:text-sm">
+                {Math.max(localBest, score)}
+              </span>
+              {localBestLines > 0 && (
+                <span className="kadr-muted-text block text-[10px] tabular-nums">
+                  {Math.max(localBestLines, lines)} л.
                 </span>
-              </div>
-              <div className={`kadr-divider border-t pt-1 ${isCompactLandscape ? 'flex items-baseline justify-between gap-2' : ''}`}>
-                <span className="kadr-muted-text block text-[10px]">Рекорд</span>
-                <span className="font-mono text-xs font-bold tabular-nums sm:text-sm">
-                  {Math.max(localBest, score)}
-                </span>
-                {!isCompactLandscape && localBestLines > 0 && (
-                  <span className="kadr-muted-text block text-[10px] tabular-nums">
-                    {Math.max(localBestLines, lines)} л.
-                  </span>
-                )}
-              </div>
+              )}
             </div>
           </div>
 
@@ -3132,7 +3036,7 @@ export function TetrisGame({
             <button
               type="button"
               onClick={togglePause}
-              className="kadr-control inline-flex h-9 w-full shrink-0 items-center justify-center gap-1 rounded-lg border text-[11px] font-semibold sm:h-10 sm:text-xs short-landscape:h-8"
+              className="kadr-control inline-flex h-9 w-full items-center justify-center gap-1 rounded-lg border text-[11px] font-semibold sm:h-10 sm:text-xs"
             >
               {phase === 'PAUSED' ? (
                 <>
@@ -3147,111 +3051,12 @@ export function TetrisGame({
               )}
             </button>
           )}
-
-          {isCompactLandscape && (
-            <div className="relative z-20 flex w-full shrink-0 flex-col">
-              <div className="grid grid-cols-4 gap-1">
-                <button
-                  type="button"
-                  data-no-feedback
-                  onPointerDown={(e) => {
-                    if (e.pointerType === 'mouse' && e.button !== 0) return;
-                    e.preventDefault();
-                    startHold('left');
-                  }}
-                  onPointerUp={() => stopHold('left')}
-                  onPointerCancel={() => stopHold('left')}
-                  onPointerLeave={() => stopHold('left')}
-                  onBlur={() => stopHold('left')}
-                  onContextMenu={(e) => e.preventDefault()}
-                  disabled={phase !== 'PLAYING'}
-                  aria-label="Влево (можно удерживать)"
-                  className={`flex h-[40px] touch-none select-none items-center justify-center rounded-lg border transition-all active:scale-95 disabled:opacity-45 ${
-                    activeHold === 'left'
-                      ? 'border-blue-500/80 bg-blue-500/15 text-blue-600 shadow-[0_0_12px_rgba(37,99,235,0.3)] dark:border-blue-400/80 dark:text-blue-300'
-                      : 'kadr-control'
-                  }`}
-                >
-                  <ChevronLeft className="h-5 w-5" />
-                </button>
-                <button
-                  type="button"
-                  data-no-feedback
-                  onPointerDown={(e) => {
-                    if (e.pointerType === 'mouse' && e.button !== 0) return;
-                    e.preventDefault();
-                    startHold('down');
-                  }}
-                  onPointerUp={() => stopHold('down')}
-                  onPointerCancel={() => stopHold('down')}
-                  onPointerLeave={() => stopHold('down')}
-                  onBlur={() => stopHold('down')}
-                  onContextMenu={(e) => e.preventDefault()}
-                  disabled={phase !== 'PLAYING'}
-                  aria-label="Вниз (можно удерживать)"
-                  className={`flex h-[40px] touch-none select-none items-center justify-center rounded-lg border transition-all active:scale-95 disabled:opacity-45 ${
-                    activeHold === 'down'
-                      ? 'border-blue-500/80 bg-blue-500/15 text-blue-600 shadow-[0_0_12px_rgba(37,99,235,0.3)] dark:border-blue-400/80 dark:text-blue-300'
-                      : 'kadr-control'
-                  }`}
-                >
-                  <ArrowDown className="h-5 w-5" />
-                </button>
-                <button
-                  type="button"
-                  data-no-feedback
-                  onPointerDown={(e) => {
-                    if (e.pointerType === 'mouse' && e.button !== 0) return;
-                    e.preventDefault();
-                    startHold('right');
-                  }}
-                  onPointerUp={() => stopHold('right')}
-                  onPointerCancel={() => stopHold('right')}
-                  onPointerLeave={() => stopHold('right')}
-                  onBlur={() => stopHold('right')}
-                  onContextMenu={(e) => e.preventDefault()}
-                  disabled={phase !== 'PLAYING'}
-                  aria-label="Вправо (можно удерживать)"
-                  className={`flex h-[40px] touch-none select-none items-center justify-center rounded-lg border transition-all active:scale-95 disabled:opacity-45 ${
-                    activeHold === 'right'
-                      ? 'border-blue-500/80 bg-blue-500/15 text-blue-600 shadow-[0_0_12px_rgba(37,99,235,0.3)] dark:border-blue-400/80 dark:text-blue-300'
-                      : 'kadr-control'
-                  }`}
-                >
-                  <ChevronRight className="h-5 w-5" />
-                </button>
-                <button
-                  type="button"
-                  data-no-feedback
-                  onClick={rotatePiece}
-                  disabled={phase !== 'PLAYING'}
-                  aria-label="Повернуть"
-                  className="kadr-control flex h-[40px] touch-manipulation select-none items-center justify-center rounded-lg border transition-transform active:scale-95 disabled:opacity-45"
-                >
-                  <RotateCw className="h-5 w-5" />
-                </button>
-              </div>
-              <div className="kadr-divider mt-2 border-t pt-1.5">
-                <button
-                  type="button"
-                  data-no-feedback
-                  onClick={hardDrop}
-                  disabled={phase !== 'PLAYING'}
-                  aria-label="Сбросить вниз"
-                  className="flex h-[32px] w-full touch-manipulation select-none items-center justify-center gap-1.5 rounded-lg border border-blue-500/45 bg-blue-600/15 text-[11px] font-semibold tracking-wide text-blue-700 transition-all hover:bg-blue-600/25 active:scale-[0.99] disabled:opacity-45 dark:border-blue-400/40 dark:bg-blue-500/20 dark:text-blue-200 dark:hover:bg-blue-500/30"
-                >
-                  <ArrowDownToLine className="h-3.5 w-3.5" />
-                  <span>Сброс</span>
-                </button>
-              </div>
-            </div>
-          )}
         </div>
       </div>
 
-      {/* Bottom Bar in Speakers Mode OR Main Tetris Keypad (portrait / tall viewports) */}
+      {/* Bottom Bar in Speakers Mode OR Main Tetris Keypad */}
       {speakersMode ? (
-        <div className="relative z-30 flex w-full max-w-[720px] shrink-0 items-center justify-between gap-2 rounded-xl border kadr-subsurface px-3 py-2 short-landscape:max-w-[920px] short-landscape:py-1.5">
+        <div className="relative z-30 flex w-full max-w-[720px] shrink-0 items-center justify-between gap-2 rounded-xl border kadr-subsurface px-3 py-2">
           <input
             ref={customFileInputRef}
             type="file"
@@ -3260,34 +3065,11 @@ export function TetrisGame({
             onChange={handleCustomFileChange}
             className="hidden"
           />
-          <input
-            ref={setFolderInputRef}
-            type="file"
-            multiple
-            accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac,.webm,.opus"
-            onChange={handleFolderInputChange}
-            className="hidden"
-          />
-
-          {/* Popover: Connected Music Folder Library (Nested folders, Artists, Albums) */}
-          {folderLibraryOpen && (
-            <MusicFolderLibraryPanel
-              folderName={folderName}
-              folderTracks={folderTracks}
-              activeTrackId={trackId}
-              musicPaused={musicPaused}
-              error={folderError}
-              onPickFolder={handleOpenFolderPicker}
-              onDisconnectFolder={handleDisconnectFolder}
-              onSelectTrack={handleSelectTrack}
-              onClose={() => setFolderLibraryOpen(false)}
-            />
-          )}
 
           {/* Popover: Ephemeral Custom Songs (max 15 slots, speakers mode only) */}
           {customSongsOpen && (
-            <div className="kadr-modal absolute inset-x-0 bottom-full z-40 mb-2 flex max-h-[calc(100dvh-7.5rem)] flex-col overflow-hidden rounded-xl border p-3 shadow-2xl backdrop-blur-md">
-              <div className="flex shrink-0 items-center justify-between gap-2">
+            <div className="kadr-modal absolute inset-x-0 bottom-full z-40 mb-2 rounded-xl border p-3 shadow-2xl backdrop-blur-md">
+              <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
                     <Music className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
@@ -3310,7 +3092,7 @@ export function TetrisGame({
               </div>
 
               {customTracks.length > 0 && (
-                <div className="mt-2.5 min-h-0 flex-1 max-h-[210px] space-y-1.5 overflow-y-auto pr-0.5 short-landscape:max-h-none">
+                <div className="mt-2.5 max-h-[210px] space-y-1.5 overflow-y-auto pr-0.5">
                   {customTracks.map((song) => {
                     const isCurrent = trackId === song.id;
                     return (
@@ -3458,15 +3240,13 @@ export function TetrisGame({
             />
             <div className="mt-0.5 flex min-w-0 items-center gap-2">
               <ScrollingTrackText
-                text={(() => {
-                  if (trackId === 'off') return 'Выберите пластинку';
-                  const baseArtist = activeTrackMeta.artist || (isPlayingCustom ? 'Моя музыка' : '8-bit');
-                  const withAlbum =
-                    activeTrackMeta.album && activeTrackMeta.album !== 'Без альбома'
-                      ? `${baseArtist} · ${activeTrackMeta.album}`
-                      : baseArtist;
-                  return musicPaused || musicVolume === 0 ? `${withAlbum} · пауза` : withAlbum;
-                })()}
+                text={
+                  trackId === 'off'
+                    ? 'Выберите пластинку'
+                    : musicPaused || musicVolume === 0
+                      ? `${activeTrackMeta.artist || (isPlayingCustom ? 'Моя музыка' : '8-bit')} · пауза`
+                      : activeTrackMeta.artist || (isPlayingCustom ? 'Моя музыка' : '8-bit')
+                }
                 className="kadr-muted-text min-w-0 flex-1 text-[10px]"
               />
               {trackId !== 'off' && (
@@ -3516,56 +3296,17 @@ export function TetrisGame({
             )}
             <button
               type="button"
-              onClick={() => {
-                setFolderLibraryOpen((v) => {
-                  const next = !v;
-                  if (next) {
-                    setCustomSongsOpen(false);
-                    setNeonSettingsOpen(false);
-                  }
-                  return next;
-                });
-              }}
-              aria-expanded={folderLibraryOpen}
-              title={
-                folderTracks.length > 0
-                  ? `Музыкальная папка: ${folderName || 'подключена'} (${folderTracks.length} тр.)`
-                  : 'Подключить папку с музыкой (вложенные папки, исполнители, альбомы)'
-              }
-              className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-md border px-2 text-xs font-semibold whitespace-nowrap transition-colors ${
-                folderLibraryOpen || folderTracks.length > 0
-                  ? 'border-blue-500/60 bg-blue-500/15 text-blue-600 dark:border-blue-400/60 dark:text-blue-300'
-                  : 'kadr-control hover:border-[#1D4ED8]/50 dark:hover:border-blue-400/50'
-              }`}
-            >
-              <FolderOpen className="h-3.5 w-3.5 shrink-0" />
-              <span className="hidden sm:inline">
-                {folderTracks.length > 0 ? `Папка (${folderTracks.length})` : 'Папка'}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setCustomSongsOpen((v) => {
-                  const next = !v;
-                  if (next) {
-                    setFolderLibraryOpen(false);
-                    setNeonSettingsOpen(false);
-                  }
-                  return next;
-                });
-              }}
+              onClick={() => setCustomSongsOpen((v) => !v)}
               aria-expanded={customSongsOpen}
               title={`Добавить или заменить свои песни (до ${MAX_CUSTOM_TRACKS} шт.)`}
-              className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-md border px-2 text-xs font-semibold whitespace-nowrap transition-colors ${
+              className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-md border px-2.5 text-xs font-semibold whitespace-nowrap transition-colors ${
                 customSongsOpen || customTracks.length > 0
                   ? 'border-blue-500/60 bg-blue-500/15 text-blue-600 dark:border-blue-400/60 dark:text-blue-300'
                   : 'kadr-control hover:border-[#1D4ED8]/50 dark:hover:border-blue-400/50'
               }`}
             >
               <Plus className="h-3.5 w-3.5 shrink-0" />
-              <span className="hidden sm:inline">Мои ({customTracks.length}/{MAX_CUSTOM_TRACKS})</span>
-              <span className="sm:hidden">Мои</span>
+              <span>Мои ({customTracks.length}/{MAX_CUSTOM_TRACKS})</span>
             </button>
             <button
               type="button"
@@ -3578,7 +3319,7 @@ export function TetrisGame({
             </button>
           </div>
         </div>
-      ) : !isCompactLandscape ? (
+      ) : (
         <>
           {/* Main 4-button row (← ↓ → ↻) + separated slim full-width Hard Drop bar */}
           <div className="relative z-20 flex w-full max-w-[440px] shrink-0 flex-col">
@@ -3684,7 +3425,7 @@ export function TetrisGame({
             Клавиши: ← → двигать · ↑ поворот · ↓ ускорить · Пробел сброс
           </p>
         </>
-      ) : null}
+      )}
     </div>
   );
 }

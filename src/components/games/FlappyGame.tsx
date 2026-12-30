@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Bookmark, BookmarkCheck, Pause, Play, RotateCcw } from 'lucide-react';
-import { useLandscapeMode } from '../../hooks/useLandscapeMode';
 import {
   playGameSfx,
   updateFlappyBest,
@@ -102,7 +101,6 @@ function buildCloudSprite(): HTMLCanvasElement {
 }
 
 export function FlappyGame({ bestScore, onStatsUpdated, onSaveRecord }: FlappyGameProps) {
-  const { isCompactLandscape } = useLandscapeMode();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const scoreSpanRef = useRef<HTMLSpanElement | null>(null);
   const bestSpanRef = useRef<HTMLElement | null>(null);
@@ -540,62 +538,39 @@ export function FlappyGame({ bestScore, onStatsUpdated, onSaveRecord }: FlappyGa
     return () => cancelAnimationFrame(rafId);
   }, [handleGameOver, spawnPipe, syncHudDom]);
 
-  const hudBlock = (
-    <div
-      className={
-        isCompactLandscape
-          ? 'kadr-subsurface flex w-full flex-col gap-2.5 rounded-xl border p-3'
-          : 'flex w-full max-w-[360px] items-center justify-between px-1'
-      }
-    >
-      <div className={isCompactLandscape ? 'flex flex-col gap-1.5' : 'flex items-baseline gap-3'}>
-        <div className="text-sm font-semibold text-[#0F172A] dark:text-slate-100">
-          Счёт:{' '}
-          <span ref={scoreSpanRef} className="font-mono text-base font-bold tabular-nums">
-            0
+  return (
+    <div className="flex flex-col items-center gap-3">
+      {/* Zero-rerender HUD during flight */}
+      <div className="flex w-full max-w-[360px] items-center justify-between px-1">
+        <div className="flex items-baseline gap-3">
+          <div className="text-sm font-semibold text-[#0F172A] dark:text-slate-100">
+            Счёт:{' '}
+            <span ref={scoreSpanRef} className="font-mono text-base font-bold tabular-nums">
+              0
+            </span>
+          </div>
+          <span className="kadr-muted-text text-xs tabular-nums">
+            Рекорд:{' '}
+            <strong ref={bestSpanRef} className="font-mono">
+              {localBest}
+            </strong>
           </span>
         </div>
-        <span className="kadr-muted-text text-xs tabular-nums">
-          Рекорд:{' '}
-          <strong ref={bestSpanRef} className="font-mono">
-            {localBest}
-          </strong>
-        </span>
+
+        {(phase === 'PLAYING' || phase === 'PAUSED') && (
+          <button
+            type="button"
+            onClick={togglePause}
+            className="kadr-control inline-flex h-9 items-center gap-1.5 rounded-md border px-3 text-xs font-semibold"
+          >
+            {phase === 'PAUSED' ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+            {phase === 'PAUSED' ? 'Дальше' : 'Пауза'}
+          </button>
+        )}
       </div>
 
-      {(phase === 'PLAYING' || phase === 'PAUSED') && (
-        <button
-          type="button"
-          onClick={togglePause}
-          className={`kadr-control inline-flex h-9 items-center justify-center gap-1.5 rounded-md border px-3 text-xs font-semibold ${
-            isCompactLandscape ? 'w-full' : ''
-          }`}
-        >
-          {phase === 'PAUSED' ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-          {phase === 'PAUSED' ? 'Дальше' : 'Пауза'}
-        </button>
-      )}
-    </div>
-  );
-
-  return (
-    <div
-      className={
-        isCompactLandscape
-          ? 'mx-auto flex h-[calc(100dvh-5rem)] min-h-[240px] max-w-[680px] items-stretch justify-center gap-4'
-          : 'flex flex-col items-center gap-3'
-      }
-    >
-      {!isCompactLandscape && hudBlock}
-
       {/* Interactive Game Canvas */}
-      <div
-        className={
-          isCompactLandscape
-            ? 'relative aspect-[3/4] h-full max-h-[440px] w-auto shrink-0 overflow-hidden rounded-xl border border-[#CBD5E1] shadow-md dark:border-slate-700'
-            : 'relative w-full max-w-[360px] overflow-hidden rounded-xl border border-[#CBD5E1] shadow-md dark:border-slate-700'
-        }
-      >
+      <div className="relative w-full max-w-[360px] overflow-hidden rounded-xl border border-[#CBD5E1] shadow-md dark:border-slate-700">
         <canvas
           ref={canvasRef}
           data-no-feedback
@@ -607,11 +582,7 @@ export function FlappyGame({ bestScore, onStatsUpdated, onSaveRecord }: FlappyGa
               flap();
             }
           }}
-          className={
-            isCompactLandscape
-              ? 'block h-full w-full cursor-pointer touch-none select-none'
-              : 'block aspect-[3/4] w-full cursor-pointer touch-none select-none'
-          }
+          className="block aspect-[3/4] w-full cursor-pointer touch-none select-none"
         />
 
         {phase === 'TITLE_MENU' && (
@@ -713,31 +684,9 @@ export function FlappyGame({ bestScore, onStatsUpdated, onSaveRecord }: FlappyGa
         )}
       </div>
 
-      {isCompactLandscape ? (
-        <div className="flex w-[190px] shrink-0 flex-col justify-between gap-2 py-0.5 sm:w-[220px]">
-          {hudBlock}
-          {phase !== 'GAME_OVER' && phase !== 'PAUSED' && (
-            <button
-              type="button"
-              data-no-feedback
-              onPointerDown={(e) => {
-                e.preventDefault();
-                flap();
-              }}
-              className="kadr-btn-primary flex h-12 w-full touch-manipulation select-none items-center justify-center rounded-xl text-sm font-semibold shadow-sm active:scale-95"
-            >
-              Взлёт
-            </button>
-          )}
-          <p className="kadr-muted-text text-[11px] leading-snug">
-            Касание экрана, Пробел или ↑ · Пауза: P
-          </p>
-        </div>
-      ) : (
-        <p className="kadr-muted-text text-center text-xs">
-          Управление: касание экрана, клик мыши, Пробел или ↑ · Пауза: P
-        </p>
-      )}
+      <p className="kadr-muted-text text-center text-xs">
+        Управление: касание экрана, клик мыши, Пробел или ↑ · Пауза: P
+      </p>
     </div>
   );
 }
