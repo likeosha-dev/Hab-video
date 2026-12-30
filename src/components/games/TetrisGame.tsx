@@ -1570,7 +1570,14 @@ export function TetrisGame({
       const sample = getSharedTetrisPlayer().sampleAudioEnergy(dtSec);
       garlandRef.current?.update(sample, dtSec, now);
       const targetHeat = sample?.active ? sample.mood : 0;
-      const heatTau = targetHeat > neonHeatRef.current ? 0.22 : 0.45;
+      const isRegularHeat = sample?.profile === 'regular';
+      const heatTau = isRegularHeat
+        ? targetHeat > neonHeatRef.current
+          ? 0.32
+          : 0.62
+        : targetHeat > neonHeatRef.current
+          ? 0.22
+          : 0.45;
       neonHeatRef.current += (targetHeat - neonHeatRef.current) * (1 - Math.exp(-dtSec / heatTau));
 
       const s = neonIntensityRef.current / 100;
@@ -1732,19 +1739,19 @@ export function TetrisGame({
         if (sample?.active) {
           const isRegular = sample.profile === 'regular';
           const beatPunch = Math.min(1, sample.bass * 0.62 + sample.energy * 0.38);
-          const drumHit = Math.min(1, Math.pow(sample.drum, isRegular ? 0.92 : 1.02));
+          const drumHit = Math.min(1, Math.pow(sample.drum, isRegular ? 1.12 : 1.02));
           // Gentle slow shimmer wave (~0.85 Hz) that comes alive during sustained heavy sections
           const slowShimmer = 0.5 + 0.5 * Math.sin(now * 0.0054);
 
           if (isRegular) {
-            // Regular mastered tracks stay denser/louder: keep sustained glow lower so kicks & snares visibly pop
-            const wallOfSound = Math.min(1, Math.max(0, neonHeatRef.current * 0.78 + sample.surge * 0.22));
-            const shimmerBoost = wallOfSound * (0.02 + slowShimmer * 0.09);
-            const sustainLevel = wallOfSound * 0.36 + shimmerBoost;
-            const beatLevel = Math.pow(beatPunch, 1.45) * 0.44;
+            // Regular mastered tracks: steady musical glow (so orange & red shine richly) with smooth, unmistakable kick/snare pulses
+            const wallOfSound = Math.min(1, Math.max(0, neonHeatRef.current * 0.8 + sample.surge * 0.2));
+            const shimmerBoost = wallOfSound * (0.02 + slowShimmer * 0.08);
+            const sustainLevel = wallOfSound * 0.44 + shimmerBoost;
+            const beatLevel = Math.pow(beatPunch, 1.35) * 0.42;
             const baseGlow = Math.max(sustainLevel, beatLevel);
-            brightness = Math.min(1, baseGlow + drumHit * (0.82 - baseGlow * 0.32));
-            surge = Math.min(1, Math.max(sample.surge * 0.72, wallOfSound * (0.4 + slowShimmer * 0.16), drumHit * 0.98));
+            brightness = Math.min(1, baseGlow + drumHit * (0.58 - baseGlow * 0.22));
+            surge = Math.min(1, Math.max(sample.surge * 0.78, wallOfSound * (0.45 + slowShimmer * 0.16), drumHit * 0.85));
           } else {
             const wallOfSound = Math.min(1, Math.max(0, neonHeatRef.current * 0.92 + sample.surge * 0.42));
             const shimmerBoost = wallOfSound * (0.04 + slowShimmer * 0.16);
