@@ -836,7 +836,7 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
         ref={(el) => {
           towerRefs.current[idx].cabinet = el;
         }}
-        className="relative flex h-full max-h-[268px] w-[74px] shrink-0 flex-col items-center justify-between overflow-hidden rounded-2xl border border-slate-700/90 bg-gradient-to-b from-slate-800 via-slate-900 to-slate-950 px-1.5 py-2 shadow-[0_14px_34px_rgba(2,6,23,0.55),inset_0_1px_0_rgba(255,255,255,0.12)] will-change-transform sm:max-h-[312px] sm:w-[138px] sm:px-3 sm:py-2.5"
+        className="relative flex h-full max-h-[348px] w-[90px] shrink-0 flex-col items-center justify-between overflow-hidden rounded-2xl border border-slate-700/90 bg-gradient-to-b from-slate-800 via-slate-900 to-slate-950 px-1.5 py-2.5 shadow-[0_14px_34px_rgba(2,6,23,0.55),inset_0_1px_0_rgba(255,255,255,0.12)] will-change-transform sm:max-h-[400px] sm:w-[162px] sm:px-3.5 sm:py-3"
       >
         <div
           ref={(el) => {
@@ -854,7 +854,7 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
 
         {/* 1. Tweeter (ВЧ) */}
         <div className="relative flex flex-col items-center">
-          <div className="relative flex h-8 w-8 items-center justify-center rounded-full border border-slate-600/80 bg-gradient-to-b from-slate-700 to-slate-900 shadow-inner sm:h-12 sm:w-12">
+          <div className="relative flex h-9 w-9 items-center justify-center rounded-full border border-slate-600/80 bg-gradient-to-b from-slate-700 to-slate-900 shadow-inner sm:h-14 sm:w-14">
             <div
               ref={(el) => {
                 towerRefs.current[idx].tweeterRing = el;
@@ -863,12 +863,12 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
               className="pointer-events-none absolute inset-[2px] rounded-full border-2 will-change-[transform,opacity] sm:inset-[3px]"
               style={{ opacity: 0.25 }}
             />
-            <div className="relative flex h-5 w-5 items-center justify-center rounded-full bg-slate-950 shadow-inner sm:h-7 sm:w-7">
+            <div className="relative flex h-5.5 w-5.5 items-center justify-center rounded-full bg-slate-950 shadow-inner sm:h-8 sm:w-8">
               <div
                 ref={(el) => {
                   towerRefs.current[idx].tweeterDome = el;
                 }}
-                className="h-3 w-3 rounded-full bg-[radial-gradient(circle_at_35%_30%,#cbd5e1_0%,#475569_45%,#0f172a_100%)] shadow-[0_1px_4px_rgba(0,0,0,0.8)] will-change-transform sm:h-4.5 sm:w-4.5"
+                className="h-3.5 w-3.5 rounded-full bg-[radial-gradient(circle_at_35%_30%,#cbd5e1_0%,#475569_45%,#0f172a_100%)] shadow-[0_1px_4px_rgba(0,0,0,0.8)] will-change-transform sm:h-5 sm:w-5"
               />
             </div>
           </div>
@@ -884,7 +884,7 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
             className="pointer-events-none absolute -inset-1 rounded-full border will-change-[transform,opacity] sm:-inset-1.5"
             style={{ opacity: 0 }}
           />
-          <div className="relative flex h-[44px] w-[44px] items-center justify-center rounded-full border border-slate-700 bg-gradient-to-b from-slate-800 to-slate-950 shadow-[inset_0_2px_6px_rgba(0,0,0,0.85)] sm:h-[74px] sm:w-[74px]">
+          <div className="relative flex h-[54px] w-[54px] items-center justify-center rounded-full border border-slate-700 bg-gradient-to-b from-slate-800 to-slate-950 shadow-[inset_0_2px_6px_rgba(0,0,0,0.85)] sm:h-[88px] sm:w-[88px]">
             <div
               ref={(el) => {
                 towerRefs.current[idx].midRing = el;
@@ -893,15 +893,15 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
               className="pointer-events-none absolute -inset-0.5 rounded-full border-2 will-change-[transform,opacity] sm:-inset-1"
               style={{ opacity: 0.25 }}
             />
-            <div className="relative flex h-[36px] w-[36px] items-center justify-center rounded-full bg-slate-900 ring-1 ring-slate-800 sm:h-[62px] sm:w-[62px] sm:ring-2">
+            <div className="relative flex h-[44px] w-[44px] items-center justify-center rounded-full bg-slate-900 ring-1 ring-slate-800 sm:h-[74px] sm:w-[74px] sm:ring-2">
               <div
                 ref={(el) => {
                   towerRefs.current[idx].midCone = el;
                 }}
-                className="relative flex h-[30px] w-[30px] items-center justify-center rounded-full bg-[radial-gradient(circle_at_50%_42%,#334155_0%,#1e293b_46%,#0f172a_85%,#020617_100%)] shadow-[inset_0_2px_8px_rgba(0,0,0,0.8)] will-change-transform sm:h-[52px] sm:w-[52px]"
+                className="relative flex h-[36px] w-[36px] items-center justify-center rounded-full bg-[radial-gradient(circle_at_50%_42%,#334155_0%,#1e293b_46%,#0f172a_85%,#020617_100%)] shadow-[inset_0_2px_8px_rgba(0,0,0,0.8)] will-change-transform sm:h-[62px] sm:w-[62px]"
               >
-                <div className="pointer-events-none absolute inset-[4px] rounded-full border border-white/10 sm:inset-[6px]" />
-                <div className="h-[11px] w-[11px] rounded-full bg-[radial-gradient(circle_at_35%_30%,#94a3b8_0%,#334155_45%,#0f172a_100%)] shadow-md sm:h-[20px] sm:w-[20px]" />
+                <div className="pointer-events-none absolute inset-[4px] rounded-full border border-white/10 sm:inset-[7px]" />
+                <div className="h-[14px] w-[14px] rounded-full bg-[radial-gradient(circle_at_35%_30%,#94a3b8_0%,#334155_45%,#0f172a_100%)] shadow-md sm:h-[24px] sm:w-[24px]" />
               </div>
             </div>
           </div>
@@ -941,29 +941,29 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
             className="pointer-events-none absolute -inset-2 rounded-full will-change-[transform,opacity] sm:-inset-3"
             style={{ opacity: 0.25 }}
           />
-          <div className="relative flex h-[60px] w-[60px] items-center justify-center rounded-full border border-slate-700/90 bg-gradient-to-b from-slate-800 to-slate-950 shadow-[inset_0_3px_10px_rgba(0,0,0,0.9)] sm:h-[104px] sm:w-[104px]">
+          <div className="relative flex h-[72px] w-[72px] items-center justify-center rounded-full border border-slate-700/90 bg-gradient-to-b from-slate-800 to-slate-950 shadow-[inset_0_3px_10px_rgba(0,0,0,0.9)] sm:h-[124px] sm:w-[124px]">
             <div
               ref={(el) => {
                 towerRefs.current[idx].subSurround = el;
               }}
-              className="relative flex h-[52px] w-[52px] items-center justify-center rounded-full bg-[radial-gradient(circle,#020617_60%,#334155_78%,#0f172a_92%,#1e293b_100%)] shadow-inner will-change-transform sm:h-[92px] sm:w-[92px]"
+              className="relative flex h-[62px] w-[62px] items-center justify-center rounded-full bg-[radial-gradient(circle,#020617_60%,#334155_78%,#0f172a_92%,#1e293b_100%)] shadow-inner will-change-transform sm:h-[110px] sm:w-[110px]"
             >
               <div
                 ref={(el) => {
                   towerRefs.current[idx].subCone = el;
                 }}
-                className="relative flex h-[42px] w-[42px] items-center justify-center rounded-full bg-[radial-gradient(circle_at_50%_40%,#334155_0%,#1e293b_44%,#090e1a_86%,#020617_100%)] shadow-[0_3px_10px_rgba(0,0,0,0.75),inset_0_1px_2px_rgba(255,255,255,0.12)] will-change-transform sm:h-[74px] sm:w-[74px]"
+                className="relative flex h-[50px] w-[50px] items-center justify-center rounded-full bg-[radial-gradient(circle_at_50%_40%,#334155_0%,#1e293b_44%,#090e1a_86%,#020617_100%)] shadow-[0_3px_10px_rgba(0,0,0,0.75),inset_0_1px_2px_rgba(255,255,255,0.12)] will-change-transform sm:h-[88px] sm:w-[88px]"
               >
-                <div className="pointer-events-none absolute inset-[4px] rounded-full border border-white/10 sm:inset-[6px]" />
-                <div className="pointer-events-none absolute inset-[8px] rounded-full border border-white/5 sm:inset-[12px]" />
-                <div className="h-[16px] w-[16px] rounded-full border border-white/10 bg-[radial-gradient(circle_at_34%_28%,#cbd5e1_0%,#475569_42%,#0f172a_92%)] shadow-[0_2px_8px_rgba(0,0,0,0.85)] sm:h-[28px] sm:w-[28px]" />
+                <div className="pointer-events-none absolute inset-[5px] rounded-full border border-white/10 sm:inset-[7px]" />
+                <div className="pointer-events-none absolute inset-[10px] rounded-full border border-white/5 sm:inset-[14px]" />
+                <div className="h-[20px] w-[20px] rounded-full border border-white/10 bg-[radial-gradient(circle_at_34%_28%,#cbd5e1_0%,#475569_42%,#0f172a_92%)] shadow-[0_2px_8px_rgba(0,0,0,0.85)] sm:h-[34px] sm:w-[34px]" />
               </div>
             </div>
           </div>
         </div>
 
         {/* Bottom Bass-Reflex Port */}
-        <div className="relative mt-0.5 flex h-2 w-8 items-center justify-center overflow-hidden rounded-full border border-slate-700/80 bg-black shadow-inner sm:h-2.5 sm:w-14">
+        <div className="relative mt-0.5 flex h-2.5 w-11 items-center justify-center overflow-hidden rounded-full border border-slate-700/80 bg-black shadow-inner sm:h-3 sm:w-16">
           <div
             ref={(el) => {
               towerRefs.current[idx].portGlow = el;
@@ -980,14 +980,14 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
     const volumeKnobDeg = -135 + (Math.max(0, Math.min(100, musicVolume)) / 100) * 270;
 
     return (
-      <div className="flex h-full min-h-0 w-full max-w-[660px] flex-col items-stretch justify-center gap-1.5 px-0.5 py-0.5 sm:gap-2.5 sm:px-2">
+      <div className="flex h-full min-h-0 w-full max-w-[720px] flex-col items-stretch justify-center gap-2 px-0.5 py-0.5 sm:gap-3 sm:px-2">
         {/* Top Row: Left Tower · Turntable + AMP 7.1 · Right Tower */}
-        <div className="flex min-h-0 flex-1 items-center justify-between gap-2 sm:gap-6">
+        <div className="flex min-h-0 flex-1 items-center justify-between gap-1.5 sm:gap-6">
           {/* Left Speaker Tower */}
           {renderSpeakerTower(0)}
 
           {/* Center Hi-Fi Audio Rack: Top Vinyl Turntable + Bottom 7.1 Amplifier */}
-          <div className="flex h-full max-h-[300px] min-w-0 flex-1 max-w-[276px] flex-col items-stretch justify-center gap-1.5 sm:max-h-[350px] sm:gap-2">
+          <div className="flex h-full max-h-[340px] min-w-0 flex-1 max-w-[276px] flex-col items-stretch justify-center gap-1.5 sm:max-h-[388px] sm:gap-2">
             {/* TOP UNIT: VINYL TURNTABLE PLAYER */}
             <div className="relative flex flex-1 min-h-[164px] flex-col justify-between overflow-hidden rounded-2xl border border-slate-700/90 bg-gradient-to-b from-slate-800 via-slate-900 to-slate-950 p-2 shadow-[0_12px_28px_rgba(2,6,23,0.55),inset_0_1px_0_rgba(255,255,255,0.14)] sm:min-h-[202px] sm:p-2.5">
             {/* Top chassis nameplate + strobe speed badge */}
@@ -1330,7 +1330,7 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
           ref={(el) => {
             lfeRef.current.cabinet = el;
           }}
-          className="relative flex h-[76px] shrink-0 items-center justify-between overflow-hidden rounded-2xl border border-slate-700/90 bg-gradient-to-b from-slate-800 via-slate-900 to-slate-950 px-3 py-1.5 shadow-[0_14px_32px_rgba(2,6,23,0.6),inset_0_1px_0_rgba(255,255,255,0.14)] will-change-transform sm:h-[98px] sm:px-6 sm:py-2"
+          className="relative flex h-[82px] shrink-0 items-center justify-between overflow-hidden rounded-2xl border border-slate-700/90 bg-gradient-to-b from-slate-800 via-slate-900 to-slate-950 px-2.5 py-1.5 shadow-[0_14px_32px_rgba(2,6,23,0.6),inset_0_1px_0_rgba(255,255,255,0.14)] will-change-transform sm:h-[108px] sm:px-5 sm:py-2"
         >
           {/* Neon bass rim outline */}
           <div
@@ -1375,14 +1375,14 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
             </div>
           </div>
 
-          {/* Center Long-Throw Active Subwoofer Driver */}
-          <div className="relative mx-3 flex shrink-0 items-center justify-center sm:mx-6">
+          {/* Center Long-Throw Oval Active Subwoofer Driver */}
+          <div className="relative mx-2.5 flex shrink-0 items-center justify-center sm:mx-6">
             <div
               ref={(el) => {
                 lfeRef.current.sustainA = el;
               }}
               aria-hidden="true"
-              className="pointer-events-none absolute -inset-1 rounded-full border will-change-[transform,opacity] sm:-inset-1.5"
+              className="pointer-events-none absolute -inset-x-1.5 -inset-y-1 rounded-full border will-change-[transform,opacity] sm:-inset-x-2 sm:-inset-y-1.5"
               style={{ opacity: 0 }}
             />
             <div
@@ -1390,7 +1390,7 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
                 lfeRef.current.sustainB = el;
               }}
               aria-hidden="true"
-              className="pointer-events-none absolute -inset-1 rounded-full border will-change-[transform,opacity] sm:-inset-1.5"
+              className="pointer-events-none absolute -inset-x-1.5 -inset-y-1 rounded-full border will-change-[transform,opacity] sm:-inset-x-2 sm:-inset-y-1.5"
               style={{ opacity: 0 }}
             />
             <div
@@ -1398,7 +1398,7 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
                 lfeRef.current.wave = el;
               }}
               aria-hidden="true"
-              className="pointer-events-none absolute -inset-1.5 rounded-full border-2 will-change-[transform,opacity] sm:-inset-2"
+              className="pointer-events-none absolute -inset-x-2 -inset-y-1.5 rounded-full border-2 will-change-[transform,opacity] sm:-inset-x-2.5 sm:-inset-y-2"
               style={{ opacity: 0 }}
             />
             <div
@@ -1406,25 +1406,25 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
                 lfeRef.current.glow = el;
               }}
               aria-hidden="true"
-              className="pointer-events-none absolute -inset-3 rounded-full will-change-[transform,opacity] sm:-inset-4"
+              className="pointer-events-none absolute -inset-x-3 -inset-y-2 rounded-full will-change-[transform,opacity] sm:-inset-x-4 sm:-inset-y-3"
               style={{ opacity: 0.28 }}
             />
-            <div className="relative flex h-[60px] w-[60px] items-center justify-center rounded-full border border-slate-600/90 bg-gradient-to-b from-slate-700 to-slate-950 shadow-[inset_0_3px_12px_rgba(0,0,0,0.95)] sm:h-[80px] sm:w-[80px]">
+            <div className="relative flex h-[62px] w-[112px] items-center justify-center rounded-full border border-slate-600/90 bg-gradient-to-b from-slate-700 to-slate-950 shadow-[inset_0_3px_12px_rgba(0,0,0,0.95)] sm:h-[84px] sm:w-[158px]">
               <div
                 ref={(el) => {
                   lfeRef.current.surround = el;
                 }}
-                className="relative flex h-[52px] w-[52px] items-center justify-center rounded-full bg-[radial-gradient(circle,#020617_58%,#334155_78%,#0f172a_92%,#1e293b_100%)] shadow-inner will-change-transform sm:h-[70px] sm:w-[70px]"
+                className="relative flex h-[52px] w-[100px] items-center justify-center rounded-full bg-[radial-gradient(ellipse_at_center,#020617_58%,#334155_78%,#0f172a_92%,#1e293b_100%)] shadow-inner will-change-transform sm:h-[72px] sm:w-[142px]"
               >
                 <div
                   ref={(el) => {
                     lfeRef.current.cone = el;
                   }}
-                  className="relative flex h-[42px] w-[42px] items-center justify-center rounded-full bg-[radial-gradient(circle_at_50%_38%,#475569_0%,#1e293b_42%,#090e1a_86%,#020617_100%)] shadow-[0_3px_12px_rgba(0,0,0,0.85),inset_0_1px_2px_rgba(255,255,255,0.16)] will-change-transform sm:h-[56px] sm:w-[56px]"
+                  className="relative flex h-[40px] w-[82px] items-center justify-center rounded-full bg-[radial-gradient(ellipse_at_50%_38%,#475569_0%,#1e293b_44%,#090e1a_86%,#020617_100%)] shadow-[0_3px_12px_rgba(0,0,0,0.85),inset_0_1px_2px_rgba(255,255,255,0.16)] will-change-transform sm:h-[58px] sm:w-[118px]"
                 >
-                  <div className="pointer-events-none absolute inset-[4px] rounded-full border border-white/10 sm:inset-[5px]" />
-                  <div className="pointer-events-none absolute inset-[8px] rounded-full border border-white/5 sm:inset-[10px]" />
-                  <div className="h-[16px] w-[16px] rounded-full border border-white/15 bg-[radial-gradient(circle_at_34%_28%,#e2e8f0_0%,#475569_42%,#0f172a_92%)] shadow-[0_2px_8px_rgba(0,0,0,0.9)] sm:h-[22px] sm:w-[22px]" />
+                  <div className="pointer-events-none absolute inset-x-[7px] inset-y-[4px] rounded-full border border-white/10 sm:inset-x-[10px] sm:inset-y-[6px]" />
+                  <div className="pointer-events-none absolute inset-x-[14px] inset-y-[8px] rounded-full border border-white/5 sm:inset-x-[20px] sm:inset-y-[11px]" />
+                  <div className="h-[16px] w-[34px] rounded-full border border-white/15 bg-[radial-gradient(ellipse_at_36%_30%,#e2e8f0_0%,#475569_44%,#0f172a_92%)] shadow-[0_2px_8px_rgba(0,0,0,0.9)] sm:h-[24px] sm:w-[50px]" />
                 </div>
               </div>
             </div>

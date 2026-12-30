@@ -371,7 +371,7 @@ export function MiniGamesModal({
         className={`kadr-modal flex w-full flex-col overflow-hidden rounded-xl border shadow-2xl transition-[max-width] duration-300 ease-out ${
           activeGame === 'tetris'
             ? `h-[calc(100dvh-0.5rem)] max-h-[calc(100dvh-0.5rem)] sm:h-[min(calc(100dvh-1.5rem),820px)] ${
-                tetrisSpeakersActive ? 'max-w-[720px]' : 'max-w-lg'
+                tetrisSpeakersActive ? 'max-w-[780px]' : 'max-w-lg'
               } ${
                 launchFromVinylKey > 0 && tetrisSpeakersActive
                   ? 'animate-[kadrSpeakersLaunch_360ms_cubic-bezier(0.16,1,0.3,1)_both]'
