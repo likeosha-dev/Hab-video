@@ -89,6 +89,38 @@ function createEmptyTowerRefs(): TowerDomRefs {
   };
 }
 
+interface SubwooferDomRefs {
+  cabinet: HTMLDivElement | null;
+  rim: HTMLDivElement | null;
+  glow: HTMLDivElement | null;
+  wave: HTMLDivElement | null;
+  sustainA: HTMLDivElement | null;
+  sustainB: HTMLDivElement | null;
+  surround: HTMLDivElement | null;
+  cone: HTMLDivElement | null;
+  portL: HTMLDivElement | null;
+  portR: HTMLDivElement | null;
+  barFillL: HTMLDivElement | null;
+  barFillR: HTMLDivElement | null;
+}
+
+function createEmptySubwooferRefs(): SubwooferDomRefs {
+  return {
+    cabinet: null,
+    rim: null,
+    glow: null,
+    wave: null,
+    sustainA: null,
+    sustainB: null,
+    surround: null,
+    cone: null,
+    portL: null,
+    portR: null,
+    barFillL: null,
+    barFillR: null,
+  };
+}
+
 type SwapStage = 'idle' | 'lifting' | 'inserting' | 'settling';
 
 function VinylRecordArtwork({ disc }: { disc: VinylDiscData }) {
@@ -157,6 +189,7 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
       createEmptyTowerRefs(),
       createEmptyTowerRefs(),
     ]);
+    const lfeRef = useRef<SubwooferDomRefs>(createEmptySubwooferRefs());
 
     // Turntable & Amplifier live animation DOM refs (compositor-only transforms/opacity)
     const platterDiscRef = useRef<HTMLDivElement | null>(null);
@@ -298,8 +331,15 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
       spinVel: 0,
       vuLeft: 0,
       vuRight: 0,
+      lfePos: 0,
+      lfeVel: 0,
+      lfeWaveLife: 0,
+      lfePrevBass: 0,
+      lfeSustainPhase: 0,
+      lfeSustainAmp: 0,
       lastColorKey: ['', ''],
       lastCenterKey: '',
+      lastLfeColorKey: '',
       lastColorPaintTs: 0,
     });
 
@@ -490,17 +530,18 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
                 (st.midWavePhase[tIdx] + dt * (0.68 + st.midWaveAmp[tIdx] * 0.45)) % 1;
             }
 
+            // 7.1 tuning: side tower woofers handle tight stereo mid-bass punch while bottom LFE subwoofer takes deep bass boom
             const targetSub = isActive
-              ? Math.min(1.2, Math.pow(side.bass, 0.85) * 0.92 + side.drum * 0.34 + surge * 0.14)
-              : 0.022 * (0.5 + 0.5 * Math.sin(now * 0.002 + tIdx * 0.7));
+              ? Math.min(1.16, Math.pow(side.bass, 0.9) * 0.72 + side.mid * 0.16 + side.drum * 0.3 + surge * 0.12)
+              : 0.02 * (0.5 + 0.5 * Math.sin(now * 0.002 + tIdx * 0.7));
 
-            const stiffness = 310;
-            const damping = 21;
+            const stiffness = 365;
+            const damping = 24;
             const accel = (targetSub - st.subPos[tIdx]) * stiffness - st.subVel[tIdx] * damping;
             st.subVel[tIdx] += accel * dt;
             st.subPos[tIdx] = Math.max(
-              -0.08,
-              Math.min(1.24, st.subPos[tIdx] + st.subVel[tIdx] * dt),
+              -0.07,
+              Math.min(1.2, st.subPos[tIdx] + st.subVel[tIdx] * dt),
             );
 
             const targetMid = isActive
@@ -643,6 +684,147 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
               dom.portGlow.style.transform = `scale(${(0.88 + subV * 0.22).toFixed(3)})`;
             }
           }
+
+          // 4. Dedicated Bottom LFE Active Subwoofer (.1 channel in 7.1 rig)
+          const lfe = lfeRef.current;
+          const lfeBass = isActive
+            ? Math.max(bass, (sideSamples[0].bass + sideSamples[1].bass) * 0.52)
+            : 0;
+          const lfeSustain = isActive
+            ? Math.max(sample?.sustain ?? 0, (sideSamples[0].sustain + sideSamples[1].sustain) * 0.5)
+            : 0;
+          const lfeOnset = lfeBass - st.lfePrevBass;
+          st.lfePrevBass = lfeBass;
+          if (isActive && ((lfeBass > 0.46 && lfeOnset > 0.06) || drum > 0.62)) {
+            st.lfeWaveLife = Math.max(st.lfeWaveLife, 1);
+          }
+
+          const targetLfeSus =
+            isActive && lfeSustain > 0.12 && lfeBass > 0.2
+              ? Math.min(1, lfeSustain * (0.62 + lfeBass * 0.5))
+              : 0;
+          const lfeSusTau = targetLfeSus > st.lfeSustainAmp ? 0.2 : 0.28;
+          st.lfeSustainAmp += (targetLfeSus - st.lfeSustainAmp) * (1 - Math.exp(-dt / lfeSusTau));
+          if (st.lfeSustainAmp > 0.02) {
+            st.lfeSustainPhase =
+              (st.lfeSustainPhase + dt * (0.5 + st.lfeSustainAmp * 0.46)) % 1;
+          }
+
+          // Heavier, deeper long-throw bass suspension physics
+          const targetLfe = isActive
+            ? Math.min(1.28, Math.pow(lfeBass, 0.82) * 1.02 + drum * 0.36 + surge * 0.16)
+            : 0.022 * (0.5 + 0.5 * Math.sin(now * 0.0018));
+          const lfeStiff = 215;
+          const lfeDamp = 17.5;
+          const lfeAccel = (targetLfe - st.lfePos) * lfeStiff - st.lfeVel * lfeDamp;
+          st.lfeVel += lfeAccel * dt;
+          st.lfePos = Math.max(-0.1, Math.min(1.32, st.lfePos + st.lfeVel * dt));
+          st.lfeWaveLife = Math.max(0, st.lfeWaveLife - dt * 2.5);
+
+          const lfeV = Math.max(0, st.lfePos);
+          const lfeWaveV = st.lfeWaveLife;
+          const lfeRgb = {
+            r: Math.round((visual.leftColor.r + visual.rightColor.r) * 0.5),
+            g: Math.round((visual.leftColor.g + visual.rightColor.g) * 0.5),
+            b: Math.round((visual.leftColor.b + visual.rightColor.b) * 0.5),
+          };
+          const lfeKey = `${lfeRgb.r},${lfeRgb.g},${lfeRgb.b},${visual.leftColor.r},${visual.rightColor.r}`;
+          if (st.lastLfeColorKey === '' || (st.lastLfeColorKey !== lfeKey && canRepaintColor)) {
+            st.lastLfeColorKey = lfeKey;
+            const cStr = `${lfeRgb.r}, ${lfeRgb.g}, ${lfeRgb.b}`;
+            const lStr = `${visual.leftColor.r}, ${visual.leftColor.g}, ${visual.leftColor.b}`;
+            const rStr = `${visual.rightColor.r}, ${visual.rightColor.g}, ${visual.rightColor.b}`;
+            if (lfe.rim) lfe.rim.style.borderColor = `rgba(${cStr}, 0.58)`;
+            if (lfe.glow) {
+              lfe.glow.style.background = `radial-gradient(circle, rgba(${cStr}, 0.62) 0%, rgba(${cStr}, 0.24) 48%, rgba(${cStr}, 0) 76%)`;
+            }
+            if (lfe.wave) lfe.wave.style.borderColor = `rgba(${cStr}, 0.9)`;
+            if (lfe.sustainA) lfe.sustainA.style.borderColor = `rgba(${cStr}, 0.7)`;
+            if (lfe.sustainB) lfe.sustainB.style.borderColor = `rgba(${cStr}, 0.7)`;
+            if (lfe.portL) {
+              lfe.portL.style.background = `radial-gradient(ellipse at center, rgba(${lStr}, 0.85) 0%, rgba(${lStr}, 0) 76%)`;
+            }
+            if (lfe.portR) {
+              lfe.portR.style.background = `radial-gradient(ellipse at center, rgba(${rStr}, 0.85) 0%, rgba(${rStr}, 0) 76%)`;
+            }
+            if (lfe.barFillL) {
+              lfe.barFillL.style.background = `linear-gradient(270deg, rgba(${lStr}, 0.95) 0%, rgba(${lStr}, 0.25) 100%)`;
+            }
+            if (lfe.barFillR) {
+              lfe.barFillR.style.background = `linear-gradient(90deg, rgba(${rStr}, 0.95) 0%, rgba(${rStr}, 0.25) 100%)`;
+            }
+          }
+
+          const panX = isActive ? (sample?.stereoPan ?? 0) * lfeV * 1.6 : 0;
+          if (lfe.cabinet) {
+            const recoilY = isActive ? lfeV * 2.2 : 0;
+            const recoilScale = 1 + (isActive ? lfeV * 0.012 : 0);
+            lfe.cabinet.style.transform = `translate3d(${panX.toFixed(2)}px, ${recoilY.toFixed(2)}px, 0) scale(${recoilScale.toFixed(4)})`;
+          }
+          if (lfe.rim) {
+            const rimOp =
+              neonAmt > 0.01
+                ? Math.min(0.95, (0.14 + lfeV * 0.72) * neonAmt)
+                : 0;
+            lfe.rim.style.opacity = rimOp.toFixed(3);
+          }
+          if (lfe.cone) {
+            lfe.cone.style.transform = `scale(${(1 + lfeV * 0.18).toFixed(3)})`;
+          }
+          if (lfe.surround) {
+            lfe.surround.style.transform = `scale(${(1 + lfeV * 0.08).toFixed(3)})`;
+          }
+          if (lfe.glow) {
+            const gOp = Math.min(0.98, (0.16 + lfeV * 0.84) * activeNeonMix);
+            lfe.glow.style.opacity = gOp.toFixed(3);
+            lfe.glow.style.transform = `scale(${(0.86 + lfeV * 0.34).toFixed(3)})`;
+          }
+          if (lfe.wave) {
+            const wScale = 0.94 + (1 - lfeWaveV) * 0.56;
+            const wOp = lfeWaveV * (neonAmt > 0.01 ? Math.min(0.94, 0.52 + 0.42 * neonAmt) : 0.38);
+            lfe.wave.style.opacity = wOp.toFixed(3);
+            lfe.wave.style.transform = `scale(${wScale.toFixed(3)})`;
+          }
+          if (lfe.sustainA) {
+            const pa = st.lfeSustainPhase;
+            const saScale = 0.92 + pa * 0.62;
+            const saOp =
+              st.lfeSustainAmp *
+              Math.sin(pa * Math.PI) *
+              (neonAmt > 0.01 ? 0.58 * neonAmt + 0.14 : 0.28);
+            lfe.sustainA.style.opacity = Math.max(0, saOp).toFixed(3);
+            lfe.sustainA.style.transform = `scale(${saScale.toFixed(3)})`;
+          }
+          if (lfe.sustainB) {
+            const pb = (st.lfeSustainPhase + 0.5) % 1;
+            const sbScale = 0.92 + pb * 0.62;
+            const sbOp =
+              st.lfeSustainAmp *
+              Math.sin(pb * Math.PI) *
+              (neonAmt > 0.01 ? 0.58 * neonAmt + 0.14 : 0.28);
+            lfe.sustainB.style.opacity = Math.max(0, sbOp).toFixed(3);
+            lfe.sustainB.style.transform = `scale(${sbScale.toFixed(3)})`;
+          }
+          if (lfe.portL) {
+            const opL = Math.min(0.96, (0.1 + sideSamples[0].bass * 0.88 + lfeV * 0.18) * activeNeonMix);
+            lfe.portL.style.opacity = opL.toFixed(3);
+            lfe.portL.style.transform = `scale(${(0.9 + sideSamples[0].bass * 0.22).toFixed(3)})`;
+          }
+          if (lfe.portR) {
+            const opR = Math.min(0.96, (0.1 + sideSamples[1].bass * 0.88 + lfeV * 0.18) * activeNeonMix);
+            lfe.portR.style.opacity = opR.toFixed(3);
+            lfe.portR.style.transform = `scale(${(0.9 + sideSamples[1].bass * 0.22).toFixed(3)})`;
+          }
+          if (lfe.barFillL) {
+            const wL = Math.max(0.06, Math.min(1, sideSamples[0].bass * 0.82 + sideSamples[0].drum * 0.25));
+            lfe.barFillL.style.transform = `scaleX(${wL.toFixed(3)})`;
+            lfe.barFillL.style.opacity = Math.min(1, (0.28 + wL * 0.72) * activeNeonMix).toFixed(3);
+          }
+          if (lfe.barFillR) {
+            const wR = Math.max(0.06, Math.min(1, sideSamples[1].bass * 0.82 + sideSamples[1].drum * 0.25));
+            lfe.barFillR.style.transform = `scaleX(${wR.toFixed(3)})`;
+            lfe.barFillR.style.opacity = Math.min(1, (0.28 + wR * 0.72) * activeNeonMix).toFixed(3);
+          }
         },
       }),
       [],
@@ -654,7 +836,7 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
         ref={(el) => {
           towerRefs.current[idx].cabinet = el;
         }}
-        className="relative flex h-full max-h-[340px] w-[76px] shrink-0 flex-col items-center justify-between overflow-hidden rounded-2xl border border-slate-700/90 bg-gradient-to-b from-slate-800 via-slate-900 to-slate-950 px-1.5 py-2 shadow-[0_14px_34px_rgba(2,6,23,0.55),inset_0_1px_0_rgba(255,255,255,0.12)] will-change-transform sm:max-h-[415px] sm:w-[138px] sm:px-3 sm:py-3"
+        className="relative flex h-full max-h-[268px] w-[74px] shrink-0 flex-col items-center justify-between overflow-hidden rounded-2xl border border-slate-700/90 bg-gradient-to-b from-slate-800 via-slate-900 to-slate-950 px-1.5 py-2 shadow-[0_14px_34px_rgba(2,6,23,0.55),inset_0_1px_0_rgba(255,255,255,0.12)] will-change-transform sm:max-h-[312px] sm:w-[138px] sm:px-3 sm:py-2.5"
       >
         <div
           ref={(el) => {
@@ -798,14 +980,16 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
     const volumeKnobDeg = -135 + (Math.max(0, Math.min(100, musicVolume)) / 100) * 270;
 
     return (
-      <div className="flex h-full w-full max-w-[660px] items-center justify-between gap-2 px-0.5 py-1 sm:gap-6 sm:px-2">
-        {/* Left Speaker Tower */}
-        {renderSpeakerTower(0)}
+      <div className="flex h-full min-h-0 w-full max-w-[660px] flex-col items-stretch justify-center gap-1.5 px-0.5 py-0.5 sm:gap-2.5 sm:px-2">
+        {/* Top Row: Left Tower · Turntable + AMP 7.1 · Right Tower */}
+        <div className="flex min-h-0 flex-1 items-center justify-between gap-2 sm:gap-6">
+          {/* Left Speaker Tower */}
+          {renderSpeakerTower(0)}
 
-        {/* Center Hi-Fi Audio Rack: Top Vinyl Turntable + Bottom Stereo Amplifier */}
-        <div className="flex h-full max-h-[370px] min-w-0 flex-1 max-w-[276px] flex-col items-stretch justify-center gap-2 sm:max-h-[420px] sm:gap-3">
-          {/* TOP UNIT: VINYL TURNTABLE PLAYER */}
-          <div className="relative flex flex-1 min-h-[168px] flex-col justify-between overflow-hidden rounded-2xl border border-slate-700/90 bg-gradient-to-b from-slate-800 via-slate-900 to-slate-950 p-2 shadow-[0_12px_28px_rgba(2,6,23,0.55),inset_0_1px_0_rgba(255,255,255,0.14)] sm:min-h-[214px] sm:p-3">
+          {/* Center Hi-Fi Audio Rack: Top Vinyl Turntable + Bottom 7.1 Amplifier */}
+          <div className="flex h-full max-h-[300px] min-w-0 flex-1 max-w-[276px] flex-col items-stretch justify-center gap-1.5 sm:max-h-[350px] sm:gap-2">
+            {/* TOP UNIT: VINYL TURNTABLE PLAYER */}
+            <div className="relative flex flex-1 min-h-[164px] flex-col justify-between overflow-hidden rounded-2xl border border-slate-700/90 bg-gradient-to-b from-slate-800 via-slate-900 to-slate-950 p-2 shadow-[0_12px_28px_rgba(2,6,23,0.55),inset_0_1px_0_rgba(255,255,255,0.14)] sm:min-h-[202px] sm:p-2.5">
             {/* Top chassis nameplate + strobe speed badge */}
             <div className="flex items-center justify-between gap-1 text-[9px] font-medium text-slate-400 sm:text-[10px]">
               <span className="truncate font-semibold tracking-wide text-slate-200">
@@ -822,12 +1006,12 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
               <div
                 ref={platterGlowRef}
                 aria-hidden="true"
-                className="pointer-events-none absolute h-[112px] w-[112px] rounded-full will-change-[transform,opacity] sm:h-[152px] sm:w-[152px]"
+                className="pointer-events-none absolute h-[96px] w-[96px] rounded-full will-change-[transform,opacity] sm:h-[126px] sm:w-[126px]"
                 style={{ opacity: 0.16 }}
               />
 
               {/* Recessed metallic strobe platter base */}
-              <div className="relative flex h-[106px] w-[106px] items-center justify-center rounded-full border border-slate-600/80 bg-[radial-gradient(circle,#1e293b_0%,#0f172a_72%,#020617_100%)] shadow-[inset_0_2px_10px_rgba(0,0,0,0.9),0_4px_12px_rgba(0,0,0,0.6)] sm:h-[144px] sm:w-[144px]">
+              <div className="relative flex h-[90px] w-[90px] items-center justify-center rounded-full border border-slate-600/80 bg-[radial-gradient(circle,#1e293b_0%,#0f172a_72%,#020617_100%)] shadow-[inset_0_2px_10px_rgba(0,0,0,0.9),0_4px_12px_rgba(0,0,0,0.6)] sm:h-[118px] sm:w-[118px]">
                 {/* Strobe timing dots along platter rim */}
                 <div
                   aria-hidden="true"
@@ -835,7 +1019,7 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
                 />
 
                 {/* Rubber platter mat + center steel spindle visible during record swap */}
-                <div className="relative flex h-[92px] w-[92px] items-center justify-center rounded-full bg-slate-950/95 shadow-inner sm:h-[126px] sm:w-[126px]">
+                <div className="relative flex h-[78px] w-[78px] items-center justify-center rounded-full bg-slate-950/95 shadow-inner sm:h-[104px] sm:w-[104px]">
                   <div className="h-2.5 w-2.5 rounded-full border border-slate-300/80 bg-gradient-to-b from-slate-200 to-slate-500 shadow sm:h-3 sm:w-3" />
                 </div>
 
@@ -890,9 +1074,9 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
               </div>
 
               {/* Articulated Metallic Tonearm (Right side of platter) */}
-              <div className="pointer-events-none absolute right-2 top-1 h-[96px] w-12 sm:right-3 sm:top-1.5 sm:h-[126px] sm:w-14">
+              <div className="pointer-events-none absolute right-2 top-1 h-[80px] w-12 sm:right-3 sm:top-1.5 sm:h-[106px] sm:w-14">
                 {/* Tonearm rest post aligned with parked arm angle */}
-                <div className="absolute right-2 top-[56px] h-2.5 w-2 rounded-sm border border-slate-600 bg-slate-800 shadow-inner sm:right-2.5 sm:top-[76px]" />
+                <div className="absolute right-2 top-[48px] h-2.5 w-2 rounded-sm border border-slate-600 bg-slate-800 shadow-inner sm:right-2.5 sm:top-[64px]" />
 
                 {/* Gimbal pivot housing */}
                 <div className="relative ml-auto mr-2 mt-0.5 flex h-6 w-6 items-center justify-center rounded-full border border-slate-500/80 bg-gradient-to-b from-slate-600 to-slate-900 shadow-md sm:mr-2.5 sm:h-8 sm:w-8">
@@ -908,7 +1092,7 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
                     {/* Counterweight above pivot */}
                     <div className="absolute -top-3.5 left-1/2 h-3 w-3 -translate-x-1/2 rounded-sm border border-slate-400/50 bg-gradient-to-r from-slate-500 via-slate-300 to-slate-600 shadow sm:-top-4 sm:h-3.5 sm:w-3.5" />
                     {/* Brushed aluminum arm tube */}
-                    <div className="h-[58px] w-[3px] rounded-full bg-gradient-to-r from-slate-400 via-white to-slate-500 shadow-[1px_2px_4px_rgba(0,0,0,0.65)] sm:h-[78px] sm:w-[3.5px]" />
+                    <div className="h-[48px] w-[3px] rounded-full bg-gradient-to-r from-slate-400 via-white to-slate-500 shadow-[1px_2px_4px_rgba(0,0,0,0.65)] sm:h-[64px] sm:w-[3.5px]" />
                     {/* Angled headshell & stylus cartridge */}
                     <div className="relative -ml-[3px] -mt-0.5 h-3.5 w-2.5 rotate-[18deg] rounded-sm border border-slate-400/70 bg-slate-800 shadow-md sm:h-4 sm:w-3">
                       <div
@@ -1045,7 +1229,7 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
             {/* 8-LED Live Stereo Level Strip */}
             <div className="flex items-center justify-between gap-1 px-0.5">
               <span className="text-[8px] font-bold tracking-wider text-slate-400 sm:text-[9px]">
-                AMP
+                AMP 7.1
               </span>
               <div className="flex flex-1 items-center justify-center gap-1">
                 {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
@@ -1137,8 +1321,144 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
           </div>
         </div>
 
-        {/* Right Speaker Tower */}
-        {renderSpeakerTower(1)}
+          {/* Right Speaker Tower */}
+          {renderSpeakerTower(1)}
+        </div>
+
+        {/* Bottom Dedicated Active Subwoofer (.1 LFE channel — heavy bass foundation for 7.1 rig) */}
+        <div
+          ref={(el) => {
+            lfeRef.current.cabinet = el;
+          }}
+          className="relative flex h-[76px] shrink-0 items-center justify-between overflow-hidden rounded-2xl border border-slate-700/90 bg-gradient-to-b from-slate-800 via-slate-900 to-slate-950 px-3 py-1.5 shadow-[0_14px_32px_rgba(2,6,23,0.6),inset_0_1px_0_rgba(255,255,255,0.14)] will-change-transform sm:h-[98px] sm:px-6 sm:py-2"
+        >
+          {/* Neon bass rim outline */}
+          <div
+            ref={(el) => {
+              lfeRef.current.rim = el;
+            }}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-[3px] rounded-[13px] border-2 will-change-[opacity]"
+            style={{ opacity: 0.2 }}
+          />
+          <span aria-hidden="true" className="absolute left-2 top-1.5 h-1 w-1 rounded-full bg-slate-600/80 sm:h-1.5 sm:w-1.5" />
+          <span aria-hidden="true" className="absolute right-2 top-1.5 h-1 w-1 rounded-full bg-slate-600/80 sm:h-1.5 sm:w-1.5" />
+          <span aria-hidden="true" className="absolute bottom-1.5 left-2 h-1 w-1 rounded-full bg-slate-600/80 sm:h-1.5 sm:w-1.5" />
+          <span aria-hidden="true" className="absolute bottom-1.5 right-2 h-1 w-1 rounded-full bg-slate-600/80 sm:h-1.5 sm:w-1.5" />
+
+          {/* Left side bass-reflex port + L-bass level bar */}
+          <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
+            <div className="relative h-9 w-2.5 shrink-0 overflow-hidden rounded-full border border-slate-700/80 bg-black shadow-inner sm:h-12 sm:w-3.5">
+              <div
+                ref={(el) => {
+                  lfeRef.current.portL = el;
+                }}
+                aria-hidden="true"
+                className="h-full w-full will-change-[transform,opacity]"
+                style={{ opacity: 0.16 }}
+              />
+            </div>
+            <div className="flex min-w-0 flex-1 flex-col items-end gap-1">
+              <span className="truncate font-mono text-[8px] font-bold tracking-[0.14em] text-slate-300 sm:text-[9px]">
+                SUB · .1
+              </span>
+              <div className="h-1.5 w-full max-w-[140px] overflow-hidden rounded-full border border-slate-700/70 bg-slate-950/90 shadow-inner">
+                <div
+                  ref={(el) => {
+                    lfeRef.current.barFillL = el;
+                  }}
+                  aria-hidden="true"
+                  className="h-full w-full origin-right will-change-[transform,opacity]"
+                  style={{ opacity: 0.28, transform: 'scaleX(0.1)' }}
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Center Long-Throw Active Subwoofer Driver */}
+          <div className="relative mx-3 flex shrink-0 items-center justify-center sm:mx-6">
+            <div
+              ref={(el) => {
+                lfeRef.current.sustainA = el;
+              }}
+              aria-hidden="true"
+              className="pointer-events-none absolute -inset-1 rounded-full border will-change-[transform,opacity] sm:-inset-1.5"
+              style={{ opacity: 0 }}
+            />
+            <div
+              ref={(el) => {
+                lfeRef.current.sustainB = el;
+              }}
+              aria-hidden="true"
+              className="pointer-events-none absolute -inset-1 rounded-full border will-change-[transform,opacity] sm:-inset-1.5"
+              style={{ opacity: 0 }}
+            />
+            <div
+              ref={(el) => {
+                lfeRef.current.wave = el;
+              }}
+              aria-hidden="true"
+              className="pointer-events-none absolute -inset-1.5 rounded-full border-2 will-change-[transform,opacity] sm:-inset-2"
+              style={{ opacity: 0 }}
+            />
+            <div
+              ref={(el) => {
+                lfeRef.current.glow = el;
+              }}
+              aria-hidden="true"
+              className="pointer-events-none absolute -inset-3 rounded-full will-change-[transform,opacity] sm:-inset-4"
+              style={{ opacity: 0.28 }}
+            />
+            <div className="relative flex h-[60px] w-[60px] items-center justify-center rounded-full border border-slate-600/90 bg-gradient-to-b from-slate-700 to-slate-950 shadow-[inset_0_3px_12px_rgba(0,0,0,0.95)] sm:h-[80px] sm:w-[80px]">
+              <div
+                ref={(el) => {
+                  lfeRef.current.surround = el;
+                }}
+                className="relative flex h-[52px] w-[52px] items-center justify-center rounded-full bg-[radial-gradient(circle,#020617_58%,#334155_78%,#0f172a_92%,#1e293b_100%)] shadow-inner will-change-transform sm:h-[70px] sm:w-[70px]"
+              >
+                <div
+                  ref={(el) => {
+                    lfeRef.current.cone = el;
+                  }}
+                  className="relative flex h-[42px] w-[42px] items-center justify-center rounded-full bg-[radial-gradient(circle_at_50%_38%,#475569_0%,#1e293b_42%,#090e1a_86%,#020617_100%)] shadow-[0_3px_12px_rgba(0,0,0,0.85),inset_0_1px_2px_rgba(255,255,255,0.16)] will-change-transform sm:h-[56px] sm:w-[56px]"
+                >
+                  <div className="pointer-events-none absolute inset-[4px] rounded-full border border-white/10 sm:inset-[5px]" />
+                  <div className="pointer-events-none absolute inset-[8px] rounded-full border border-white/5 sm:inset-[10px]" />
+                  <div className="h-[16px] w-[16px] rounded-full border border-white/15 bg-[radial-gradient(circle_at_34%_28%,#e2e8f0_0%,#475569_42%,#0f172a_92%)] shadow-[0_2px_8px_rgba(0,0,0,0.9)] sm:h-[22px] sm:w-[22px]" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Right side bass-reflex port + R-bass level bar */}
+          <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
+            <div className="flex min-w-0 flex-1 flex-col items-start gap-1">
+              <span className="truncate font-mono text-[8px] font-bold tracking-[0.14em] text-slate-300 sm:text-[9px]">
+                7.1 LFE
+              </span>
+              <div className="h-1.5 w-full max-w-[140px] overflow-hidden rounded-full border border-slate-700/70 bg-slate-950/90 shadow-inner">
+                <div
+                  ref={(el) => {
+                    lfeRef.current.barFillR = el;
+                  }}
+                  aria-hidden="true"
+                  className="h-full w-full origin-left will-change-[transform,opacity]"
+                  style={{ opacity: 0.28, transform: 'scaleX(0.1)' }}
+                />
+              </div>
+            </div>
+            <div className="relative h-9 w-2.5 shrink-0 overflow-hidden rounded-full border border-slate-700/80 bg-black shadow-inner sm:h-12 sm:w-3.5">
+              <div
+                ref={(el) => {
+                  lfeRef.current.portR = el;
+                }}
+                aria-hidden="true"
+                className="h-full w-full will-change-[transform,opacity]"
+                style={{ opacity: 0.16 }}
+              />
+            </div>
+          </div>
+        </div>
       </div>
     );
   },
