@@ -34,6 +34,7 @@ import {
   type SaveGameRecordInput,
 } from './gameScores';
 import {
+  addCustomTracksBatch,
   addOrReplaceCustomTrack,
   getSharedTetrisPlayer,
   getTetrisTrackMeta,
@@ -1130,23 +1131,31 @@ export function TetrisGame({
     setCustomError(null);
     pendingReplaceSlotRef.current = replaceId;
     if (customFileInputRef.current) {
+      customFileInputRef.current.multiple = !replaceId;
       customFileInputRef.current.value = '';
       customFileInputRef.current.click();
     }
   };
 
   const handleCustomFileChange = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const fileList = Array.from(e.target.files ?? []);
     const replaceId = pendingReplaceSlotRef.current;
     pendingReplaceSlotRef.current = undefined;
     e.target.value = '';
-    if (!file) return;
-    const result = addOrReplaceCustomTrack(file, replaceId);
-    if (!result.ok) {
-      setCustomError(result.error);
-    } else {
-      setCustomError(null);
+    if (fileList.length === 0) return;
+
+    if (replaceId) {
+      const result = addOrReplaceCustomTrack(fileList[0], replaceId);
+      if (!result.ok) {
+        setCustomError(result.error);
+      } else {
+        setCustomError(null);
+      }
+      return;
     }
+
+    const batch = addCustomTracksBatch(fileList);
+    setCustomError(batch.error ?? null);
   };
 
   const handleRemoveCustomTrack = (id: CustomTrackId) => {
@@ -3016,12 +3025,13 @@ export function TetrisGame({
           <input
             ref={customFileInputRef}
             type="file"
+            multiple
             accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac,.webm,.opus"
             onChange={handleCustomFileChange}
             className="hidden"
           />
 
-          {/* Popover: Ephemeral Custom Songs (max 5 slots, speakers mode only) */}
+          {/* Popover: Ephemeral Custom Songs (max 15 slots, speakers mode only) */}
           {customSongsOpen && (
             <div className="kadr-modal absolute inset-x-0 bottom-full z-40 mb-2 rounded-xl border p-3 shadow-2xl backdrop-blur-md">
               <div className="flex items-center justify-between gap-2">
@@ -3175,12 +3185,12 @@ export function TetrisGame({
                   >
                     <Plus className="h-3.5 w-3.5" />
                     <span>
-                      Добавить песню ({customTracks.length}/{MAX_CUSTOM_TRACKS})
+                      Добавить треки ({customTracks.length}/{MAX_CUSTOM_TRACKS})
                     </span>
                   </button>
                 ) : (
                   <p className="kadr-subsurface kadr-muted-text w-full rounded-lg border px-2.5 py-1.5 text-center text-[11px]">
-                    Лимит 5/5 — можно только заменить любую песню выше
+                    Лимит {MAX_CUSTOM_TRACKS}/{MAX_CUSTOM_TRACKS} — можно заменить или удалить любой трек выше
                   </p>
                 )}
               </div>

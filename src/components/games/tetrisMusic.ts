@@ -28,9 +28,19 @@ export type CustomTrackId =
   | 'custom_2'
   | 'custom_3'
   | 'custom_4'
-  | 'custom_5';
+  | 'custom_5'
+  | 'custom_6'
+  | 'custom_7'
+  | 'custom_8'
+  | 'custom_9'
+  | 'custom_10'
+  | 'custom_11'
+  | 'custom_12'
+  | 'custom_13'
+  | 'custom_14'
+  | 'custom_15';
 
-export const MAX_CUSTOM_TRACKS = 5;
+export const MAX_CUSTOM_TRACKS = 15;
 
 export const CUSTOM_TRACK_IDS: readonly CustomTrackId[] = [
   'custom_1',
@@ -38,7 +48,19 @@ export const CUSTOM_TRACK_IDS: readonly CustomTrackId[] = [
   'custom_3',
   'custom_4',
   'custom_5',
+  'custom_6',
+  'custom_7',
+  'custom_8',
+  'custom_9',
+  'custom_10',
+  'custom_11',
+  'custom_12',
+  'custom_13',
+  'custom_14',
+  'custom_15',
 ];
+
+const CUSTOM_TRACK_ID_SET = new Set<string>(CUSTOM_TRACK_IDS);
 
 export type TetrisTrackId = SynthTrackId | AudioTrackId | CustomTrackId | 'off';
 
@@ -53,7 +75,7 @@ export interface TetrisTrackMeta {
 
 export interface CustomTrackEntry extends TetrisTrackMeta {
   id: CustomTrackId;
-  slot: 1 | 2 | 3 | 4 | 5;
+  slot: number;
   group: 'custom';
   audioUrl: string;
   fileName: string;
@@ -61,13 +83,7 @@ export interface CustomTrackEntry extends TetrisTrackMeta {
 }
 
 export function isCustomTrackId(id: string): id is CustomTrackId {
-  return (
-    id === 'custom_1' ||
-    id === 'custom_2' ||
-    id === 'custom_3' ||
-    id === 'custom_4' ||
-    id === 'custom_5'
-  );
+  return CUSTOM_TRACK_ID_SET.has(id);
 }
 
 export const TETRIS_TRACKS: TetrisTrackMeta[] = [
@@ -422,6 +438,76 @@ export const VINYL_THEMES: Record<TetrisTrackId, VinylTheme> = {
     labelAccent: '#fde68a',
     labelText: '#fffbeb',
     subText: 'МОЯ ПЛАСТИНКА · 5',
+    edition: 'USER LP',
+  },
+  custom_6: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #3b82f6 0%, #1d4ed8 68%, #172554 100%)',
+    labelAccent: '#bfdbfe',
+    labelText: '#eff6ff',
+    subText: 'МОЯ ПЛАСТИНКА · 6',
+    edition: 'USER LP',
+  },
+  custom_7: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #f43f5e 0%, #be123c 68%, #4c0519 100%)',
+    labelAccent: '#fecdd3',
+    labelText: '#fff1f2',
+    subText: 'МОЯ ПЛАСТИНКА · 7',
+    edition: 'USER LP',
+  },
+  custom_8: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #14b8a6 0%, #0f766e 68%, #042f2e 100%)',
+    labelAccent: '#99f6e4',
+    labelText: '#f0fdfa',
+    subText: 'МОЯ ПЛАСТИНКА · 8',
+    edition: 'USER LP',
+  },
+  custom_9: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #a855f7 0%, #7e22ce 68%, #3b0764 100%)',
+    labelAccent: '#e9d5ff',
+    labelText: '#faf5ff',
+    subText: 'МОЯ ПЛАСТИНКА · 9',
+    edition: 'USER LP',
+  },
+  custom_10: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #f97316 0%, #c2410c 68%, #431407 100%)',
+    labelAccent: '#fed7aa',
+    labelText: '#fff7ed',
+    subText: 'МОЯ ПЛАСТИНКА · 10',
+    edition: 'USER LP',
+  },
+  custom_11: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #6366f1 0%, #4338ca 68%, #1e1b4b 100%)',
+    labelAccent: '#c7d2fe',
+    labelText: '#eef2ff',
+    subText: 'МОЯ ПЛАСТИНКА · 11',
+    edition: 'USER LP',
+  },
+  custom_12: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #10b981 0%, #047857 68%, #022c22 100%)',
+    labelAccent: '#a7f3d0',
+    labelText: '#ecfdf5',
+    subText: 'МОЯ ПЛАСТИНКА · 12',
+    edition: 'USER LP',
+  },
+  custom_13: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #eab308 0%, #a16207 68%, #422006 100%)',
+    labelAccent: '#fef08a',
+    labelText: '#fefce8',
+    subText: 'МОЯ ПЛАСТИНКА · 13',
+    edition: 'USER LP',
+  },
+  custom_14: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #0ea5e9 0%, #0369a1 68%, #082f49 100%)',
+    labelAccent: '#bae6fd',
+    labelText: '#f0f9ff',
+    subText: 'МОЯ ПЛАСТИНКА · 14',
+    edition: 'USER LP',
+  },
+  custom_15: {
+    labelBg: 'radial-gradient(circle at 35% 30%, #d946ef 0%, #a21caf 68%, #4a044e 100%)',
+    labelAccent: '#f5d0fe',
+    labelText: '#fdf4ff',
+    subText: 'МОЯ ПЛАСТИНКА · 15',
     edition: 'USER LP',
   },
   off: {
@@ -2289,7 +2375,7 @@ export function addOrReplaceCustomTrack(
   ensureCustomUnloadCleanup();
 
   let targetId: CustomTrackId;
-  let targetSlot: 1 | 2 | 3 | 4 | 5;
+  let targetSlot: number;
   let existingIndex = -1;
 
   if (replaceId) {
@@ -2303,7 +2389,7 @@ export function addOrReplaceCustomTrack(
     if (customTracks.length >= MAX_CUSTOM_TRACKS) {
       return {
         ok: false,
-        error: 'Добавлено максимум 5 песен. Замените любой из существующих слотов.',
+        error: `Добавлено максимум ${MAX_CUSTOM_TRACKS} треков. Замените или удалите любой из существующих.`,
       };
     }
     const usedIds = new Set(customTracks.map((t) => t.id));
@@ -2311,11 +2397,11 @@ export function addOrReplaceCustomTrack(
     if (freeIdx === -1) {
       return {
         ok: false,
-        error: 'Добавлено максимум 5 песен. Замените любой из существующих слотов.',
+        error: `Добавлено максимум ${MAX_CUSTOM_TRACKS} треков. Замените или удалите любой из существующих.`,
       };
     }
     targetId = CUSTOM_TRACK_IDS[freeIdx];
-    targetSlot = (freeIdx + 1) as 1 | 2 | 3 | 4 | 5;
+    targetSlot = freeIdx + 1;
   }
 
   let objectUrl: string;
@@ -2376,6 +2462,107 @@ export function addOrReplaceCustomTrack(
   }
 
   return { ok: true, track: entry };
+}
+
+export function addCustomTracksBatch(files: readonly File[]): {
+  added: CustomTrackEntry[];
+  error?: string;
+} {
+  if (!musicState.speakersMode) {
+    return { added: [], error: 'Свои песни можно добавлять только в режиме колонок.' };
+  }
+  if (!files || files.length === 0) {
+    return { added: [] };
+  }
+
+  ensureCustomUnloadCleanup();
+
+  const usedIds = new Set(customTracks.map((t) => t.id));
+  const nextTracks = [...customTracks];
+  const added: CustomTrackEntry[] = [];
+  const pendingTags: Array<{ file: File; entry: CustomTrackEntry }> = [];
+  let firstError: string | undefined;
+  let overflowCount = 0;
+
+  for (const file of files) {
+    if (!file || file.size <= 0) {
+      if (!firstError) firstError = 'Некоторый файл пустой или не удалось его прочитать.';
+      continue;
+    }
+    if (!isSupportedAudioFile(file)) {
+      if (!firstError) firstError = 'Часть файлов пропущена — выберите аудиофайлы (MP3, WAV, M4A, OGG, FLAC).';
+      continue;
+    }
+
+    const freeIdx = CUSTOM_TRACK_IDS.findIndex((id) => !usedIds.has(id));
+    if (freeIdx === -1) {
+      overflowCount += 1;
+      continue;
+    }
+
+    const targetId = CUSTOM_TRACK_IDS[freeIdx];
+    const targetSlot = freeIdx + 1;
+    let objectUrl: string;
+    try {
+      objectUrl = URL.createObjectURL(file);
+    } catch {
+      if (!firstError) firstError = 'Не удалось открыть один из выбранных аудиофайлов.';
+      continue;
+    }
+
+    usedIds.add(targetId);
+    const { label, shortLabel, artist } = formatCustomTrackNames(file.name, targetSlot);
+    const entry: CustomTrackEntry = {
+      id: targetId,
+      slot: targetSlot,
+      label,
+      shortLabel,
+      artist,
+      group: 'custom',
+      audioUrl: objectUrl,
+      fileName: file.name,
+      fileSize: file.size,
+    };
+
+    nextTracks.push(entry);
+    added.push(entry);
+    pendingTags.push({ file, entry });
+  }
+
+  if (overflowCount > 0) {
+    firstError = `Добавлено до лимита ${MAX_CUSTOM_TRACKS} треков (не вошло: ${overflowCount}).`;
+  }
+
+  if (added.length === 0) {
+    return {
+      added: [],
+      error: firstError ?? `Добавлено максимум ${MAX_CUSTOM_TRACKS} треков.`,
+    };
+  }
+
+  nextTracks.sort((a, b) => a.slot - b.slot);
+  customTracks = nextTracks;
+
+  const restoredVol = musicState.musicVolume === 0 ? lastNonZeroVolume || 65 : musicState.musicVolume;
+  if (musicState.musicVolume === 0) {
+    saveTetrisVolume(restoredVol);
+  }
+
+  updateMusicState(
+    {
+      customTracks,
+      trackId: added[0].id,
+      musicPaused: false,
+      musicVolume: restoredVol,
+    },
+    { restart: true },
+  );
+
+  for (const item of pendingTags) {
+    hydrateCustomTrackArtist(item.file, item.entry.id, item.entry.audioUrl);
+  }
+
+  return { added, error: firstError };
 }
 
 export function removeCustomTrack(id: CustomTrackId): void {

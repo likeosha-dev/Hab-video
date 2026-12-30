@@ -522,17 +522,17 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
               st.waveLife[tIdx] = Math.max(st.waveLife[tIdx], 0.96);
             }
 
-            const midDrive = Math.max(side.mid, side.guitar * 0.9);
+            const midDrive = Math.max(side.mid, side.guitar * 0.95);
             const midOnset = midDrive - st.prevMid[tIdx];
             st.prevMid[tIdx] = midDrive;
-            if (isActive && ((midDrive > 0.44 && midOnset > 0.065) || side.guitar > 0.64 || side.drum > 0.72)) {
-              st.midWaveLife[tIdx] = Math.max(st.midWaveLife[tIdx], 0.9);
+            if (isActive && ((midDrive > 0.32 && midOnset > 0.045) || side.guitar > 0.52 || side.drum > 0.62)) {
+              st.midWaveLife[tIdx] = Math.max(st.midWaveLife[tIdx], 0.94);
             }
 
             const highOnset = side.high - st.prevHigh[tIdx];
             st.prevHigh[tIdx] = side.high;
-            if (isActive && ((side.high > 0.36 && highOnset > 0.06) || side.drum > 0.78)) {
-              st.highWaveLife[tIdx] = Math.max(st.highWaveLife[tIdx], 0.85);
+            if (isActive && ((side.high > 0.24 && highOnset > 0.04) || side.high > 0.56 || side.drum > 0.64)) {
+              st.highWaveLife[tIdx] = Math.max(st.highWaveLife[tIdx], 0.92);
             }
 
             // Sustained note circular ripple rings ("волнами круг у динамиков колонок")
@@ -548,10 +548,10 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
             }
 
             const targetMidSus =
-              isActive && side.sustain > 0.1 && side.mid > 0.22
-                ? Math.min(1, side.sustain * (0.42 + side.mid * 0.55))
+              isActive && side.sustain > 0.08 && midDrive > 0.16
+                ? Math.min(1, side.sustain * (0.56 + midDrive * 0.55))
                 : 0;
-            const midAmpTau = targetMidSus > st.midWaveAmp[tIdx] ? 0.22 : 0.28;
+            const midAmpTau = targetMidSus > st.midWaveAmp[tIdx] ? 0.2 : 0.26;
             st.midWaveAmp[tIdx] += (targetMidSus - st.midWaveAmp[tIdx]) * (1 - Math.exp(-dt / midAmpTau));
             if (st.midWaveAmp[tIdx] > 0.02) {
               st.midWavePhase[tIdx] =
@@ -559,10 +559,10 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
             }
 
             const targetHighSus =
-              isActive && side.sustain > 0.14 && side.high > 0.2
-                ? Math.min(1, side.sustain * (0.36 + side.high * 0.52))
+              isActive && side.sustain > 0.1 && side.high > 0.14
+                ? Math.min(1, side.sustain * (0.5 + side.high * 0.58))
                 : 0;
-            const highAmpTau = targetHighSus > st.highWaveAmp[tIdx] ? 0.2 : 0.26;
+            const highAmpTau = targetHighSus > st.highWaveAmp[tIdx] ? 0.18 : 0.25;
             st.highWaveAmp[tIdx] += (targetHighSus - st.highWaveAmp[tIdx]) * (1 - Math.exp(-dt / highAmpTau));
             if (st.highWaveAmp[tIdx] > 0.02) {
               st.highWavePhase[tIdx] =
@@ -596,8 +596,8 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
             st.highPos[tIdx] += (targetHigh - st.highPos[tIdx]) * (1 - Math.exp(-dt / highTau));
 
             st.waveLife[tIdx] = Math.max(0, st.waveLife[tIdx] - dt * 3.1);
-            st.midWaveLife[tIdx] = Math.max(0, st.midWaveLife[tIdx] - dt * 3.5);
-            st.highWaveLife[tIdx] = Math.max(0, st.highWaveLife[tIdx] - dt * 4.0);
+            st.midWaveLife[tIdx] = Math.max(0, st.midWaveLife[tIdx] - dt * 3.1);
+            st.highWaveLife[tIdx] = Math.max(0, st.highWaveLife[tIdx] - dt * 3.2);
 
             const subV = Math.max(0, st.subPos[tIdx]);
             const midV = Math.max(0, st.midPos[tIdx]);
@@ -619,20 +619,20 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
                 dom.tweeterRing.style.background = `radial-gradient(circle, rgba(${rgbStr}, 0.32) 0%, rgba(${rgbStr}, 0) 72%)`;
               }
               if (dom.tweeterWave) {
-                dom.tweeterWave.style.borderColor = `rgba(${rgbStr}, 0.72)`;
+                dom.tweeterWave.style.borderColor = `rgba(${rgbStr}, 0.86)`;
               }
               if (dom.tweeterSustainWave) {
-                dom.tweeterSustainWave.style.borderColor = `rgba(${rgbStr}, 0.58)`;
+                dom.tweeterSustainWave.style.borderColor = `rgba(${rgbStr}, 0.74)`;
               }
               if (dom.midRing) {
                 dom.midRing.style.borderColor = `rgba(${rgbStr}, 0.82)`;
                 dom.midRing.style.background = `radial-gradient(circle, rgba(${rgbStr}, 0.24) 0%, rgba(${rgbStr}, 0) 70%)`;
               }
               if (dom.midBeatWave) {
-                dom.midBeatWave.style.borderColor = `rgba(${rgbStr}, 0.76)`;
+                dom.midBeatWave.style.borderColor = `rgba(${rgbStr}, 0.88)`;
               }
               if (dom.midWave) {
-                dom.midWave.style.borderColor = `rgba(${rgbStr}, 0.62)`;
+                dom.midWave.style.borderColor = `rgba(${rgbStr}, 0.76)`;
               }
               if (dom.subGlow) {
                 dom.subGlow.style.background = `radial-gradient(circle, rgba(${rgbStr}, 0.58) 0%, rgba(${rgbStr}, 0.24) 48%, rgba(${rgbStr}, 0) 75%)`;
@@ -706,20 +706,20 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
               dom.tweeterRing.style.opacity = tOp.toFixed(3);
               dom.tweeterRing.style.transform = `scale(${(0.94 + highV * 0.16).toFixed(3)})`;
             }
-            // Subtle, understated rings on tweeters (kept softer so focus stays at bottom)
+            // Expressive yet balanced rings on tweeters (kept slightly lighter than lower woofers)
             if (dom.tweeterWave) {
-              const twScale = 0.96 + (1 - highBeatV) * 0.28;
-              const twOp = highBeatV * (neonAmt > 0.01 ? Math.min(0.32, 0.16 + 0.16 * neonAmt) : 0.14);
+              const twScale = 0.95 + (1 - highBeatV) * 0.42;
+              const twOp = highBeatV * (neonAmt > 0.01 ? Math.min(0.66, 0.34 + 0.32 * neonAmt) : 0.28);
               dom.tweeterWave.style.opacity = twOp.toFixed(3);
               dom.tweeterWave.style.transform = `scale(${twScale.toFixed(3)})`;
             }
             if (dom.tweeterSustainWave) {
               const hp = st.highWavePhase[tIdx];
-              const hsScale = 0.95 + hp * 0.28;
+              const hsScale = 0.94 + hp * 0.42;
               const hsOp =
                 st.highWaveAmp[tIdx] *
                 Math.sin(hp * Math.PI) *
-                (neonAmt > 0.01 ? 0.22 * neonAmt + 0.06 : 0.12);
+                (neonAmt > 0.01 ? 0.48 * neonAmt + 0.12 : 0.22);
               dom.tweeterSustainWave.style.opacity = Math.max(0, hsOp).toFixed(3);
               dom.tweeterSustainWave.style.transform = `scale(${hsScale.toFixed(3)})`;
             }
@@ -732,20 +732,20 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
               dom.midRing.style.opacity = mOp.toFixed(3);
               dom.midRing.style.transform = `scale(${(0.96 + midV * 0.12).toFixed(3)})`;
             }
-            // Gentler beat & sustain rings on midrange drivers (kept lighter than subwoofers below)
+            // Clearly visible beat & sustain rings on midrange drivers (just under subwoofers' strength)
             if (dom.midBeatWave) {
-              const mbScale = 0.95 + (1 - midBeatV) * 0.34;
-              const mbOp = midBeatV * (neonAmt > 0.01 ? Math.min(0.4, 0.2 + 0.2 * neonAmt) : 0.16);
+              const mbScale = 0.94 + (1 - midBeatV) * 0.46;
+              const mbOp = midBeatV * (neonAmt > 0.01 ? Math.min(0.74, 0.38 + 0.36 * neonAmt) : 0.32);
               dom.midBeatWave.style.opacity = mbOp.toFixed(3);
               dom.midBeatWave.style.transform = `scale(${mbScale.toFixed(3)})`;
             }
             if (dom.midWave) {
               const mp = st.midWavePhase[tIdx];
-              const mScale = 0.94 + mp * 0.36;
+              const mScale = 0.93 + mp * 0.48;
               const mWaveOp =
                 st.midWaveAmp[tIdx] *
                 Math.sin(mp * Math.PI) *
-                (neonAmt > 0.01 ? 0.28 * neonAmt + 0.08 : 0.14);
+                (neonAmt > 0.01 ? 0.54 * neonAmt + 0.14 : 0.24);
               dom.midWave.style.opacity = Math.max(0, mWaveOp).toFixed(3);
               dom.midWave.style.transform = `scale(${mScale.toFixed(3)})`;
             }
@@ -976,7 +976,7 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
               towerRefs.current[idx].tweeterSustainWave = el;
             }}
             aria-hidden="true"
-            className="pointer-events-none absolute -inset-0.5 rounded-full border will-change-[transform,opacity] sm:-inset-1"
+            className="pointer-events-none absolute -inset-0.5 rounded-full border-[1.5px] will-change-[transform,opacity] sm:-inset-1"
             style={{ opacity: 0 }}
           />
           <div
@@ -984,7 +984,7 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
               towerRefs.current[idx].tweeterWave = el;
             }}
             aria-hidden="true"
-            className="pointer-events-none absolute -inset-1 rounded-full border will-change-[transform,opacity] sm:-inset-1.5"
+            className="pointer-events-none absolute -inset-1 rounded-full border-[1.5px] will-change-[transform,opacity] sm:-inset-1.5"
             style={{ opacity: 0 }}
           />
           <div className="relative flex h-9 w-9 items-center justify-center rounded-full border border-slate-600/80 bg-gradient-to-b from-slate-700 to-slate-900 shadow-inner sm:h-14 sm:w-14">
@@ -1014,7 +1014,7 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
               towerRefs.current[idx].midWave = el;
             }}
             aria-hidden="true"
-            className="pointer-events-none absolute -inset-0.5 rounded-full border will-change-[transform,opacity] sm:-inset-1"
+            className="pointer-events-none absolute -inset-0.5 rounded-full border-[1.5px] will-change-[transform,opacity] sm:-inset-1"
             style={{ opacity: 0 }}
           />
           <div
@@ -1022,7 +1022,7 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
               towerRefs.current[idx].midBeatWave = el;
             }}
             aria-hidden="true"
-            className="pointer-events-none absolute -inset-1 rounded-full border will-change-[transform,opacity] sm:-inset-1.5"
+            className="pointer-events-none absolute -inset-1 rounded-full border-[1.5px] will-change-[transform,opacity] sm:-inset-1.5"
             style={{ opacity: 0 }}
           />
           <div className="relative flex h-[54px] w-[54px] items-center justify-center rounded-full border border-slate-700 bg-gradient-to-b from-slate-800 to-slate-950 shadow-[inset_0_2px_6px_rgba(0,0,0,0.85)] sm:h-[88px] sm:w-[88px]">
