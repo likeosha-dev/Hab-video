@@ -480,6 +480,10 @@ export function TetrisGame({
   const rightGuitarFlareRef = useRef<HTMLDivElement | null>(null);
   const leftGuitarCoreRef = useRef<HTMLDivElement | null>(null);
   const rightGuitarCoreRef = useRef<HTMLDivElement | null>(null);
+  const topPanTrackRef = useRef<HTMLDivElement | null>(null);
+  const topPanMoverRef = useRef<HTMLDivElement | null>(null);
+  const topPanAuraRef = useRef<HTMLDivElement | null>(null);
+  const topPanSparkRef = useRef<HTMLDivElement | null>(null);
   const boardFrameRef = useRef<HTMLDivElement | null>(null);
   const garlandRef = useRef<NewYearGarlandHandle | null>(null);
   const speakersRef = useRef<TetrisSpeakersHandle | null>(null);
@@ -1407,6 +1411,10 @@ export function TetrisGame({
       guitarScaleR: -1,
       guitarValL: 0,
       guitarValR: 0,
+      panPos: 0,
+      topPanColorKey: '',
+      topPanOp: -1,
+      topPanX: 999,
     };
 
     const tick = (now: number) => {
@@ -1712,6 +1720,10 @@ export function TetrisGame({
       const rGuitarFlare = rightGuitarFlareRef.current;
       const lGuitarCore = leftGuitarCoreRef.current;
       const rGuitarCore = rightGuitarCoreRef.current;
+      const tPanTrack = topPanTrackRef.current;
+      const tPanMover = topPanMoverRef.current;
+      const tPanAura = topPanAuraRef.current;
+      const tPanSpark = topPanSparkRef.current;
 
       if (!neonEnabledRef.current || s <= 0.01) {
         if (!neonCache.hidden) {
@@ -1730,6 +1742,8 @@ export function TetrisGame({
           neonCache.guitarOpR = -1;
           neonCache.guitarScaleL = -1;
           neonCache.guitarScaleR = -1;
+          neonCache.topPanOp = -1;
+          neonCache.topPanX = 999;
           if (lBar) lBar.style.opacity = '0';
           if (rBar) rBar.style.opacity = '0';
           if (lHalo) lHalo.style.opacity = '0';
@@ -1740,6 +1754,8 @@ export function TetrisGame({
           if (rGuitarFlare) rGuitarFlare.style.opacity = '0';
           if (lGuitarCore) lGuitarCore.style.opacity = '0';
           if (rGuitarCore) rGuitarCore.style.opacity = '0';
+          if (tPanTrack) tPanTrack.style.opacity = '0';
+          if (tPanMover) tPanMover.style.opacity = '0';
         }
       } else {
         neonCache.hidden = false;
@@ -1941,17 +1957,26 @@ export function TetrisGame({
         neonCache.smoothSurgeL = surgeL;
         neonCache.smoothSurgeR = surgeR;
 
-        const coreOpL = Math.min(1, (0.16 + brightL * 0.92) * strengthScale);
-        const coreScaleL = 0.72 + brightL * 0.7 + surgeL * 0.34;
-        const haloOpL = Math.min(0.96, (0.05 + brightL * 0.86 + surgeL * 0.22) * haloScaleAmt);
-        const haloScaleL = 0.24 + brightL * 0.72 + surgeL * 0.36;
-        const edgeOpL = Math.min(0.92, (0.08 + brightL * 0.82) * edgeScaleAmt);
+        // Scale left/right neon intensity directly by real stereo direction (equal in mono, louder side brighter)
+        const targetPan = sample?.active ? (sample.stereoPan ?? 0) : 0; // -1 left .. 0 center .. +1 right
+        const panTau = Math.abs(targetPan) > Math.abs(neonCache.panPos) ? 0.045 : 0.14;
+        neonCache.panPos += (targetPan - neonCache.panPos) * (1 - Math.exp(-dtSec / panTau));
+        const pan = neonCache.panPos;
+        const absPan = Math.abs(pan);
+        const panWeightL = pan < 0 ? 1 + absPan * 0.24 : Math.max(0.24, 1 - absPan * 0.76);
+        const panWeightR = pan > 0 ? 1 + absPan * 0.24 : Math.max(0.24, 1 - absPan * 0.76);
 
-        const coreOpR = Math.min(1, (0.16 + brightR * 0.92) * strengthScale);
-        const coreScaleR = 0.72 + brightR * 0.7 + surgeR * 0.34;
-        const haloOpR = Math.min(0.96, (0.05 + brightR * 0.86 + surgeR * 0.22) * haloScaleAmt);
-        const haloScaleR = 0.24 + brightR * 0.72 + surgeR * 0.36;
-        const edgeOpR = Math.min(0.92, (0.08 + brightR * 0.82) * edgeScaleAmt);
+        const coreOpL = Math.min(1, (0.16 + brightL * 0.92) * strengthScale * panWeightL);
+        const coreScaleL = (0.72 + brightL * 0.7 + surgeL * 0.34) * (0.78 + 0.32 * panWeightL);
+        const haloOpL = Math.min(0.96, (0.05 + brightL * 0.86 + surgeL * 0.22) * haloScaleAmt * panWeightL);
+        const haloScaleL = (0.24 + brightL * 0.72 + surgeL * 0.36) * (0.72 + 0.36 * panWeightL);
+        const edgeOpL = Math.min(0.92, (0.08 + brightL * 0.82) * edgeScaleAmt * panWeightL);
+
+        const coreOpR = Math.min(1, (0.16 + brightR * 0.92) * strengthScale * panWeightR);
+        const coreScaleR = (0.72 + brightR * 0.7 + surgeR * 0.34) * (0.78 + 0.32 * panWeightR);
+        const haloOpR = Math.min(0.96, (0.05 + brightR * 0.86 + surgeR * 0.22) * haloScaleAmt * panWeightR);
+        const haloScaleR = (0.24 + brightR * 0.72 + surgeR * 0.36) * (0.72 + 0.36 * panWeightR);
+        const edgeOpR = Math.min(0.92, (0.08 + brightR * 0.82) * edgeScaleAmt * panWeightR);
 
         if (Math.abs(coreOpL - neonCache.coreOpL) > 0.008) {
           neonCache.coreOpL = coreOpL;
@@ -2068,6 +2093,41 @@ export function TetrisGame({
           if (rGuitarFlare) rGuitarFlare.style.transform = `scaleX(${gScaleR.toFixed(3)})`;
           if (rGuitarCore) rGuitarCore.style.transform = `scaleX(${(0.8 + neonCache.guitarValR * 1.1).toFixed(3)})`;
         }
+
+        // Top stereo-tracking light ("огонек"): glides left <-> center <-> right following real sound balance
+        const topRgb = isRgb
+          ? hueToNeonRgb(neonRgbHueRef.current + 92)
+          : isDynamic
+            ? dynamicRockColor(neonHeatRef.current)
+            : neonRgbRef.current;
+        const topKey = `${topRgb.r},${topRgb.g},${topRgb.b}`;
+        if (neonCache.topPanColorKey !== topKey) {
+          neonCache.topPanColorKey = topKey;
+          const rgbStr = `${topRgb.r},${topRgb.g},${topRgb.b}`;
+          if (tPanTrack) {
+            tPanTrack.style.background = `linear-gradient(90deg, rgba(${rgbStr},0.12) 0%, rgba(${rgbStr},0.34) 50%, rgba(${rgbStr},0.12) 100%)`;
+          }
+          if (tPanAura) {
+            tPanAura.style.background = `radial-gradient(ellipse at 50% 0%, rgba(${rgbStr},0.78) 0%, rgba(${rgbStr},0.28) 48%, rgba(${rgbStr},0) 78%)`;
+          }
+          if (tPanSpark) {
+            tPanSpark.style.background = `linear-gradient(90deg, rgba(${rgbStr},0) 0%, rgba(${rgbStr},0.92) 32%, rgb(255,255,255) 50%, rgba(${rgbStr},0.92) 68%, rgba(${rgbStr},0) 100%)`;
+            tPanSpark.style.boxShadow = `0 0 14px 3px rgba(${rgbStr},0.92), 0 0 6px 1px rgba(255,255,255,0.65)`;
+          }
+        }
+
+        const avgBright = (brightL + brightR) * 0.5;
+        const topOp = Math.min(1, (0.28 + avgBright * 0.72 + absPan * 0.16) * strengthScale);
+        const topX = pan * 46; // -46% (left) .. 0% (center) .. +46% (right)
+        if (Math.abs(topOp - neonCache.topPanOp) > 0.008) {
+          neonCache.topPanOp = topOp;
+          if (tPanTrack) tPanTrack.style.opacity = Math.min(0.85, topOp * 0.65).toFixed(3);
+          if (tPanMover) tPanMover.style.opacity = topOp.toFixed(3);
+        }
+        if (Math.abs(topX - neonCache.topPanX) > 0.12) {
+          neonCache.topPanX = topX;
+          if (tPanMover) tPanMover.style.transform = `translate3d(${topX.toFixed(2)}%, 0, 0)`;
+        }
       }
 
       if (speakersModeRef.current) {
@@ -2104,6 +2164,28 @@ export function TetrisGame({
   return (
     <div className="relative -mx-2 flex h-full min-h-0 flex-col items-center gap-1.5 overflow-hidden px-2 sm:-mx-4 sm:gap-2 sm:px-4">
       {garlandEnabled && <NewYearGarland ref={garlandRef} zIndexClass="z-[60]" />}
+      {/* Top stereo-tracking glowing light rail ("огонек"): glides toward real sound direction */}
+      <div
+        ref={topPanTrackRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 z-[15] h-[2px] will-change-[opacity]"
+        style={{ opacity: 0 }}
+      />
+      <div
+        ref={topPanMoverRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 z-[16] flex h-8 justify-center overflow-visible will-change-[transform,opacity]"
+        style={{ opacity: 0, transform: 'translate3d(0%, 0, 0)' }}
+      >
+        <div
+          ref={topPanAuraRef}
+          className="absolute top-0 h-8 w-36 sm:w-52"
+        />
+        <div
+          ref={topPanSparkRef}
+          className="relative top-[0.5px] h-[4px] w-14 rounded-full sm:w-20"
+        />
+      </div>
       {/* GPU-composited audio-reactive neon side strips & ambient glow */}
       <div
         ref={leftNeonHaloRef}

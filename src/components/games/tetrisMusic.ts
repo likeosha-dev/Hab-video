@@ -613,6 +613,7 @@ export interface AudioEnergySample {
   mood: number; // 0..1 responsive sustained intensity ("wall of sound")
   sustain: number; // 0..1 steady sustained note / chord presence (low on silence or sharp hits)
   stereoWidth: number; // 0..1 real measured L/R separation (0 = mono)
+  stereoPan: number; // -1 (left) .. 0 (center) .. +1 (right) real sound direction
   left: StereoBandLevels; // real left-channel reactive levels
   right: StereoBandLevels; // real right-channel reactive levels
   active: boolean; // whether music is actively playing aloud
@@ -1145,6 +1146,7 @@ export class TetrisChiptunePlayer {
         mood: this.neonMood,
         sustain: this.neonSustain,
         stereoWidth: this.neonStereoWidth,
+        stereoPan: 0,
         left: idleSide,
         right: idleSide,
         active: false,
@@ -1698,6 +1700,12 @@ export class TetrisChiptunePlayer {
     this.neonSustainR = calcSustain(energyR, this.prevEnergyR, drumR, this.neonSustainR);
     this.prevEnergyR = energyR;
 
+    // Convert internal pan (+1 left, -1 right) to screen left-to-right (-1 left, 0 center, +1 right)
+    const stereoPan = Math.max(
+      -1,
+      Math.min(1, -(this.neonPanRms * 0.45 + this.neonPanMid * 0.3 + this.neonPanHigh * 0.25)),
+    );
+
     return {
       energy: this.neonEnergy,
       bass: this.neonBass,
@@ -1709,6 +1717,7 @@ export class TetrisChiptunePlayer {
       mood: this.neonMood,
       sustain: this.neonSustain,
       stereoWidth: this.neonStereoWidth,
+      stereoPan,
       left: {
         bass: bassL,
         mid: midL,
