@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
+import { ScrollingTrackText } from './ScrollingTrackText';
 import {
   getTetrisTrackMeta,
+  getVinylTheme,
   stopBackgroundListening,
   useTetrisMusicStore,
-  VINYL_THEMES,
 } from './tetrisMusic';
 
 interface MiniVinylDockProps {
@@ -32,7 +33,7 @@ export function MiniVinylDock({ onOpenSpeakers }: MiniVinylDockProps) {
   if (!visible) return null;
 
   const meta = getTetrisTrackMeta(music.trackId);
-  const theme = VINYL_THEMES[music.trackId] ?? VINYL_THEMES.theme_a;
+  const theme = getVinylTheme(music.trackId);
 
   const handleOpen = () => {
     if (launching) return;
@@ -43,9 +44,9 @@ export function MiniVinylDock({ onOpenSpeakers }: MiniVinylDockProps) {
   };
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-3 z-[60] flex justify-center px-3 sm:bottom-4">
+    <div className="pointer-events-none fixed inset-x-0 bottom-3 z-[60] flex justify-center px-3 sm:bottom-4 short-landscape:bottom-1.5">
       <div
-        className={`pointer-events-auto flex items-center gap-2 rounded-full border border-slate-700/90 bg-slate-900/95 py-1.5 pl-1.5 pr-2 text-slate-100 shadow-[0_14px_34px_rgba(2,6,23,0.52),inset_0_1px_0_rgba(255,255,255,0.14)] backdrop-blur-md transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+        className={`pointer-events-auto flex items-center gap-2 rounded-full border border-slate-700/90 bg-slate-900/95 py-1.5 pl-1.5 pr-2 text-slate-100 shadow-[0_14px_34px_rgba(2,6,23,0.52),inset_0_1px_0_rgba(255,255,255,0.14)] backdrop-blur-md transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none short-landscape:py-1 short-landscape:pl-1 ${
           launching
             ? 'scale-110 -translate-y-7 opacity-0'
             : 'animate-[kadrDockSlideIn_320ms_cubic-bezier(0.16,1,0.3,1)_both]'
@@ -59,7 +60,7 @@ export function MiniVinylDock({ onOpenSpeakers }: MiniVinylDockProps) {
           className="group flex min-w-0 items-center gap-2.5 rounded-full pr-1.5 text-left transition-transform active:scale-95"
         >
           {/* Spinning Mini Vinyl Record */}
-          <div className="relative flex h-10 w-10 shrink-0 items-center justify-center">
+          <div className="relative flex h-10 w-10 shrink-0 items-center justify-center short-landscape:h-8 short-landscape:w-8">
             {/* Soft radial accent glow behind disc */}
             <div
               aria-hidden="true"
@@ -67,7 +68,7 @@ export function MiniVinylDock({ onOpenSpeakers }: MiniVinylDockProps) {
               style={{ background: theme.labelBg }}
             />
             <div
-              className="relative flex h-10 w-10 items-center justify-center rounded-full shadow-[0_3px_10px_rgba(0,0,0,0.75)] animate-[spin_2.2s_linear_infinite] motion-reduce:animate-none"
+              className="relative flex h-10 w-10 items-center justify-center rounded-full shadow-[0_3px_10px_rgba(0,0,0,0.75)] animate-[spin_2.2s_linear_infinite] motion-reduce:animate-none short-landscape:h-8 short-landscape:w-8"
               style={{
                 background:
                   'repeating-radial-gradient(circle at 50% 50%, #0b0e14 0px, #0b0e14 1.5px, #1b2231 2px, #090c11 2.6px)',
@@ -86,13 +87,14 @@ export function MiniVinylDock({ onOpenSpeakers }: MiniVinylDockProps) {
             </div>
           </div>
 
-          <div className="min-w-0 max-w-[155px] sm:max-w-[220px]">
-            <p className="truncate text-xs font-semibold leading-tight text-white">
-              {meta.shortLabel}
-            </p>
-            <p className="truncate text-[10px] leading-tight text-slate-400">
+          <div className="min-w-0 max-w-[155px] sm:max-w-[220px] short-landscape:max-w-[260px]">
+            <ScrollingTrackText
+              text={meta.label}
+              className="text-xs font-semibold leading-tight text-white"
+            />
+            <span className="block truncate text-[10px] leading-tight text-slate-400">
               К колонкам
-            </p>
+            </span>
           </div>
         </button>
 

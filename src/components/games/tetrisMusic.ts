@@ -62,14 +62,17 @@ export const CUSTOM_TRACK_IDS: readonly CustomTrackId[] = [
 
 const CUSTOM_TRACK_ID_SET = new Set<string>(CUSTOM_TRACK_IDS);
 
-export type TetrisTrackId = SynthTrackId | AudioTrackId | CustomTrackId | 'off';
+export type FolderTrackId = `folder_${string}`;
+
+export type TetrisTrackId = SynthTrackId | AudioTrackId | CustomTrackId | FolderTrackId | 'off';
 
 export interface TetrisTrackMeta {
   id: TetrisTrackId;
   label: string;
   shortLabel: string;
   artist?: string;
-  group: 'classic' | 'covers' | 'custom' | 'none';
+  album?: string;
+  group: 'classic' | 'covers' | 'custom' | 'folder' | 'none';
   audioUrl?: string;
 }
 
@@ -82,8 +85,32 @@ export interface CustomTrackEntry extends TetrisTrackMeta {
   fileSize: number;
 }
 
+export interface FolderTrackEntry extends TetrisTrackMeta {
+  id: FolderTrackId;
+  index: number;
+  group: 'folder';
+  audioUrl: string;
+  fileName: string;
+  fileSize: number;
+  title: string;
+  artist: string;
+  album: string;
+  folderName: string;
+  folderPath: string;
+  folderSegments: string[];
+  relativePath: string;
+}
+
 export function isCustomTrackId(id: string): id is CustomTrackId {
   return CUSTOM_TRACK_ID_SET.has(id);
+}
+
+export function isFolderTrackId(id: string): id is FolderTrackId {
+  return id.startsWith('folder_');
+}
+
+export function isUserAudioTrackId(id: string): boolean {
+  return isCustomTrackId(id) || isFolderTrackId(id);
 }
 
 export const TETRIS_TRACKS: TetrisTrackMeta[] = [
@@ -246,6 +273,10 @@ export function getTetrisTrackMeta(id: TetrisTrackId): TetrisTrackMeta {
     const found = customTracks.find((t) => t.id === id);
     if (found) return found;
   }
+  if (isFolderTrackId(id)) {
+    const found = folderTracks.find((t) => t.id === id);
+    if (found) return found;
+  }
   return TRACK_BY_ID.get(id) ?? TETRIS_TRACKS[0];
 }
 
@@ -257,7 +288,9 @@ export interface VinylTheme {
   edition: string;
 }
 
-export const VINYL_THEMES: Record<TetrisTrackId, VinylTheme> = {
+type BuiltInOrCustomTrackId = Exclude<TetrisTrackId, FolderTrackId>;
+
+export const VINYL_THEMES: Record<BuiltInOrCustomTrackId, VinylTheme> = {
   theme_a: {
     labelBg: 'radial-gradient(circle at 35% 30%, #dc2626 0%, #991b1b 65%, #450a0a 100%)',
     labelAccent: '#fbbf24',
@@ -519,6 +552,56 @@ export const VINYL_THEMES: Record<TetrisTrackId, VinylTheme> = {
   },
 };
 
+const FOLDER_VINYL_PALETTES: ReadonlyArray<Pick<VinylTheme, 'labelBg' | 'labelAccent' | 'labelText'>> = [
+  {
+    labelBg: 'radial-gradient(circle at 35% 30%, #2563eb 0%, #1e3a8a 68%, #0f172a 100%)',
+    labelAccent: '#93c5fd',
+    labelText: '#eff6ff',
+  },
+  {
+    labelBg: 'radial-gradient(circle at 35% 30%, #0d9488 0%, #115e59 68%, #042f2e 100%)',
+    labelAccent: '#5eead4',
+    labelText: '#f0fdfa',
+  },
+  {
+    labelBg: 'radial-gradient(circle at 35% 30%, #ea580c 0%, #9a3412 68%, #431407 100%)',
+    labelAccent: '#fdba74',
+    labelText: '#fff7ed',
+  },
+  {
+    labelBg: 'radial-gradient(circle at 35% 30%, #9333ea 0%, #581c87 68%, #2e1065 100%)',
+    labelAccent: '#d8b4fe',
+    labelText: '#faf5ff',
+  },
+  {
+    labelBg: 'radial-gradient(circle at 35% 30%, #e11d48 0%, #881337 68%, #2e0615 100%)',
+    labelAccent: '#fda4af',
+    labelText: '#fff1f2',
+  },
+  {
+    labelBg: 'radial-gradient(circle at 35% 30%, #d97706 0%, #92400e 68%, #451a03 100%)',
+    labelAccent: '#fcd34d',
+    labelText: '#fffbeb',
+  },
+];
+
+export function getVinylTheme(id: TetrisTrackId): VinylTheme {
+  if (isFolderTrackId(id)) {
+    const found = folderTracks.find((t) => t.id === id);
+    const palette = FOLDER_VINYL_PALETTES[(found?.index ?? 0) % FOLDER_VINYL_PALETTES.length];
+    const subRaw =
+      found && found.artist !== 'Неизвестный исполнитель'
+        ? found.artist
+        : found?.folderName || 'ПАПКА';
+    return {
+      ...palette,
+      subText: subRaw.slice(0, 22).toUpperCase(),
+      edition: found && found.album !== 'Без альбома' ? found.album.slice(0, 14).toUpperCase() : 'FOLDER LP',
+    };
+  }
+  return VINYL_THEMES[id as BuiltInOrCustomTrackId] ?? VINYL_THEMES.theme_a;
+}
+
 const VALID_TRACK_IDS = new Set<string>(TETRIS_TRACKS.map((t) => t.id));
 
 type NoteEvent = readonly [midi: number, beats: number];
@@ -743,6 +826,8 @@ export class TetrisChiptunePlayer {
   private endedFired = false;
   private nextLeadTime = 0;
   private nextBassTime = 0;
+  private synthScheduledSec = 0;
+  private synthPausedAtSec = 0;
   private musicVolume = loadSavedTetrisVolume();
   private onTrackEnded: (() => void) | null = null;
   private audioProfile: NeonAudioProfile = 'chiptune';
@@ -1016,7 +1101,24 @@ export class TetrisChiptunePlayer {
     this.syncAudioVolume();
   }
 
+  private getSynthTotalDuration(id: SynthTrackId): number {
+    const data = TRACK_DATA[id];
+    const maxLoops = id === 'theme_c' ? 3 : 2;
+    const secPerBeat = 60 / data.bpm;
+    const loopBeats = data.lead.reduce((sum, [, beats]) => sum + beats, 0);
+    return loopBeats * secPerBeat * maxLoops;
+  }
+
   private stopSynth(): void {
+    if (this.playing && this.ctx) {
+      const totalDur = this.getSynthTotalDuration(this.trackId);
+      const heard = Math.max(
+        this.synthPausedAtSec,
+        Math.min(totalDur, this.synthScheduledSec - Math.max(0, this.nextLeadTime - this.ctx.currentTime)),
+      );
+      this.synthPausedAtSec = heard;
+      this.synthScheduledSec = heard;
+    }
     this.playing = false;
     if (this.timerId !== null) {
       window.clearInterval(this.timerId);
@@ -1046,8 +1148,8 @@ export class TetrisChiptunePlayer {
     this.activeTrackId = track;
     if (trackChanged || options?.restart) {
       // Built-in chiptune themes & 8-bit covers ALWAYS stay on exact chiptune tuning;
-      // only custom user songs from "Мои песни" use the manual Regular / 8-bit toggle.
-      this.audioProfile = isCustomTrackId(track) ? this.customNeonProfile : 'chiptune';
+      // custom user songs & connected folder tracks use the manual Regular / 8-bit toggle.
+      this.audioProfile = isUserAudioTrackId(track) ? this.customNeonProfile : 'chiptune';
       this.resetRegularBaselines();
     }
     if (!options?.restart && track !== 'off' && this.isPlaying()) {
@@ -1094,10 +1196,14 @@ export class TetrisChiptunePlayer {
     }
 
     if (track === 'off') {
+      this.synthScheduledSec = 0;
+      this.synthPausedAtSec = 0;
       this.audioEl?.pause();
       return;
     }
     if (meta?.audioUrl) {
+      this.synthScheduledSec = 0;
+      this.synthPausedAtSec = 0;
       const audio = this.ensureAudioElement(meta.audioUrl);
       if (!audio) return;
       if (options?.restart) {
@@ -1150,6 +1256,8 @@ export class TetrisChiptunePlayer {
       this.leadIndex = 0;
       this.bassIndex = 0;
       this.leadLoops = 0;
+      this.synthScheduledSec = 0;
+      this.synthPausedAtSec = 0;
     }
     const startAt = ctx.currentTime + 0.05;
     this.nextLeadTime = startAt;
@@ -1157,6 +1265,63 @@ export class TetrisChiptunePlayer {
 
     this.scheduleLoop();
     this.timerId = window.setInterval(() => this.scheduleLoop(), 80);
+  }
+
+  public prepareTrack(track: TetrisTrackId): void {
+    this.activeTrackId = track;
+    if (track === 'off') return;
+    const meta = getTetrisTrackMeta(track);
+    if (meta.audioUrl) {
+      this.ensureAudioElement(meta.audioUrl);
+    }
+  }
+
+  public getPlaybackProgress(trackIdOverride?: TetrisTrackId): {
+    currentTime: number;
+    duration: number;
+    ready: boolean;
+  } {
+    const targetId = trackIdOverride ?? this.activeTrackId;
+    if (targetId === 'off') {
+      return { currentTime: 0, duration: 0, ready: false };
+    }
+    const meta = getTetrisTrackMeta(targetId);
+    if (meta.audioUrl) {
+      const audio =
+        this.currentAudioUrl === meta.audioUrl
+          ? this.audioEl
+          : this.ensureAudioElement(meta.audioUrl);
+      if (!audio) {
+        return { currentTime: 0, duration: 0, ready: false };
+      }
+      const duration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+      const currentTime = Number.isFinite(audio.currentTime) && audio.currentTime > 0 ? audio.currentTime : 0;
+      return {
+        currentTime: duration > 0 ? Math.min(duration, currentTime) : currentTime,
+        duration,
+        ready: duration > 0,
+      };
+    }
+
+    const synthId: SynthTrackId =
+      targetId === 'theme_b' || targetId === 'theme_c' ? targetId : 'theme_a';
+    const duration = this.getSynthTotalDuration(synthId);
+    if (this.lastSynthTrackId !== synthId) {
+      return { currentTime: 0, duration, ready: true };
+    }
+    if (this.playing && this.ctx) {
+      const heard = Math.max(
+        this.synthPausedAtSec,
+        Math.min(duration, this.synthScheduledSec - Math.max(0, this.nextLeadTime - this.ctx.currentTime)),
+      );
+      this.synthPausedAtSec = heard;
+      return { currentTime: heard, duration, ready: true };
+    }
+    return {
+      currentTime: Math.min(duration, Math.max(0, this.synthPausedAtSec)),
+      duration,
+      ready: true,
+    };
   }
 
   public stop(): void {
@@ -1169,6 +1334,9 @@ export class TetrisChiptunePlayer {
     this.leadIndex = 0;
     this.bassIndex = 0;
     this.leadLoops = 0;
+    this.lastSynthTrackId = null;
+    this.synthScheduledSec = 0;
+    this.synthPausedAtSec = 0;
     this.endedFired = false;
     if (!this.audioEl) return;
     try {
@@ -1990,6 +2158,7 @@ export class TetrisChiptunePlayer {
       const dur = beats * secPerBeat;
       this.scheduleNote(midi, this.nextLeadTime, dur, 'square', 0.55);
       this.nextLeadTime += dur;
+      this.synthScheduledSec += dur;
       this.leadIndex += 1;
       if (this.leadIndex >= data.lead.length) {
         this.leadIndex = 0;
@@ -2028,12 +2197,17 @@ export interface TetrisMusicState {
   tetrisPlaying: boolean;
   isPlayingNow: boolean;
   customTracks: readonly CustomTrackEntry[];
+  folderName: string | null;
+  folderTracks: readonly FolderTrackEntry[];
   customNeonProfile: NeonAudioProfile;
 }
 
 const ACCEPTED_AUDIO_EXT_RE = /\.(mp3|wav|ogg|m4a|aac|flac|webm|opus|mp4)$/i;
 
 let customTracks: CustomTrackEntry[] = [];
+let folderName: string | null = null;
+let folderTracks: FolderTrackEntry[] = [];
+let folderLoadGeneration = 0;
 let customUnloadBound = false;
 
 function revokeCustomTrackUrls(): void {
@@ -2047,10 +2221,33 @@ function revokeCustomTrackUrls(): void {
   customTracks = [];
 }
 
+function revokeFolderTrackUrls(): void {
+  folderLoadGeneration += 1;
+  for (const entry of folderTracks) {
+    try {
+      URL.revokeObjectURL(entry.audioUrl);
+    } catch {
+      // Ignore revoke failures
+    }
+  }
+  folderTracks = [];
+  folderName = null;
+}
+
+function revokeAllUserTrackUrls(): void {
+  revokeCustomTrackUrls();
+  revokeFolderTrackUrls();
+}
+
 function ensureCustomUnloadCleanup(): void {
   if (customUnloadBound || typeof window === 'undefined') return;
   customUnloadBound = true;
-  window.addEventListener('pagehide', revokeCustomTrackUrls);
+  window.addEventListener('pagehide', revokeAllUserTrackUrls);
+}
+
+function clampTagText(raw: string): string {
+  const clean = raw.replace(/\0/g, '').replace(/\s+/g, ' ').trim();
+  return clean.length > 160 ? `${clean.slice(0, 157).trimEnd()}…` : clean;
 }
 
 function formatCustomTrackNames(
@@ -2059,14 +2256,14 @@ function formatCustomTrackNames(
 ): { label: string; shortLabel: string; artist: string } {
   const withoutExt = fileName.replace(/\.[^./\\]+$/, '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim();
   const base = withoutExt || `Моя песня ${slot}`;
-  const label = base.length > 64 ? `${base.slice(0, 61).trimEnd()}…` : base;
-  const shortLabel = base.length > 22 ? `${base.slice(0, 19).trimEnd()}…` : base;
+  const label = base.length > 160 ? `${base.slice(0, 157).trimEnd()}…` : base;
+  const shortLabel = base.length > 26 ? `${base.slice(0, 23).trimEnd()}…` : base;
   const sepMatch = base.match(/^(.+?)\s+[—–-]\s+(.+)$/);
   let artist = 'Моя музыка';
   if (sepMatch) {
     const candidate = sepMatch[1].trim();
     if (candidate && !/^\d{1,3}$/.test(candidate)) {
-      artist = candidate.length > 48 ? `${candidate.slice(0, 45).trimEnd()}…` : candidate;
+      artist = candidate.length > 160 ? `${candidate.slice(0, 157).trimEnd()}…` : candidate;
     }
   }
   return { label, shortLabel, artist };
@@ -2091,7 +2288,60 @@ function decodeTextBytes(bytes: Uint8Array, encoding: number): string {
   }
 }
 
-function parseEmbeddedArtistFromBuffer(buf: ArrayBuffer): string | null {
+interface ParsedAudioTags {
+  artist?: string;
+  album?: string;
+  title?: string;
+}
+
+function parseVorbisCommentBlock(
+  u8: Uint8Array,
+  view: DataView,
+  startOffset: number,
+  maxOffset: number,
+): ParsedAudioTags | null {
+  let p = startOffset;
+  if (p + 4 > maxOffset) return null;
+  const vendorLen = view.getUint32(p, true);
+  p += 4 + vendorLen;
+  if (p + 4 > maxOffset) return null;
+  const count = view.getUint32(p, true);
+  p += 4;
+
+  const utf8 = new TextDecoder('utf-8');
+  let artist = '';
+  let albumArtist = '';
+  let album = '';
+  let title = '';
+
+  for (let i = 0; i < count && i < 256 && p + 4 <= maxOffset; i++) {
+    const len = view.getUint32(p, true);
+    p += 4;
+    if (len > 4096 || p + len > maxOffset) break;
+    const entry = utf8.decode(u8.subarray(p, p + len));
+    p += len;
+    const eq = entry.indexOf('=');
+    if (eq > 0) {
+      const key = entry.slice(0, eq).toUpperCase();
+      const val = clampTagText(entry.slice(eq + 1));
+      if (!val) continue;
+      if (key === 'ARTIST' && !artist) artist = val;
+      else if (key === 'ALBUMARTIST' && !albumArtist) albumArtist = val;
+      else if (key === 'ALBUM' && !album) album = val;
+      else if (key === 'TITLE' && !title) title = val;
+    }
+  }
+
+  const finalArtist = artist || albumArtist || undefined;
+  if (!finalArtist && !album && !title) return null;
+  return {
+    artist: finalArtist,
+    album: album || undefined,
+    title: title || undefined,
+  };
+}
+
+function parseEmbeddedAudioTags(buf: ArrayBuffer): ParsedAudioTags | null {
   const u8 = new Uint8Array(buf);
   const view = new DataView(buf);
   if (u8.length < 16) return null;
@@ -2103,7 +2353,10 @@ function parseEmbeddedArtistFromBuffer(buf: ArrayBuffer): string | null {
       ((u8[6] & 0x7f) << 21) | ((u8[7] & 0x7f) << 14) | ((u8[8] & 0x7f) << 7) | (u8[9] & 0x7f);
     const limit = Math.min(u8.length, 10 + tagSize);
     let pos = 10;
+    let artist = '';
     let fallbackArtist = '';
+    let album = '';
+    let title = '';
     while (pos + 10 <= limit) {
       const id = String.fromCharCode(u8[pos], u8[pos + 1], u8[pos + 2], u8[pos + 3]);
       if (id === '\0\0\0\0') break;
@@ -2115,27 +2368,31 @@ function parseEmbeddedArtistFromBuffer(buf: ArrayBuffer): string | null {
             (u8[pos + 7] & 0x7f)
           : view.getUint32(pos + 4, false);
       if (frameSize <= 0 || pos + 10 + frameSize > limit) break;
-      if (id === 'TPE1' || id === 'TPE2') {
+      if (id === 'TPE1' || id === 'TPE2' || id === 'TALB' || id === 'TIT2') {
         const encoding = u8[pos + 10];
-        const raw = decodeTextBytes(u8.subarray(pos + 11, pos + 10 + frameSize), encoding)
-          .replace(/\0/g, '')
-          .trim();
+        const raw = clampTagText(decodeTextBytes(u8.subarray(pos + 11, pos + 10 + frameSize), encoding));
         if (raw) {
-          if (id === 'TPE1') return raw.length > 48 ? `${raw.slice(0, 45).trimEnd()}…` : raw;
-          if (!fallbackArtist) fallbackArtist = raw;
+          if (id === 'TPE1' && !artist) artist = raw;
+          else if (id === 'TPE2' && !fallbackArtist) fallbackArtist = raw;
+          else if (id === 'TALB' && !album) album = raw;
+          else if (id === 'TIT2' && !title) title = raw;
         }
       }
       pos += 10 + frameSize;
     }
-    if (fallbackArtist) {
-      return fallbackArtist.length > 48 ? `${fallbackArtist.slice(0, 45).trimEnd()}…` : fallbackArtist;
+    const finalArtist = artist || fallbackArtist || undefined;
+    if (finalArtist || album || title) {
+      return {
+        artist: finalArtist,
+        album: album || undefined,
+        title: title || undefined,
+      };
     }
   }
 
   // 2) FLAC Vorbis comment block (type 4)
   if (u8[0] === 0x66 && u8[1] === 0x4c && u8[2] === 0x61 && u8[3] === 0x43) {
     let pos = 4;
-    const utf8 = new TextDecoder('utf-8');
     while (pos + 4 <= u8.length) {
       const header = u8[pos];
       const isLast = (header & 0x80) !== 0;
@@ -2144,58 +2401,81 @@ function parseEmbeddedArtistFromBuffer(buf: ArrayBuffer): string | null {
       const bodyStart = pos + 4;
       const bodyEnd = bodyStart + blockLen;
       if (blockType === 4 && bodyEnd <= u8.length && blockLen >= 8) {
-        let p = bodyStart;
-        const vendorLen = view.getUint32(p, true);
-        p += 4 + vendorLen;
-        if (p + 4 <= bodyEnd) {
-          const count = view.getUint32(p, true);
-          p += 4;
-          let fallbackArtist = '';
-          for (let i = 0; i < count && p + 4 <= bodyEnd; i++) {
-            const len = view.getUint32(p, true);
-            p += 4;
-            if (p + len > bodyEnd) break;
-            const entry = utf8.decode(u8.subarray(p, p + len));
-            p += len;
-            const eq = entry.indexOf('=');
-            if (eq > 0) {
-              const key = entry.slice(0, eq).toUpperCase();
-              const val = entry.slice(eq + 1).trim();
-              if (val) {
-                if (key === 'ARTIST') return val.length > 48 ? `${val.slice(0, 45).trimEnd()}…` : val;
-                if (key === 'ALBUMARTIST' && !fallbackArtist) fallbackArtist = val;
-              }
-            }
-          }
-          if (fallbackArtist) {
-            return fallbackArtist.length > 48 ? `${fallbackArtist.slice(0, 45).trimEnd()}…` : fallbackArtist;
-          }
-        }
-        break;
+        return parseVorbisCommentBlock(u8, view, bodyStart, bodyEnd);
       }
       if (isLast || bodyEnd > u8.length) break;
       pos = bodyEnd;
     }
   }
 
-  // 3) Lightweight MP4/M4A ©ART atom scan
-  for (let i = 0; i + 24 < u8.length; i++) {
-    if (u8[i] === 0xa9 && u8[i + 1] === 0x41 && u8[i + 2] === 0x52 && u8[i + 3] === 0x54) {
-      const dataPos = i + 4;
+  // 3) OGG Vorbis / Opus comments
+  if (u8[0] === 0x4f && u8[1] === 0x67 && u8[2] === 0x67 && u8[3] === 0x53) {
+    const scanMax = Math.min(u8.length - 8, 65536);
+    for (let i = 0; i < scanMax; i++) {
+      // "\x03vorbis"
       if (
-        dataPos + 16 < u8.length &&
-        u8[dataPos + 4] === 0x64 &&
-        u8[dataPos + 5] === 0x61 &&
-        u8[dataPos + 6] === 0x74 &&
-        u8[dataPos + 7] === 0x61
+        u8[i] === 0x03 &&
+        u8[i + 1] === 0x76 &&
+        u8[i + 2] === 0x6f &&
+        u8[i + 3] === 0x72 &&
+        u8[i + 4] === 0x62 &&
+        u8[i + 5] === 0x69 &&
+        u8[i + 6] === 0x73
       ) {
-        const size = view.getUint32(dataPos, false);
-        if (size > 16 && dataPos + size <= u8.length) {
-          const val = new TextDecoder('utf-8').decode(u8.subarray(dataPos + 16, dataPos + size)).trim();
-          if (val) return val.length > 48 ? `${val.slice(0, 45).trimEnd()}…` : val;
+        return parseVorbisCommentBlock(u8, view, i + 7, u8.length);
+      }
+      // "OpusTags"
+      if (
+        u8[i] === 0x4f &&
+        u8[i + 1] === 0x70 &&
+        u8[i + 2] === 0x75 &&
+        u8[i + 3] === 0x73 &&
+        u8[i + 4] === 0x54 &&
+        u8[i + 5] === 0x61 &&
+        u8[i + 6] === 0x67 &&
+        u8[i + 7] === 0x73
+      ) {
+        return parseVorbisCommentBlock(u8, view, i + 8, u8.length);
+      }
+    }
+  }
+
+  // 4) Lightweight MP4/M4A ©ART, ©alb, ©nam atoms scan
+  let mp4Artist = '';
+  let mp4Album = '';
+  let mp4Title = '';
+  const utf8 = new TextDecoder('utf-8');
+  for (let i = 0; i + 24 < u8.length; i++) {
+    if (u8[i] !== 0xa9) continue;
+    const isArt = u8[i + 1] === 0x41 && u8[i + 2] === 0x52 && u8[i + 3] === 0x54;
+    const isAlb = u8[i + 1] === 0x61 && u8[i + 2] === 0x6c && u8[i + 3] === 0x62;
+    const isNam = u8[i + 1] === 0x6e && u8[i + 2] === 0x61 && u8[i + 3] === 0x6d;
+    if (!isArt && !isAlb && !isNam) continue;
+    const dataPos = i + 4;
+    if (
+      dataPos + 16 < u8.length &&
+      u8[dataPos + 4] === 0x64 &&
+      u8[dataPos + 5] === 0x61 &&
+      u8[dataPos + 6] === 0x74 &&
+      u8[dataPos + 7] === 0x61
+    ) {
+      const size = view.getUint32(dataPos, false);
+      if (size > 16 && dataPos + size <= u8.length) {
+        const val = clampTagText(utf8.decode(u8.subarray(dataPos + 16, dataPos + size)));
+        if (val) {
+          if (isArt && !mp4Artist) mp4Artist = val;
+          else if (isAlb && !mp4Album) mp4Album = val;
+          else if (isNam && !mp4Title) mp4Title = val;
         }
       }
     }
+  }
+  if (mp4Artist || mp4Album || mp4Title) {
+    return {
+      artist: mp4Artist || undefined,
+      album: mp4Album || undefined,
+      title: mp4Title || undefined,
+    };
   }
 
   return null;
@@ -2207,7 +2487,7 @@ function hydrateCustomTrackArtist(file: File, targetId: CustomTrackId, expectedU
       .slice(0, 262144)
       .arrayBuffer()
       .then((buf) => {
-        const parsedArtist = parseEmbeddedArtistFromBuffer(buf);
+        const parsedArtist = parseEmbeddedAudioTags(buf)?.artist;
         if (!parsedArtist) return;
         const idx = customTracks.findIndex((t) => t.id === targetId && t.audioUrl === expectedUrl);
         if (idx === -1 || customTracks[idx].artist === parsedArtist) return;
@@ -2243,6 +2523,8 @@ let musicState: TetrisMusicState = {
   tetrisPlaying: false,
   isPlayingNow: false,
   customTracks: [],
+  folderName: null,
+  folderTracks: [],
   customNeonProfile: 'regular',
 };
 
@@ -2251,8 +2533,8 @@ const musicListeners = new Set<() => void>();
 
 function getPlayableTracks(st: TetrisMusicState): TetrisTrackMeta[] {
   const builtIn = TETRIS_TRACKS.filter((t) => t.id !== 'off');
-  if (st.speakersMode && st.customTracks.length > 0) {
-    return [...builtIn, ...st.customTracks];
+  if (st.speakersMode && (st.customTracks.length > 0 || st.folderTracks.length > 0)) {
+    return [...builtIn, ...st.customTracks, ...st.folderTracks];
   }
   return builtIn;
 }
@@ -2261,6 +2543,9 @@ function computePlayingNow(st: TetrisMusicState): boolean {
   if (st.trackId === 'off' || st.musicPaused || st.musicVolume <= 0) return false;
   if (isCustomTrackId(st.trackId)) {
     return st.speakersMode && st.customTracks.some((t) => t.id === st.trackId);
+  }
+  if (isFolderTrackId(st.trackId)) {
+    return st.speakersMode && st.folderTracks.some((t) => t.id === st.trackId);
   }
   return st.tetrisPlaying || st.speakersMode;
 }
@@ -2296,7 +2581,32 @@ function syncSharedPlayback(options?: { restart?: boolean }): void {
     player.start(musicState.trackId, { restart: options?.restart });
   } else {
     player.stop();
+    if (options?.restart) {
+      player.resetAudio();
+    }
+    player.prepareTrack(musicState.trackId);
   }
+}
+
+export function formatTrackDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+  const whole = Math.floor(seconds);
+  const hrs = Math.floor(whole / 3600);
+  const mins = Math.floor((whole % 3600) / 60);
+  const secs = whole % 60;
+  const pad2 = (n: number) => (n < 10 ? `0${n}` : `${n}`);
+  if (hrs > 0) {
+    return `${hrs}:${pad2(mins)}:${pad2(secs)}`;
+  }
+  return `${mins}:${pad2(secs)}`;
+}
+
+export function getTetrisPlaybackProgress(): {
+  currentTime: number;
+  duration: number;
+  ready: boolean;
+} {
+  return getSharedTetrisPlayer().getPlaybackProgress(musicState.trackId);
 }
 
 export function setTetrisCustomNeonProfile(profile: NeonAudioProfile): void {
@@ -2314,7 +2624,7 @@ export function getSharedTetrisPlayer(): TetrisChiptunePlayer {
       if (playable.length === 0) return;
       const curIdx = playable.findIndex((t) => t.id === musicState.trackId);
       const nextTrack = playable[(curIdx + 1) % playable.length].id;
-      if (!isCustomTrackId(nextTrack)) {
+      if (!isUserAudioTrackId(nextTrack)) {
         lastBuiltInTrackId = nextTrack;
         saveTetrisTrack(nextTrack);
       }
@@ -2343,6 +2653,9 @@ export function selectTetrisMusicTrack(nextTrack: TetrisTrackId): void {
   if (isCustomTrackId(nextTrack)) {
     if (!musicState.speakersMode) return;
     if (!customTracks.some((t) => t.id === nextTrack)) return;
+  } else if (isFolderTrackId(nextTrack)) {
+    if (!musicState.speakersMode) return;
+    if (!folderTracks.some((t) => t.id === nextTrack)) return;
   } else {
     if (nextTrack !== 'off') {
       lastBuiltInTrackId = nextTrack;
@@ -2573,7 +2886,7 @@ export function removeCustomTrack(id: CustomTrackId): void {
   customTracks = nextTracks;
 
   if (musicState.trackId === id) {
-    const fallback: TetrisTrackId = isCustomTrackId(lastBuiltInTrackId)
+    const fallback: TetrisTrackId = isUserAudioTrackId(lastBuiltInTrackId)
       ? 'theme_a'
       : lastBuiltInTrackId;
     saveTetrisTrack(fallback);
@@ -2592,6 +2905,282 @@ export function removeCustomTrack(id: CustomTrackId): void {
     URL.revokeObjectURL(removed.audioUrl);
   } catch {
     // Ignore revoke failures
+  }
+}
+
+export interface FolderInputItem {
+  file: File;
+  relativePath?: string;
+}
+
+function buildFolderTrackTitleArtist(
+  fileName: string,
+  segments: string[],
+  fallbackIndex: number,
+): { title: string; artist: string; album: string } {
+  const withoutExt = fileName.replace(/\.[^./\\]+$/, '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const base = withoutExt || `Трек ${fallbackIndex + 1}`;
+  const albumFromFolder = segments.length >= 1 ? clampTagText(segments[segments.length - 1]) : 'Без альбома';
+  const artistFromFolder = segments.length >= 2 ? clampTagText(segments[segments.length - 2]) : '';
+
+  const sepMatch = base.match(/^(.+?)\s+[—–-]\s+(.+)$/);
+  if (sepMatch) {
+    const left = sepMatch[1].trim();
+    const right = sepMatch[2].trim();
+    if (left && right && !/^\d{1,3}$/.test(left)) {
+      return {
+        artist: clampTagText(left),
+        title: clampTagText(right),
+        album: albumFromFolder,
+      };
+    }
+    if (left && right && /^\d{1,3}$/.test(left)) {
+      const innerSep = right.match(/^(.+?)\s+[—–-]\s+(.+)$/);
+      if (innerSep && innerSep[1].trim() && innerSep[2].trim()) {
+        return {
+          artist: clampTagText(innerSep[1]),
+          title: clampTagText(innerSep[2]),
+          album: albumFromFolder,
+        };
+      }
+      return {
+        artist: artistFromFolder || 'Неизвестный исполнитель',
+        title: clampTagText(right),
+        album: albumFromFolder,
+      };
+    }
+  }
+
+  return {
+    artist: artistFromFolder || 'Неизвестный исполнитель',
+    title: clampTagText(base),
+    album: albumFromFolder,
+  };
+}
+
+function composeFolderTrackLabel(artist: string, title: string): { label: string; shortLabel: string } {
+  const combined =
+    artist && artist !== 'Неизвестный исполнитель' && !title.toLowerCase().includes(artist.toLowerCase())
+      ? `${artist} — ${title}`
+      : title;
+  const label = clampTagText(combined);
+  const shortLabel = title.length > 26 ? `${title.slice(0, 23).trimEnd()}…` : title;
+  return { label, shortLabel };
+}
+
+async function hydrateFolderTracksMetadata(
+  generation: number,
+  queue: ReadonlyArray<{ id: FolderTrackId; file: File; audioUrl: string }>,
+): Promise<void> {
+  const BATCH_SIZE = 8;
+  for (let i = 0; i < queue.length; i += BATCH_SIZE) {
+    if (generation !== folderLoadGeneration) return;
+    const batch = queue.slice(i, i + BATCH_SIZE);
+    const parsedBatch = await Promise.all(
+      batch.map(async (item) => {
+        try {
+          const buf = await item.file.slice(0, 262144).arrayBuffer();
+          return { id: item.id, audioUrl: item.audioUrl, tags: parseEmbeddedAudioTags(buf) };
+        } catch {
+          return { id: item.id, audioUrl: item.audioUrl, tags: null };
+        }
+      }),
+    );
+    if (generation !== folderLoadGeneration) return;
+
+    let changed = false;
+    const nextTracks = [...folderTracks];
+    for (const res of parsedBatch) {
+      if (!res.tags) continue;
+      const idx = nextTracks.findIndex((t) => t.id === res.id && t.audioUrl === res.audioUrl);
+      if (idx === -1) continue;
+      const cur = nextTracks[idx];
+      const nextArtist = res.tags.artist || cur.artist;
+      const nextAlbum = res.tags.album || cur.album;
+      const nextTitle = res.tags.title || cur.title;
+      if (nextArtist === cur.artist && nextAlbum === cur.album && nextTitle === cur.title) {
+        continue;
+      }
+      const { label, shortLabel } = composeFolderTrackLabel(nextArtist, nextTitle);
+      nextTracks[idx] = {
+        ...cur,
+        artist: nextArtist,
+        album: nextAlbum,
+        title: nextTitle,
+        label,
+        shortLabel,
+      };
+      changed = true;
+    }
+
+    if (changed) {
+      folderTracks = nextTracks;
+      updateMusicState({ folderTracks }, { restart: false });
+    }
+
+    if (i + BATCH_SIZE < queue.length) {
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+    }
+  }
+}
+
+export function connectMusicFolderFiles(
+  inputItems: readonly (File | FolderInputItem)[],
+  explicitRootName?: string,
+): { folderName: string; tracks: FolderTrackEntry[]; error?: string } {
+  if (!musicState.speakersMode) {
+    return {
+      folderName: '',
+      tracks: [],
+      error: 'Папку с музыкой можно подключить только в режиме колонок.',
+    };
+  }
+  if (!inputItems || inputItems.length === 0) {
+    return { folderName: '', tracks: [], error: 'Папка не выбрана.' };
+  }
+
+  ensureCustomUnloadCleanup();
+
+  const normalized = inputItems
+    .map((item) => {
+      const file = item instanceof File ? item : item.file;
+      const rawRel =
+        item instanceof File
+          ? item.webkitRelativePath || item.name
+          : item.relativePath || item.file.webkitRelativePath || item.file.name;
+      return {
+        file,
+        rawRel: rawRel.replace(/\\/g, '/').replace(/^\/+/, ''),
+      };
+    })
+    .filter(({ file }) => file && file.size > 0 && isSupportedAudioFile(file));
+
+  if (normalized.length === 0) {
+    return {
+      folderName: '',
+      tracks: [],
+      error: 'В выбранной папке не найдено аудиофайлов (MP3, WAV, M4A, OGG, FLAC).',
+    };
+  }
+
+  // Detect shared root directory name from webkitRelativePath if available
+  const firstSegments = normalized
+    .map((x) => x.rawRel.split('/').filter(Boolean))
+    .filter((parts) => parts.length >= 2)
+    .map((parts) => parts[0]);
+  const candidateRoot = firstSegments[0];
+  const allShareRoot =
+    Boolean(candidateRoot) &&
+    firstSegments.length === normalized.length &&
+    firstSegments.every((seg) => seg === candidateRoot);
+
+  const resolvedRootName = explicitRootName?.trim() || (allShareRoot ? candidateRoot : 'Выбранная папка');
+
+  const prepared = normalized.map(({ file, rawRel }) => {
+    const parts = rawRel.split('/').filter(Boolean);
+    const trimmedParts = allShareRoot && parts.length >= 2 ? parts.slice(1) : parts;
+    const fileOnly = trimmedParts[trimmedParts.length - 1] || file.name;
+    const segments = trimmedParts.length > 1 ? trimmedParts.slice(0, -1) : [];
+    const relativePath = trimmedParts.length > 0 ? trimmedParts.join('/') : fileOnly;
+    return { file, segments, relativePath };
+  });
+
+  prepared.sort((a, b) =>
+    a.relativePath.localeCompare(b.relativePath, undefined, { numeric: true, sensitivity: 'base' }),
+  );
+
+  revokeFolderTrackUrls();
+  const generation = folderLoadGeneration;
+  const nextTracks: FolderTrackEntry[] = [];
+  const tagQueue: Array<{ id: FolderTrackId; file: File; audioUrl: string }> = [];
+
+  for (let i = 0; i < prepared.length; i++) {
+    const { file, segments, relativePath } = prepared[i];
+    let objectUrl: string;
+    try {
+      objectUrl = URL.createObjectURL(file);
+    } catch {
+      continue;
+    }
+
+    const id: FolderTrackId = `folder_${generation}_${i + 1}`;
+    const { title, artist, album } = buildFolderTrackTitleArtist(file.name, segments, i);
+    const { label, shortLabel } = composeFolderTrackLabel(artist, title);
+    const folderPath = segments.join('/');
+
+    const entry: FolderTrackEntry = {
+      id,
+      index: i,
+      label,
+      shortLabel,
+      title,
+      artist,
+      album,
+      group: 'folder',
+      audioUrl: objectUrl,
+      fileName: file.name,
+      fileSize: file.size,
+      folderName: resolvedRootName,
+      folderPath,
+      folderSegments: segments,
+      relativePath,
+    };
+
+    nextTracks.push(entry);
+    tagQueue.push({ id, file, audioUrl: objectUrl });
+  }
+
+  if (nextTracks.length === 0) {
+    return {
+      folderName: '',
+      tracks: [],
+      error: 'Не удалось прочитать аудиофайлы из выбранной папки.',
+    };
+  }
+
+  folderName = resolvedRootName;
+  folderTracks = nextTracks;
+
+  const restoredVol = musicState.musicVolume === 0 ? lastNonZeroVolume || 65 : musicState.musicVolume;
+  if (musicState.musicVolume === 0) {
+    saveTetrisVolume(restoredVol);
+  }
+
+  updateMusicState(
+    {
+      folderName,
+      folderTracks,
+      trackId: nextTracks[0].id,
+      musicPaused: false,
+      musicVolume: restoredVol,
+    },
+    { restart: true },
+  );
+
+  void hydrateFolderTracksMetadata(generation, tagQueue);
+
+  return { folderName: resolvedRootName, tracks: nextTracks };
+}
+
+export function disconnectMusicFolder(): void {
+  const wasPlayingFolder = isFolderTrackId(musicState.trackId);
+  revokeFolderTrackUrls();
+
+  if (wasPlayingFolder) {
+    const fallback: TetrisTrackId = isUserAudioTrackId(lastBuiltInTrackId)
+      ? 'theme_a'
+      : lastBuiltInTrackId;
+    saveTetrisTrack(fallback);
+    updateMusicState(
+      {
+        folderName: null,
+        folderTracks: [],
+        trackId: fallback,
+      },
+      { restart: true },
+    );
+  } else {
+    updateMusicState({ folderName: null, folderTracks: [] }, { restart: false });
   }
 }
 
@@ -2673,9 +3262,9 @@ export function setTetrisSpeakersMode(active: boolean): void {
       { restart: false },
     );
   } else {
-    const mustRevertCustom = isCustomTrackId(musicState.trackId);
+    const mustRevertCustom = isUserAudioTrackId(musicState.trackId);
     const nextTrack = mustRevertCustom
-      ? (isCustomTrackId(lastBuiltInTrackId) ? 'theme_a' : lastBuiltInTrackId)
+      ? (isUserAudioTrackId(lastBuiltInTrackId) ? 'theme_a' : lastBuiltInTrackId)
       : musicState.trackId;
     updateMusicState(
       {
@@ -2688,9 +3277,9 @@ export function setTetrisSpeakersMode(active: boolean): void {
 }
 
 export function stopBackgroundListening(): void {
-  const mustRevertCustom = isCustomTrackId(musicState.trackId);
+  const mustRevertCustom = isUserAudioTrackId(musicState.trackId);
   const nextTrack = mustRevertCustom
-    ? (isCustomTrackId(lastBuiltInTrackId) ? 'theme_a' : lastBuiltInTrackId)
+    ? (isUserAudioTrackId(lastBuiltInTrackId) ? 'theme_a' : lastBuiltInTrackId)
     : musicState.trackId;
   updateMusicState(
     { speakersMode: false, musicPaused: true, trackId: nextTrack },
@@ -2710,8 +3299,8 @@ export function setTetrisLifecycle(patch: { mounted?: boolean; playing?: boolean
       musicState.trackId !== 'off' && !musicState.musicPaused && musicState.musicVolume > 0;
     if (!activeListening) {
       nextSpeakersMode = false;
-      if (isCustomTrackId(nextTrack)) {
-        nextTrack = isCustomTrackId(lastBuiltInTrackId) ? 'theme_a' : lastBuiltInTrackId;
+      if (isUserAudioTrackId(nextTrack)) {
+        nextTrack = isUserAudioTrackId(lastBuiltInTrackId) ? 'theme_a' : lastBuiltInTrackId;
       }
     }
   }

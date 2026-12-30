@@ -359,8 +359,8 @@ export function MiniGamesModal({
     <div
       className={`fixed inset-0 z-50 flex items-center justify-center bg-black/45 dark:bg-black/65 ${
         activeGame === 'tetris'
-          ? 'px-1.5 py-1 sm:px-4 sm:py-3'
-          : 'px-3 pt-3 pb-4 sm:px-4 sm:py-6'
+          ? 'px-1.5 py-1 sm:px-4 sm:py-3 short-landscape:p-1.5'
+          : 'px-3 pt-3 pb-4 sm:px-4 sm:py-6 short-landscape:p-1.5'
       }`}
       role="dialog"
       aria-modal="true"
@@ -370,16 +370,20 @@ export function MiniGamesModal({
       <div
         className={`kadr-modal flex w-full flex-col overflow-hidden rounded-xl border shadow-2xl transition-[max-width] duration-300 ease-out ${
           activeGame === 'tetris'
-            ? `h-[calc(100dvh-0.5rem)] max-h-[calc(100dvh-0.5rem)] sm:h-[min(calc(100dvh-1.5rem),820px)] ${
-                tetrisSpeakersActive ? 'max-w-[780px]' : 'max-w-lg'
+            ? `h-[calc(100dvh-0.5rem)] max-h-[calc(100dvh-0.5rem)] sm:h-[min(calc(100dvh-1.5rem),820px)] short-landscape:h-[calc(100dvh-0.75rem)] short-landscape:max-h-[calc(100dvh-0.75rem)] ${
+                tetrisSpeakersActive
+                  ? 'max-w-[780px] short-landscape:max-w-[min(97vw,950px)]'
+                  : 'max-w-lg short-landscape:max-w-[min(97vw,780px)]'
               } ${
                 launchFromVinylKey > 0 && tetrisSpeakersActive
                   ? 'animate-[kadrSpeakersLaunch_360ms_cubic-bezier(0.16,1,0.3,1)_both]'
                   : ''
               }`
             : activeGame === 'minesweeper'
-              ? 'max-h-[calc(100dvh-1.5rem)] max-w-3xl'
-              : 'max-h-[calc(100dvh-1.5rem)] max-w-2xl'
+              ? 'max-h-[calc(100dvh-1.5rem)] max-w-3xl short-landscape:max-h-[calc(100dvh-0.75rem)] short-landscape:max-w-[min(96vw,920px)]'
+              : activeGame
+                ? 'max-h-[calc(100dvh-1.5rem)] max-w-2xl short-landscape:max-h-[calc(100dvh-0.75rem)] short-landscape:max-w-[min(96vw,800px)]'
+                : 'max-h-[calc(100dvh-1.5rem)] max-w-2xl short-landscape:max-h-[calc(100dvh-0.75rem)] short-landscape:max-w-[min(96vw,880px)]'
         }`}
         onClick={(e) => e.stopPropagation()}
       >
@@ -387,8 +391,8 @@ export function MiniGamesModal({
         <div
           className={`kadr-divider flex shrink-0 items-center justify-between gap-2 border-b ${
             activeGame === 'tetris'
-              ? 'px-2.5 py-1.5 sm:px-4 sm:py-2.5'
-              : 'px-4 py-3.5 sm:px-6'
+              ? 'px-2.5 py-1.5 sm:px-4 sm:py-2.5 short-landscape:px-3 short-landscape:py-1'
+              : 'px-4 py-3.5 sm:px-6 short-landscape:px-3.5 short-landscape:py-2'
           }`}
         >
           <div className="flex min-w-0 items-center gap-2">
@@ -461,8 +465,8 @@ export function MiniGamesModal({
         <div
           className={`flex-1 min-h-0 ${
             activeGame === 'tetris'
-              ? 'flex flex-col overflow-hidden px-2 py-1.5 sm:px-4 sm:py-2.5'
-              : 'overflow-y-auto px-4 py-4 sm:px-6 sm:py-5'
+              ? 'flex flex-col overflow-hidden px-2 py-1.5 sm:px-4 sm:py-2.5 short-landscape:px-2.5 short-landscape:py-1'
+              : 'overflow-y-auto px-4 py-4 sm:px-6 sm:py-5 short-landscape:px-3.5 short-landscape:py-2.5'
           }`}
         >
           {showRecords ? (
@@ -505,7 +509,7 @@ export function MiniGamesModal({
                 <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-[#64748B] dark:text-slate-400">
                   Лучшие результаты
                 </h3>
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 min-[520px]:landscape:grid-cols-2">
                   <div className="kadr-surface rounded-xl border p-3.5">
                     <div className="flex items-center justify-between">
                       <span className="text-sm font-semibold text-[#0F172A] dark:text-slate-100">
@@ -647,7 +651,7 @@ export function MiniGamesModal({
               </div>
             </div>
           ) : !activeGame ? (
-            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 min-[520px]:landscape:grid-cols-2 short-landscape:gap-2.5">
               {GAME_CATALOG.map((game) => (
                 <button
                   key={game.id}
@@ -658,10 +662,10 @@ export function MiniGamesModal({
                   }}
                   className="kadr-surface group flex flex-col overflow-hidden rounded-xl border text-left transition-transform duration-150 hover:-translate-y-0.5 active:translate-y-0"
                 >
-                  <div className="h-28 w-full overflow-hidden border-b border-black/5 dark:border-white/5">
+                  <div className="h-28 w-full overflow-hidden border-b border-black/5 dark:border-white/5 short-landscape:h-20">
                     {game.illustration}
                   </div>
-                  <div className="flex flex-1 flex-col justify-between gap-2.5 p-3.5">
+                  <div className="flex flex-1 flex-col justify-between gap-2.5 p-3.5 short-landscape:gap-1.5 short-landscape:p-2.5">
                     <div>
                       <h3 className="text-sm font-semibold text-[#0F172A] dark:text-slate-100">
                         {game.title}

@@ -384,17 +384,17 @@ export function VideoPlayerModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 px-3 pt-3 pb-20 sm:px-4 sm:pt-4 sm:pb-20 dark:bg-black/70"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 px-3 pt-3 pb-20 sm:px-4 sm:pt-4 sm:pb-20 short-landscape:p-2 dark:bg-black/70"
       role="dialog"
       aria-modal="true"
       aria-labelledby="player-modal-title"
       onClick={onClose}
     >
       <div
-        className="kadr-modal flex max-h-[calc(100dvh-6rem)] w-full max-w-3xl flex-col overflow-hidden rounded-xl border shadow-2xl"
+        className="kadr-modal flex max-h-[calc(100dvh-6rem)] w-full max-w-3xl flex-col overflow-hidden rounded-xl border shadow-2xl short-landscape:max-h-[calc(100dvh-1rem)] short-landscape:max-w-[min(96vw,960px)] short-landscape:flex-row"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="relative aspect-video max-h-[48dvh] w-full shrink-0 overflow-hidden bg-[#0B1120] sm:max-h-[56dvh]">
+        <div className="relative aspect-video max-h-[48dvh] w-full shrink-0 overflow-hidden bg-[#0B1120] sm:max-h-[56dvh] short-landscape:aspect-auto short-landscape:h-auto short-landscape:max-h-none short-landscape:min-h-[250px] short-landscape:w-[56%]">
           {video.sourceType === 'file' ? (
             isLoadingBlob ? (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-6 text-center text-sm text-slate-300">
@@ -551,7 +551,7 @@ export function VideoPlayerModal({
           />
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 short-landscape:px-4 short-landscape:py-3.5">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
             <span className="kadr-muted-text text-[#64748B] tabular-nums dark:text-slate-400">
               Добавлено:{' '}

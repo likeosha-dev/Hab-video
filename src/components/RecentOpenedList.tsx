@@ -175,7 +175,7 @@ export const RecentOpenedList = memo(function RecentOpenedList({
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 min-[560px]:landscape:grid-cols-2 min-[860px]:landscape:grid-cols-3 lg:grid-cols-3 short-landscape:gap-3.5">
         {items.map((entry) => {
           const isSameWorkspace = entry.groupId === currentGroupId;
           const liveVideo = isSameWorkspace ? liveVideoMap.get(entry.videoId) : undefined;

@@ -513,10 +513,10 @@ export function MinesweeperGame({
       : `${DIFFICULTY_META[difficulty].label} · ${cfg.cols}×${cfg.rows} (${cfg.mines} мин)`;
 
   return (
-    <div className="flex flex-col items-center gap-3">
+    <div className="flex flex-col items-center gap-3 short-landscape:mx-auto short-landscape:grid short-landscape:w-full short-landscape:max-w-[880px] short-landscape:grid-cols-[minmax(225px,285px)_minmax(0,1fr)] short-landscape:items-start short-landscape:gap-x-4 short-landscape:gap-y-2">
       {/* 1. Difficulty selector (Mine Density / Custom) */}
-      <div className="flex w-full max-w-[640px] flex-col items-center gap-2">
-        <div className="kadr-segmented inline-flex flex-wrap justify-center gap-1 rounded-lg border p-1">
+      <div className="flex w-full max-w-[640px] flex-col items-center gap-2 short-landscape:col-start-1 short-landscape:items-stretch">
+        <div className="kadr-segmented inline-flex flex-wrap justify-center gap-1 rounded-lg border p-1 short-landscape:w-full">
           {(['easy', 'medium', 'hard'] as MinesweeperDifficulty[]).map((diff) => {
             const active = difficulty === diff;
             return (
@@ -550,7 +550,7 @@ export function MinesweeperGame({
 
         {/* 2. Board Size Presets (when not in Custom mode) OR Custom Board Builder */}
         {difficulty !== 'custom' ? (
-          <div className="flex w-full flex-wrap items-center justify-center gap-1.5">
+          <div className="flex w-full flex-wrap items-center justify-center gap-1.5 short-landscape:justify-start">
             {BOARD_PRESETS.map((preset) => {
               const active = preset.id === activePreset.id;
               const minesForPreset = computePresetMines(preset.rows, preset.cols, difficulty);
@@ -559,7 +559,7 @@ export function MinesweeperGame({
                   key={preset.id}
                   type="button"
                   onClick={() => handleSelectPreset(preset)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-all whitespace-nowrap shrink-0 ${
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-all whitespace-nowrap shrink-0 short-landscape:px-2 short-landscape:py-1 ${
                     active
                       ? 'kadr-selected bg-[var(--kadr-accent-soft)] font-semibold text-[#0F172A] dark:text-white'
                       : 'kadr-control kadr-muted-text hover:text-[#0F172A] dark:hover:text-white'
@@ -575,7 +575,7 @@ export function MinesweeperGame({
             })}
           </div>
         ) : (
-          <div className="kadr-subsurface w-full max-w-[540px] rounded-xl border p-3 sm:p-3.5">
+          <div className="kadr-subsurface w-full max-w-[540px] rounded-xl border p-3 sm:p-3.5 short-landscape:p-2.5">
             <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-semibold text-[#0F172A] dark:text-slate-100">
                 Настройка своего поля
@@ -585,7 +585,7 @@ export function MinesweeperGame({
               </span>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 short-landscape:grid-cols-1 short-landscape:gap-2">
               {/* Columns (Width) */}
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-xs">
@@ -702,7 +702,7 @@ export function MinesweeperGame({
       </div>
 
       {/* 3. HUD & Mode Switch */}
-      <div className="flex w-full max-w-[540px] flex-wrap items-center justify-between gap-2 px-1">
+      <div className="flex w-full max-w-[540px] flex-wrap items-center justify-between gap-2 px-1 short-landscape:col-start-1 short-landscape:rounded-xl short-landscape:border short-landscape:border-[var(--kadr-border)] short-landscape:bg-[var(--kadr-surface-alt)] short-landscape:px-2.5 short-landscape:py-2">
         <div className="flex items-center gap-3 text-xs font-semibold">
           <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
             <Bomb className="h-3.5 w-3.5 text-[#DC2626] dark:text-red-400" />
@@ -761,7 +761,7 @@ export function MinesweeperGame({
       {/* 4. End-state summary banner */}
       {(phase === 'WON' || phase === 'GAME_OVER') && (
         <div
-          className={`flex w-full max-w-[540px] flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
+          className={`flex w-full max-w-[540px] flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold short-landscape:col-start-1 short-landscape:px-2.5 short-landscape:py-2 ${
             phase === 'WON'
               ? 'border-emerald-500/40 bg-emerald-50 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-950/40 dark:text-emerald-200'
               : 'border-red-500/40 bg-red-50 text-red-900 dark:border-red-500/30 dark:bg-red-950/40 dark:text-red-200'
@@ -818,7 +818,7 @@ export function MinesweeperGame({
       )}
 
       {/* 5. Redesigned Responsive Tactile Minefield */}
-      <div className="w-full max-w-full overflow-x-auto pb-1">
+      <div className="w-full max-w-full overflow-x-auto pb-1 short-landscape:col-start-2 short-landscape:row-start-1 short-landscape:row-span-5 short-landscape:self-center short-landscape:pb-0">
         <div
           className="mx-auto rounded-2xl border border-[#CBD5E1] bg-slate-200/80 p-2 shadow-sm dark:border-slate-700/90 dark:bg-slate-900/90 sm:p-2.5"
           style={{
@@ -955,7 +955,7 @@ export function MinesweeperGame({
         </div>
       </div>
 
-      <p className="kadr-muted-text text-center text-xs">
+      <p className="kadr-muted-text text-center text-xs short-landscape:col-start-1 short-landscape:text-left short-landscape:text-[11px]">
         {cfg.cols}×{cfg.rows} ({cfg.mines} мин) · Первый ход безопасный · ПК: ПКМ — флаг · Телефон: удержание или «Флаг»
       </p>
     </div>

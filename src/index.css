@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
+@custom-variant short-landscape (@media (orientation: landscape) and (max-height: 620px));
 
 @theme {
   --font-sans: "Manrope", system-ui, -apple-system, sans-serif;
@@ -965,6 +966,45 @@ html[data-style="neon"] .kadr-header {
   100% {
     opacity: 1;
     transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes kadrTextMarquee {
+  0%,
+  16% {
+    transform: translate3d(0, 0, 0);
+  }
+  46%,
+  64% {
+    transform: translate3d(var(--kadr-marquee-shift, 0px), 0, 0);
+  }
+  94%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* ---------- Landscape & Safe-Area Viewport Adaptation ---------- */
+.kadr-shell {
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+
+.kadr-header {
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+
+@media (orientation: landscape) and (max-height: 620px) {
+  [role="dialog"].fixed.inset-0 {
+    padding-top: 0.45rem;
+    padding-bottom: 0.45rem;
+    padding-left: max(0.5rem, env(safe-area-inset-left));
+    padding-right: max(0.5rem, env(safe-area-inset-right));
+  }
+
+  [role="dialog"] .kadr-modal {
+    max-height: calc(100dvh - 0.9rem);
   }
 }
 

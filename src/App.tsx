@@ -3487,13 +3487,13 @@ export default function App() {
       return (
         <div
           key="summary"
-          className="kadr-divider mt-6 flex flex-col gap-5 border-b pb-6 first:mt-0 lg:flex-row lg:items-end lg:justify-between"
+          className="kadr-divider mt-6 flex flex-col gap-5 border-b pb-6 first:mt-0 lg:flex-row lg:items-end lg:justify-between short-landscape:mt-2 short-landscape:flex-row short-landscape:items-center short-landscape:justify-between short-landscape:gap-3 short-landscape:pb-3"
         >
           <div>
-            <h1 className="text-2xl font-bold tracking-tight sm:text-[28px]">
+            <h1 className="text-2xl font-bold tracking-tight sm:text-[28px] short-landscape:text-xl">
               {currentTabInfo.fullTitle}
             </h1>
-            <p className="kadr-muted-text mt-1 text-sm text-[#64748B] dark:text-slate-400">
+            <p className="kadr-muted-text mt-1 text-sm text-[#64748B] dark:text-slate-400 short-landscape:mt-0.5 short-landscape:text-xs">
               {activeTab === 'unpublished' && 'Очередь роликов, готовых к публикации в ваши соцсети.'}
               {activeTab === 'published' && 'Уже опубликованные ролики с датой выхода и быстрым снятием отметки.'}
               {activeTab === 'recent' && 'Все ролики от новых к более ранним по дате добавления.'}
@@ -3506,28 +3506,28 @@ export default function App() {
             </p>
           </div>
 
-          <div className="kadr-divider grid grid-cols-2 gap-x-8 gap-y-3 sm:flex sm:items-center sm:divide-x">
-            <div className="sm:pr-6">
-              <p className="text-xs text-[#64748B] dark:text-slate-400">Всего</p>
-              <p className="mt-0.5 font-mono text-xl font-semibold tabular-nums">
+          <div className="kadr-divider grid grid-cols-2 gap-x-8 gap-y-3 sm:flex sm:items-center sm:divide-x short-landscape:flex short-landscape:shrink-0 short-landscape:items-center short-landscape:gap-0 short-landscape:divide-x">
+            <div className="sm:pr-6 short-landscape:pr-3.5">
+              <p className="text-xs text-[#64748B] dark:text-slate-400 short-landscape:text-[11px]">Всего</p>
+              <p className="mt-0.5 font-mono text-xl font-semibold tabular-nums short-landscape:text-base">
                 {stats.total}
               </p>
             </div>
-            <div className="sm:px-6">
-              <p className="text-xs text-[#64748B] dark:text-slate-400">Не выложено</p>
-              <p className="mt-0.5 font-mono text-xl font-semibold text-[#B45309] tabular-nums dark:text-amber-400">
+            <div className="sm:px-6 short-landscape:px-3.5">
+              <p className="text-xs text-[#64748B] dark:text-slate-400 short-landscape:text-[11px]">Не выложено</p>
+              <p className="mt-0.5 font-mono text-xl font-semibold text-[#B45309] tabular-nums dark:text-amber-400 short-landscape:text-base">
                 {stats.unpublished}
               </p>
             </div>
-            <div className="sm:px-6">
-              <p className="text-xs text-[#64748B] dark:text-slate-400">Выложено</p>
-              <p className="mt-0.5 font-mono text-xl font-semibold text-[#15803D] tabular-nums dark:text-emerald-400">
+            <div className="sm:px-6 short-landscape:px-3.5">
+              <p className="text-xs text-[#64748B] dark:text-slate-400 short-landscape:text-[11px]">Выложено</p>
+              <p className="mt-0.5 font-mono text-xl font-semibold text-[#15803D] tabular-nums dark:text-emerald-400 short-landscape:text-base">
                 {stats.published}
               </p>
             </div>
-            <div className="sm:pl-6">
-              <p className="text-xs text-[#64748B] dark:text-slate-400">Последняя публикация</p>
-              <p className="mt-1 font-mono text-sm font-medium tabular-nums">
+            <div className="sm:pl-6 short-landscape:pl-3.5">
+              <p className="text-xs text-[#64748B] dark:text-slate-400 short-landscape:text-[11px]">Последняя публикация</p>
+              <p className="mt-1 font-mono text-sm font-medium tabular-nums short-landscape:mt-0.5 short-landscape:text-xs">
                 {stats.latestPublishedAt ? formatDateRu(stats.latestPublishedAt) : '—'}
               </p>
             </div>
@@ -3841,7 +3841,7 @@ export default function App() {
       ) : (
         <>
           {viewMode === 'grid' ? (
-            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 min-[560px]:landscape:grid-cols-2 min-[860px]:landscape:grid-cols-3 lg:grid-cols-3 short-landscape:gap-3.5">
               {renderedVideos.map((video) => (
                 <VideoCard
                   key={video.id}
@@ -3866,7 +3866,7 @@ export default function App() {
               ))}
             </div>
           ) : viewMode === 'compact' ? (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 min-[560px]:landscape:grid-cols-3 min-[780px]:landscape:grid-cols-4 md:grid-cols-4 lg:grid-cols-5">
               {renderedVideos.map((video) => (
                 <VideoCard
                   key={video.id}
@@ -4083,14 +4083,14 @@ export default function App() {
           splashPhase !== 'enter' && !introAnimDone ? 'kadr-launch-header' : ''
         }`}
       >
-        <div className="mx-auto flex h-16 max-w-[1280px] items-center justify-between gap-4 px-4 sm:gap-8 sm:px-6">
+        <div className="mx-auto flex h-16 max-w-[1280px] items-center justify-between gap-4 px-4 sm:gap-8 sm:px-6 short-landscape:h-12 short-landscape:gap-3">
           <button
             type="button"
             onClick={() => {
               if (isGroupMode) setActiveGroupId(null);
               handleSelectTab('unpublished');
             }}
-            className="text-xl font-bold tracking-tight whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
+            className="text-xl font-bold tracking-tight whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] short-landscape:text-lg"
           >
             Кадр
           </button>
@@ -4098,7 +4098,7 @@ export default function App() {
           <nav
             aria-label="Разделы видео"
             data-tour-target="tabs"
-            className="hidden items-center gap-4 overflow-x-auto md:flex lg:gap-6"
+            className="hidden min-w-0 items-center gap-4 overflow-x-auto md:flex min-[580px]:landscape:flex lg:gap-6"
           >
             {visibleNavTabs.map((tab) => {
               const isActive = activeTab === tab.id;
@@ -4214,14 +4214,14 @@ export default function App() {
       </header>
 
       <main
-        className={`relative z-10 mx-auto max-w-[1280px] px-4 pt-6 pb-20 sm:px-6 sm:pt-8 sm:pb-20 ${
+        className={`relative z-10 mx-auto max-w-[1280px] px-4 pt-6 pb-20 sm:px-6 sm:pt-8 sm:pb-20 short-landscape:pt-3 short-landscape:pb-12 ${
           splashPhase !== 'enter' && !introAnimDone ? 'kadr-launch-main' : ''
         }`}
       >
         {/* Mobile tab strip */}
         <div
           data-tour-target="tabs"
-          className="mb-4 flex gap-1.5 overflow-x-auto pb-1 md:hidden"
+          className="mb-4 flex gap-1.5 overflow-x-auto pb-1 md:hidden min-[580px]:landscape:hidden"
         >
           {visibleNavTabs.map((tab) => {
             const isActive = activeTab === tab.id;
@@ -4411,7 +4411,7 @@ export default function App() {
         )}
 
         {canManageBatchSelection && selectionMode && activeTab !== 'history' && activeTab !== 'views' && !isGroupLocked && (
-          <div className="kadr-card sticky top-[72px] z-20 mt-4 flex flex-col gap-3 rounded-xl border px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="kadr-card sticky top-[72px] z-20 mt-4 flex flex-col gap-3 rounded-xl border px-4 py-3 lg:flex-row lg:items-center lg:justify-between short-landscape:top-[52px] short-landscape:mt-2 short-landscape:py-2">
             <div className="flex flex-wrap items-center gap-2.5 text-xs">
               <span className="kadr-accent-text font-semibold">
                 Выбрано: {selectedIds.length}
@@ -4825,7 +4825,7 @@ export default function App() {
 
       <OfflineIndicator />
 
-      <div className="pointer-events-none fixed inset-x-0 bottom-20 z-50 flex flex-col items-center gap-2 px-4">
+      <div className="pointer-events-none fixed inset-x-0 bottom-20 z-50 flex flex-col items-center gap-2 px-4 short-landscape:bottom-3">
         <SyncStatusBanner state={syncBanner} />
         {toast && (
           <div
