@@ -650,45 +650,47 @@ export class TetrisChiptunePlayer {
   private neonDrum = 0;
   private neonSurge = 0;
   private neonMood = 0;
-  // Continuous AGC & multi-band spectral flux state for regular (non-8-bit) tracks
-  private regRmsPeak = 42;
-  private regRmsFloor = 10;
-  private regMidPeak = 18;
-  private regBassPeak = 68;
-  private regBassFloor = 18;
-  private regPshhPeak = 10;
-  private regKickPeak = 36;
-  private regKickAvg = 18;
+  // Continuous AGC & guitar-aware multi-band spectral flux state for regular (non-8-bit) tracks
+  private regRmsPeak = 40;
+  private regRmsFloor = 8;
+  private regChugPeak = 62;
+  private regChugFloor = 14;
+  private regCrunchPeak = 18;
+  private regCrunchFloor = 3.2;
+  private regBitePeak = 7.5;
+  private regBiteFloor = 1.2;
+  private regPshhPeak = 9;
+  private regKickPeak = 34;
+  private regKickAvg = 16;
   private regKickFast = 0;
   private regPrevKick = 0;
-  private regPshhAvg = 2.5;
+  private regPshhAvg = 2.2;
   private regPshhFast = 0;
-  private regFluxFast = 0;
   private regPrevSpec: Float32Array | null = null;
   private regHasPrevSpec = false;
-  private regFluxHist = new Float32Array(36);
-  private regKickFluxHist = new Float32Array(36);
+  private regFluxHist = new Float32Array(30);
   private regHistIdx = 0;
   private regHistCount = 0;
 
   private resetRegularBaselines(): void {
-    this.regRmsPeak = 42;
-    this.regRmsFloor = 10;
-    this.regMidPeak = 18;
-    this.regBassPeak = 68;
-    this.regBassFloor = 18;
-    this.regPshhPeak = 10;
-    this.regKickPeak = 36;
-    this.regKickAvg = 18;
+    this.regRmsPeak = 40;
+    this.regRmsFloor = 8;
+    this.regChugPeak = 62;
+    this.regChugFloor = 14;
+    this.regCrunchPeak = 18;
+    this.regCrunchFloor = 3.2;
+    this.regBitePeak = 7.5;
+    this.regBiteFloor = 1.2;
+    this.regPshhPeak = 9;
+    this.regKickPeak = 34;
+    this.regKickAvg = 16;
     this.regKickFast = 0;
     this.regPrevKick = 0;
-    this.regPshhAvg = 2.5;
+    this.regPshhAvg = 2.2;
     this.regPshhFast = 0;
-    this.regFluxFast = 0;
     this.regHasPrevSpec = false;
     this.regPrevSpec?.fill(0);
     this.regFluxHist.fill(0);
-    this.regKickFluxHist.fill(0);
     this.regHistIdx = 0;
     this.regHistCount = 0;
   }
@@ -1127,156 +1129,201 @@ export class TetrisChiptunePlayer {
       this.audioProfile = isCustomTrackId(this.activeTrackId) ? this.customNeonProfile : 'chiptune';
 
       if (this.audioProfile === 'regular') {
-        // --- REGULAR MUSIC: CONTINUOUS AGC + LOG-COMPRESSED MULTI-BAND SPECTRAL FLUX ---
+        // --- REGULAR ROCK/POP/GUITAR MUSIC: FULL-SPECTRUM AGC + PEAK-SENSITIVE GUITAR/DRUM FLUX ---
+        // Splits the mix into guitar/rock bands:
+        // - chugLin   (bins  1..4  ~86..344Hz): palm-muted riffs, power-chord body & bass
+        // - crunchLin (bins  4..23 ~344..2000Hz): guitar fundamentals, riffs & vocals
+        // - biteLin   (bins 24..64 ~2000..5600Hz): guitar distortion harmonics, solos & snare crack
+        // - kickLin   (<=115Hz LP side-chain) + pshhLin (>=4.8kHz HP side-chain)
         const fLen = this.floatFreqData ? this.floatFreqData.length : 0;
+        const toLin = (db: number) => (Number.isFinite(db) && db > -110 ? Math.pow(10, db / 20) : 0);
         const isMp3 = Boolean(this.audioEl && !this.audioEl.paused);
         const volNorm = isMp3
           ? Math.max(0.18, this.audioEl?.volume ?? 0.9)
           : Math.max(0.02, this.getVolumeScale() * 3.8);
 
-        let lowFlux = 0;
-        let midFlux = 0;
-        let highFlux = 0;
-        if (this.floatFreqData && fLen > 40) {
+        let crunchLin = midLin;
+        let biteLin = pshhLin * 0.7;
+        let lowMax = 0;
+        let crunchMax = 0;
+        let biteMax = 0;
+        let highMax = 0;
+        let lowAvg = 0;
+        let crunchAvg = 0;
+        let biteAvg = 0;
+        let highAvg = 0;
+
+        if (this.floatFreqData && fLen > 65) {
+          let crSq = 0;
+          const crEnd = Math.min(24, fLen);
+          for (let i = 4; i < crEnd; i++) {
+            const m = toLin(this.floatFreqData[i]);
+            crSq += m * m;
+          }
+          crunchLin = crEnd > 4 ? (Math.sqrt(crSq / (crEnd - 4)) / volNorm) * 1000 : midLin;
+
+          let biSq = 0;
+          const biEnd = Math.min(65, fLen);
+          for (let i = 24; i < biEnd; i++) {
+            const m = toLin(this.floatFreqData[i]);
+            biSq += m * m;
+          }
+          biteLin = biEnd > 24 ? (Math.sqrt(biSq / (biEnd - 24)) / volNorm) * 1000 : pshhLin * 0.7;
+
           if (!this.regPrevSpec || this.regPrevSpec.length !== fLen) {
             this.regPrevSpec = new Float32Array(fLen);
             this.regHasPrevSpec = false;
           }
           const hiEnd = Math.min(128, fLen);
           for (let i = 1; i < hiEnd; i++) {
-            const db = this.floatFreqData[i];
-            const mag = Number.isFinite(db) && db > -110 ? Math.pow(10, db / 20) : 0;
-            const comp = Math.log1p((mag / volNorm) * 400);
+            const mag = toLin(this.floatFreqData[i]);
+            const comp = Math.log1p((mag / volNorm) * 450);
             if (this.regHasPrevSpec) {
               const d = comp - this.regPrevSpec[i];
               if (d > 0) {
-                if (i < 6) lowFlux += d;
-                else if (i < 40) midFlux += d;
-                else highFlux += d;
+                if (i < 5) {
+                  lowAvg += d;
+                  if (d > lowMax) lowMax = d;
+                } else if (i < 24) {
+                  crunchAvg += d;
+                  if (d > crunchMax) crunchMax = d;
+                } else if (i < 65) {
+                  biteAvg += d;
+                  if (d > biteMax) biteMax = d;
+                } else {
+                  highAvg += d;
+                  if (d > highMax) highMax = d;
+                }
               }
             }
             this.regPrevSpec[i] = comp;
           }
           this.regHasPrevSpec = true;
         }
-        const totalFlux = (lowFlux / 5) * 0.48 + (midFlux / 34) * 0.22 + (highFlux / 88) * 0.3;
 
-        // Sliding AGC peaks & gentle floors so quiet, loud, dynamic & compressed songs ALL stay alive
-        if (rmsLin > 3.0) {
-          this.regRmsPeak = Math.max(24, this.regRmsPeak + (rmsLin - this.regRmsPeak) * lerpRate(rmsLin > this.regRmsPeak ? 0.28 : 14.0));
-          this.regMidPeak = Math.max(10, this.regMidPeak + (midLin - this.regMidPeak) * lerpRate(midLin > this.regMidPeak ? 0.28 : 14.0));
-          this.regBassPeak = Math.max(38, this.regBassPeak + (bassLin - this.regBassPeak) * lerpRate(bassLin > this.regBassPeak ? 0.22 : 12.0));
-          this.regPshhPeak = Math.max(6.0, this.regPshhPeak + (pshhLin - this.regPshhPeak) * lerpRate(pshhLin > this.regPshhPeak ? 0.22 : 12.0));
-          this.regKickPeak = Math.max(26, this.regKickPeak + (kickLin - this.regKickPeak) * lerpRate(kickLin > this.regKickPeak ? 0.2 : 10.0));
-          this.regRmsFloor = Math.max(
-            6,
-            Math.min(
-              this.regRmsPeak * 0.35,
-              this.regRmsFloor + (rmsLin - this.regRmsFloor) * lerpRate(rmsLin < this.regRmsFloor ? 0.6 : 16.0),
-            ),
-          );
-          this.regBassFloor = Math.max(
-            10,
-            Math.min(
-              this.regBassPeak * 0.35,
-              this.regBassFloor + (bassLin - this.regBassFloor) * lerpRate(bassLin < this.regBassFloor ? 0.5 : 14.0),
-            ),
-          );
+        const chugLin = bassLin;
+        // Blend band average + peak bin so single guitar notes, solos & pick attacks NEVER get diluted
+        const lowF = (lowAvg / 4) * 0.6 + lowMax * 0.4;
+        const crunchF = (crunchAvg / 19) * 0.45 + crunchMax * 0.55;
+        const biteF = (biteAvg / 41) * 0.45 + biteMax * 0.55;
+        const highF = (highAvg / 63) * 0.55 + highMax * 0.45;
+        const totalFlux = lowF * 0.3 + crunchF * 0.32 + biteF * 0.26 + highF * 0.12;
+
+        // Fast-attack, gentle-decay AGC ceilings & floors across every band (reacts even in clean guitar intros!)
+        if (rmsLin > 2.0) {
+          this.regRmsPeak = Math.max(22, this.regRmsPeak + (rmsLin - this.regRmsPeak) * lerpRate(rmsLin > this.regRmsPeak ? 0.22 : 12.0));
+          this.regChugPeak = Math.max(36, this.regChugPeak + (chugLin - this.regChugPeak) * lerpRate(chugLin > this.regChugPeak ? 0.2 : 12.0));
+          this.regCrunchPeak = Math.max(9.5, this.regCrunchPeak + (crunchLin - this.regCrunchPeak) * lerpRate(crunchLin > this.regCrunchPeak ? 0.2 : 12.0));
+          this.regBitePeak = Math.max(4.0, this.regBitePeak + (biteLin - this.regBitePeak) * lerpRate(biteLin > this.regBitePeak ? 0.18 : 11.0));
+          this.regPshhPeak = Math.max(5.5, this.regPshhPeak + (pshhLin - this.regPshhPeak) * lerpRate(pshhLin > this.regPshhPeak ? 0.2 : 12.0));
+          this.regKickPeak = Math.max(24, this.regKickPeak + (kickLin - this.regKickPeak) * lerpRate(kickLin > this.regKickPeak ? 0.18 : 10.0));
+
+          this.regRmsFloor = Math.max(4, Math.min(this.regRmsPeak * 0.3, this.regRmsFloor + (rmsLin - this.regRmsFloor) * lerpRate(rmsLin < this.regRmsFloor ? 0.45 : 14.0)));
+          this.regChugFloor = Math.max(8, Math.min(this.regChugPeak * 0.3, this.regChugFloor + (chugLin - this.regChugFloor) * lerpRate(chugLin < this.regChugFloor ? 0.45 : 14.0)));
+          this.regCrunchFloor = Math.max(1.8, Math.min(this.regCrunchPeak * 0.28, this.regCrunchFloor + (crunchLin - this.regCrunchFloor) * lerpRate(crunchLin < this.regCrunchFloor ? 0.45 : 14.0)));
+          this.regBiteFloor = Math.max(0.6, Math.min(this.regBitePeak * 0.25, this.regBiteFloor + (biteLin - this.regBiteFloor) * lerpRate(biteLin < this.regBiteFloor ? 0.45 : 14.0)));
         }
 
-        // Fast kick (115Hz LP) & snare/hat (4.8kHz HP) envelopes + rolling spectral flux mean/std
-        this.regKickFast += (kickLin - this.regKickFast) * lerpRate(kickLin > this.regKickFast ? 0.009 : 0.055);
-        this.regKickAvg += (kickLin - this.regKickAvg) * lerpRate(kickLin < this.regKickAvg ? 0.14 : 0.3);
+        // Kick & snare envelopes + rolling spectral flux mean/std
+        this.regKickFast += (kickLin - this.regKickFast) * lerpRate(kickLin > this.regKickFast ? 0.008 : 0.055);
+        this.regKickAvg += (kickLin - this.regKickAvg) * lerpRate(kickLin < this.regKickAvg ? 0.12 : 0.26);
+        const kickJump = Math.max(0, (this.regKickFast - this.regKickAvg * 1.14) / Math.max(7, this.regKickAvg * 0.56));
         const kickDiff = Math.max(0, this.regKickFast - this.regPrevKick);
         this.regPrevKick = this.regKickFast;
 
-        this.regPshhFast += (pshhLin - this.regPshhFast) * lerpRate(pshhLin > this.regPshhFast ? 0.009 : 0.045);
-        this.regPshhAvg += (pshhLin - this.regPshhAvg) * lerpRate(pshhLin < this.regPshhAvg ? 0.12 : 0.28);
+        this.regPshhFast += (pshhLin - this.regPshhFast) * lerpRate(pshhLin > this.regPshhFast ? 0.008 : 0.045);
+        this.regPshhAvg += (pshhLin - this.regPshhAvg) * lerpRate(pshhLin < this.regPshhAvg ? 0.1 : 0.24);
+        const pshhJump = Math.max(0, (this.regPshhFast - this.regPshhAvg * 1.2) / Math.max(1.5, this.regPshhAvg * 0.62));
 
         this.regFluxHist[this.regHistIdx] = totalFlux;
-        this.regKickFluxHist[this.regHistIdx] = kickDiff;
         this.regHistIdx = (this.regHistIdx + 1) % this.regFluxHist.length;
         if (this.regHistCount < this.regFluxHist.length) this.regHistCount++;
 
         let fSum = 0;
-        let fSqSum = 0;
-        let kfSum = 0;
-        let kfSqSum = 0;
+        let fSq = 0;
         for (let i = 0; i < this.regHistCount; i++) {
-          const fv = this.regFluxHist[i];
-          fSum += fv;
-          fSqSum += fv * fv;
-          const kv = this.regKickFluxHist[i];
-          kfSum += kv;
-          kfSqSum += kv * kv;
+          const v = this.regFluxHist[i];
+          fSum += v;
+          fSq += v * v;
         }
         const invN = 1 / Math.max(1, this.regHistCount);
         const fMean = fSum * invN;
-        const fStd = Math.sqrt(Math.max(0, fSqSum * invN - fMean * fMean));
-        const kfMean = kfSum * invN;
-        const kfStd = Math.sqrt(Math.max(0, kfSqSum * invN - kfMean * kfMean));
+        const fStd = Math.sqrt(Math.max(0, fSq * invN - fMean * fMean));
 
-        const fluxZ = (totalFlux - (fMean + fStd * 1.15)) / Math.max(0.05, fStd * 1.55 + fMean * 0.35);
-        const kickZ = (kickDiff - (kfMean + kfStd * 1.12)) / Math.max(0.9, kfStd * 1.7 + kfMean * 0.45);
-        const kickLevel = Math.max(0, Math.min(1, (this.regKickFast - this.regKickAvg * 1.12) / Math.max(8, this.regKickAvg * 0.62)));
-        const pshhLevel = Math.max(0, Math.min(1, (this.regPshhFast - this.regPshhAvg * 1.28) / Math.max(2.0, this.regPshhAvg * 0.72)));
-
-        const activeFactor = Math.max(0, Math.min(1, (rmsLin - this.regRmsFloor * 1.2) / Math.max(12, this.regRmsPeak * 0.28)));
-        const fluxPulse = Math.max(0, Math.min(1, fluxZ)) * (0.25 + 0.75 * activeFactor);
-        const kickPunch = Math.max(0, Math.min(1, kickZ * 0.68 + kickLevel * 0.72)) * (this.regKickFast > this.regKickPeak * 0.38 ? 1 : 0.22);
-        const snarePunch = Math.max(0, Math.min(1, pshhLevel * 0.92)) * (this.regPshhFast > Math.max(2.8, this.regPshhPeak * 0.28) ? 1 : 0.18);
-        const onsetStrength = Math.max(0, Math.min(1, Math.max(kickPunch, fluxPulse * 0.92, snarePunch * 0.85)));
+        // Guitar pick attacks + riffs + drums ALL fire the lively accent envelope (matching 8-bit energy!)
+        const fluxAccent = Math.max(
+          0,
+          Math.min(1, (totalFlux - (fMean + fStd * 0.85)) / Math.max(0.08, fStd * 1.55 + fMean * 0.35)),
+        );
+        const kickAccent = Math.max(0, Math.min(1, kickJump * 0.92 + (kickDiff / Math.max(6, this.regKickAvg * 0.36)) * 0.42));
+        const snareAccent = Math.max(0, Math.min(1, pshhJump * 0.85));
+        const accent = Math.max(0, Math.min(1, Math.max(fluxAccent * 0.96, kickAccent * 0.95, snareAccent * 0.88)));
 
         this.neonDrumCooldownSec = Math.max(0, this.neonDrumCooldownSec - dt);
-        if (onsetStrength > 0.3 && (this.neonDrumCooldownSec <= 0 || onsetStrength > this.neonDrum + 0.32)) {
-          this.neonDrum = Math.max(this.neonDrum, onsetStrength);
-          this.neonDrumCooldownSec = 0.115;
+        if (accent > 0.3 && (this.neonDrumCooldownSec <= 0 || accent > this.neonDrum + 0.28)) {
+          this.neonDrum = Math.max(this.neonDrum, accent);
+          this.neonDrumCooldownSec = 0.1;
         } else {
-          this.neonDrum += (onsetStrength * 0.36 - this.neonDrum) * lerpRate(0.085);
+          this.neonDrum += (accent * 0.4 - this.neonDrum) * lerpRate(0.09);
         }
-        this.regFluxFast += (fluxPulse - this.regFluxFast) * lerpRate(fluxPulse > this.regFluxFast ? 0.02 : 0.14);
 
-        // Perceptual sqrt-scaled Drive (Blue -> Orange -> Red) with responsive musical glide & subtle beat breathe
+        // Full-song perceptual Drive (Blue -> Orange -> Red): 42% power + 40% GUITAR (crunch+bite) + 18% chug
         const rmsLo = Math.sqrt(Math.max(14, this.regRmsPeak * 0.36));
-        const rmsHi = Math.sqrt(Math.max(26, this.regRmsPeak * 0.84));
-        const midLo = Math.sqrt(Math.max(5.0, this.regMidPeak * 0.2));
-        const midHi = Math.sqrt(Math.max(11, this.regMidPeak * 0.8));
-        const pshhLo = Math.sqrt(Math.max(2.0, this.regPshhPeak * 0.16));
-        const pshhHi = Math.sqrt(Math.max(6.0, this.regPshhPeak * 0.78));
+        const rmsHi = Math.sqrt(Math.max(26, this.regRmsPeak * 0.85));
+        const chLo = Math.sqrt(Math.max(14, this.regChugPeak * 0.3));
+        const chHi = Math.sqrt(Math.max(28, this.regChugPeak * 0.86));
+        const crLo = Math.sqrt(Math.max(4.5, this.regCrunchPeak * 0.24));
+        const crHi = Math.sqrt(Math.max(10, this.regCrunchPeak * 0.82));
+        const biLo = Math.sqrt(Math.max(1.8, this.regBitePeak * 0.2));
+        const biHi = Math.sqrt(Math.max(4.5, this.regBitePeak * 0.8));
 
         const powerScore = Math.max(0, Math.min(1, (Math.sqrt(rmsLin) - rmsLo) / (rmsHi - rmsLo)));
-        const richnessScore = Math.max(0, Math.min(1, (Math.sqrt(midLin) - midLo) / (midHi - midLo)));
-        const densityScore = Math.max(0, Math.min(1, (Math.sqrt(pshhLin) - pshhLo) / (pshhHi - pshhLo)));
-        const rawHeavy = Math.max(
-          0,
-          Math.min(1, powerScore * 0.56 + richnessScore * 0.26 + densityScore * 0.18 + this.regFluxFast * 0.06),
-        );
+        const chugScore = Math.max(0, Math.min(1, (Math.sqrt(chugLin) - chLo) / (chHi - chLo)));
+        const crunchScore = Math.max(0, Math.min(1, (Math.sqrt(crunchLin) - crLo) / (crHi - crLo)));
+        const biteScore = Math.max(0, Math.min(1, (Math.sqrt(biteLin) - biLo) / (biHi - biLo)));
+        const guitarWall = Math.max(0, Math.min(1, crunchScore * 0.58 + biteScore * 0.42));
 
-        const driveTau = rawHeavy > this.neonDriveFast ? 0.18 : 0.42;
+        const rawHeavy = Math.max(0, Math.min(1, powerScore * 0.42 + guitarWall * 0.4 + chugScore * 0.18));
+        const driveTau = rawHeavy > this.neonDriveFast ? 0.16 : 0.3;
         this.neonDriveFast += (rawHeavy - this.neonDriveFast) * lerpRate(driveTau);
         this.neonMood = Math.max(0, Math.min(1, this.neonDriveFast));
 
-        // Continuous AGC bands so neon, garland, VU meters & speakers constantly breathe with every note
-        const bassAgc = Math.max(
+        // Continuous AGC bands reacting to guitars, bass & drums across the ENTIRE song (even quiet clean intros!)
+        const bassRaw = Math.max(
           0,
-          Math.min(1, (bassLin - this.regBassFloor) / Math.max(20, this.regBassPeak * 0.92 - this.regBassFloor)),
+          Math.min(
+            1,
+            ((chugLin - this.regChugFloor) / Math.max(18, this.regChugPeak * 0.82 - this.regChugFloor)) * 0.72 +
+              kickJump * 0.45,
+          ),
         );
-        const midAgcLo = Math.sqrt(Math.max(3, this.regMidPeak * 0.18));
-        const midAgcHi = Math.sqrt(Math.max(6, this.regMidPeak * 0.9));
-        const midAgc = Math.max(0, Math.min(1, (Math.sqrt(midLin) - midAgcLo) / Math.max(0.5, midAgcHi - midAgcLo)));
-        const highAgc = Math.max(0, Math.min(1, pshhLin / Math.max(4, this.regPshhPeak * 0.85)));
+        const crFloorSqrt = Math.sqrt(this.regCrunchFloor);
+        const crPeakSqrt = Math.sqrt(Math.max(this.regCrunchFloor + 0.5, this.regCrunchPeak * 0.86));
+        const crunchNorm = Math.max(0, Math.min(1, (Math.sqrt(crunchLin) - crFloorSqrt) / Math.max(0.6, crPeakSqrt - crFloorSqrt)));
 
-        const bassRaw = Math.max(0, Math.min(1, bassAgc * 0.7 + kickLevel * 0.45));
-        const midRaw = Math.max(0, Math.min(1, midAgc * 0.85 + fluxPulse * 0.2));
-        const highRaw = Math.max(0, Math.min(1, highAgc * 0.65 + snarePunch * 0.45));
-        const energyRaw = Math.max(0, Math.min(1, powerScore * 0.42 + bassRaw * 0.36 + this.regFluxFast * 0.28));
-        const surgeRaw = Math.max(0, Math.min(1, this.neonMood * 0.82 + this.neonDrum * 0.28));
+        const biFloorSqrt = Math.sqrt(this.regBiteFloor);
+        const biPeakSqrt = Math.sqrt(Math.max(this.regBiteFloor + 0.3, this.regBitePeak * 0.82));
+        const biteNorm = Math.max(0, Math.min(1, (Math.sqrt(biteLin) - biFloorSqrt) / Math.max(0.5, biPeakSqrt - biFloorSqrt)));
+
+        const midRaw = Math.max(0, Math.min(1, crunchNorm * 0.58 + biteNorm * 0.42 + fluxAccent * 0.24));
+        const highRaw = Math.max(
+          0,
+          Math.min(
+            1,
+            biteNorm * 0.55 + Math.min(1, pshhLin / Math.max(3.5, this.regPshhPeak * 0.8)) * 0.35 + snareAccent * 0.42,
+          ),
+        );
+        const energyRaw = Math.max(0, Math.min(1, this.neonMood * 0.42 + midRaw * 0.34 + bassRaw * 0.24));
+        const surgeRaw = Math.max(
+          0,
+          Math.min(1, this.neonMood * 0.88 + Math.max(0, rawHeavy - this.neonMood) * 0.38 + this.neonDrum * 0.2),
+        );
 
         this.neonBass += (bassRaw - this.neonBass) * (bassRaw > this.neonBass ? lerpRate(0.016) : lerpRate(0.1));
-        this.neonMid += (midRaw - this.neonMid) * (midRaw > this.neonMid ? lerpRate(0.024) : lerpRate(0.11));
+        this.neonMid += (midRaw - this.neonMid) * (midRaw > this.neonMid ? lerpRate(0.018) : lerpRate(0.1));
         this.neonHigh += (highRaw - this.neonHigh) * (highRaw > this.neonHigh ? lerpRate(0.014) : lerpRate(0.075));
         this.neonEnergy += (energyRaw - this.neonEnergy) * (energyRaw > this.neonEnergy ? lerpRate(0.022) : lerpRate(0.12));
-        this.neonSurge += (surgeRaw - this.neonSurge) * (surgeRaw > this.neonSurge ? lerpRate(0.09) : lerpRate(0.24));
+        this.neonSurge += (surgeRaw - this.neonSurge) * (surgeRaw > this.neonSurge ? lerpRate(0.08) : lerpRate(0.24));
       } else {
         // --- 1. Sustained multi-instrument power ("шквал" & Drive color: Blue -> Orange -> Red) ---
         // Calibrated to exact Web Audio Blackman-windowed FFT + time-domain RMS measurements across 8-bit tracks.

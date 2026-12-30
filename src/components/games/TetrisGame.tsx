@@ -1747,12 +1747,16 @@ export function TetrisGame({
           const slowShimmer = 0.5 + 0.5 * Math.sin(now * 0.0054);
 
           if (isRegular) {
-            // Continuous music-reactive wave + crisp spectral-flux/kick onset punch
-            const beatWave = Math.min(1, sample.bass * 0.54 + sample.energy * 0.28 + sample.mid * 0.18);
-            const baseGlow = 0.08 + neonHeatRef.current * 0.24 + beatWave * 0.38;
-            const regularDrumHit = Math.min(1, Math.pow(sample.drum, 1.05));
-            brightness = Math.min(1, baseGlow + regularDrumHit * (0.5 - baseGlow * 0.22));
-            surge = Math.min(1, Math.max(sample.surge * 0.85, beatWave * 0.62, regularDrumHit * 0.88));
+            // Same lively full-song feel as 8-bit, weighted for guitars (mid), bass chugs & drum/pick accents
+            const wallOfSound = Math.min(1, Math.max(0, neonHeatRef.current * 0.88 + sample.surge * 0.36));
+            const shimmerBoost = wallOfSound * (0.03 + slowShimmer * 0.14);
+            const sustainLevel = wallOfSound * 0.54 + shimmerBoost;
+            const fullWave = Math.min(1, sample.mid * 0.42 + sample.bass * 0.36 + sample.energy * 0.22);
+            const beatLevel = Math.pow(fullWave, 1.15) * 0.66;
+            const baseGlow = Math.max(sustainLevel, beatLevel);
+            const accentHit = Math.min(1, sample.drum);
+            brightness = Math.min(1, baseGlow + accentHit * (0.58 - baseGlow * 0.22));
+            surge = Math.min(1, Math.max(sample.surge, wallOfSound * (0.52 + slowShimmer * 0.2), accentHit * 0.94));
           } else {
             const wallOfSound = Math.min(1, Math.max(0, neonHeatRef.current * 0.92 + sample.surge * 0.42));
             const shimmerBoost = wallOfSound * (0.04 + slowShimmer * 0.16);
