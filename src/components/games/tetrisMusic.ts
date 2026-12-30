@@ -592,14 +592,29 @@ function midiToFreq(midi: number): number {
 
 export type NeonAudioProfile = 'chiptune' | 'regular';
 
+export interface StereoBandLevels {
+  bass: number; // 0..1 low end / kick body on this channel
+  mid: number; // 0..1 mids / vocals / guitars on this channel
+  high: number; // 0..1 highs / cymbals / hi-hats on this channel
+  energy: number; // 0..1 overall energy on this channel
+  drum: number; // 0..1 drum transient emphasis on this channel
+  guitar: number; // 0..1 distinct guitar / mid-frequency riff burst on this channel
+  sustain: number; // 0..1 steady held-note level on this channel
+}
+
 export interface AudioEnergySample {
   energy: number; // 0..1 crisp overall rhythmic brightness drive
   bass: number; // 0..1 punchy kick/bass hit pulse
   mid: number; // 0..1 midrange melody / guitar / synth / vocal body
   high: number; // 0..1 crisp hi-hats / cymbals / 8-bit high transients
   drum: number; // 0..1 sharp multi-band drum transient (kick + snare + hats)
+  guitar: number; // 0..1 second neon burst reacting to guitar / lead mid-range attacks (~400Hz–3.5kHz)
   surge: number; // 0..1 "шквал" intensity spike above moving baseline
   mood: number; // 0..1 responsive sustained intensity ("wall of sound")
+  sustain: number; // 0..1 steady sustained note / chord presence (low on silence or sharp hits)
+  stereoWidth: number; // 0..1 real measured L/R separation (0 = mono)
+  left: StereoBandLevels; // real left-channel reactive levels
+  right: StereoBandLevels; // real right-channel reactive levels
   active: boolean; // whether music is actively playing aloud
   profile: NeonAudioProfile; // auto-selected tuning: 8-bit chiptune vs regular mastered music
 }
@@ -608,6 +623,10 @@ export class TetrisChiptunePlayer {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private analyser: AnalyserNode | null = null;
+  private stereoTapGain: GainNode | null = null;
+  private channelSplitter: ChannelSplitterNode | null = null;
+  private analyserL: AnalyserNode | null = null;
+  private analyserR: AnalyserNode | null = null;
   private pshhFilter: BiquadFilterNode | null = null;
   private pshhAnalyser: AnalyserNode | null = null;
   private kickFilter: BiquadFilterNode | null = null;
@@ -615,7 +634,11 @@ export class TetrisChiptunePlayer {
   private pshhSilentGain: GainNode | null = null;
   private mediaSource: MediaElementAudioSourceNode | null = null;
   private floatFreqData: Float32Array<ArrayBuffer> | null = null;
+  private floatFreqDataL: Float32Array<ArrayBuffer> | null = null;
+  private floatFreqDataR: Float32Array<ArrayBuffer> | null = null;
   private timeData: Float32Array<ArrayBuffer> | null = null;
+  private timeDataL: Float32Array<ArrayBuffer> | null = null;
+  private timeDataR: Float32Array<ArrayBuffer> | null = null;
   private pshhTimeData: Float32Array<ArrayBuffer> | null = null;
   private kickTimeData: Float32Array<ArrayBuffer> | null = null;
   private timerId: number | null = null;
@@ -648,8 +671,25 @@ export class TetrisChiptunePlayer {
   private neonMid = 0;
   private neonHigh = 0;
   private neonDrum = 0;
+  private neonGuitar = 0;
+  private neonGuitarCooldownSec = 0;
+  private neonGuitarFast = 0;
+  private neonGuitarAvg = 4.0;
+  private neonPrevGuitar = 0;
+  private regGuitarFluxAvg = 0.08;
   private neonSurge = 0;
   private neonMood = 0;
+  private neonSustain = 0;
+  private prevSustainEnergy = 0;
+  private neonStereoWidth = 0;
+  private neonPanRms = 0;
+  private neonPanBass = 0;
+  private neonPanMid = 0;
+  private neonPanHigh = 0;
+  private neonSustainL = 0;
+  private neonSustainR = 0;
+  private prevEnergyL = 0;
+  private prevEnergyR = 0;
   // Continuous AGC & guitar-aware multi-band spectral flux state for regular (non-8-bit) tracks
   private regRmsPeak = 40;
   private regRmsFloor = 8;
@@ -688,6 +728,11 @@ export class TetrisChiptunePlayer {
     this.regPrevKick = 0;
     this.regPshhAvg = 2.2;
     this.regPshhFast = 0;
+    this.regGuitarFluxAvg = 0.08;
+    this.neonGuitarFast = 0;
+    this.neonGuitarAvg = 4.0;
+    this.neonPrevGuitar = 0;
+    this.neonGuitarCooldownSec = 0;
     this.regHasPrevSpec = false;
     this.regPrevSpec?.fill(0);
     this.regFluxHist.fill(0);
@@ -754,11 +799,35 @@ export class TetrisChiptunePlayer {
         this.kickAnalyser.smoothingTimeConstant = 0.05;
         this.kickTimeData = new Float32Array(this.kickAnalyser.fftSize) as Float32Array<ArrayBuffer>;
 
-        // Zero-gain sink keeps both parallel branches actively pulled on Safari/iOS and Chromium
+        // True stereo L/R side-chain: stereoTapGain safely upmixes mono sources to identical L=R
+        // while preserving true discrete stereo panning & 5.1 downmixes before splitting.
+        this.stereoTapGain = this.ctx.createGain();
+        this.stereoTapGain.channelCount = 2;
+        this.stereoTapGain.channelCountMode = 'explicit';
+        this.stereoTapGain.channelInterpretation = 'speakers';
+        this.channelSplitter = this.ctx.createChannelSplitter(2);
+        this.analyserL = this.ctx.createAnalyser();
+        this.analyserL.fftSize = 512;
+        this.analyserL.smoothingTimeConstant = 0.16;
+        this.analyserR = this.ctx.createAnalyser();
+        this.analyserR.fftSize = 512;
+        this.analyserR.smoothingTimeConstant = 0.16;
+        this.floatFreqDataL = new Float32Array(this.analyserL.frequencyBinCount) as Float32Array<ArrayBuffer>;
+        this.floatFreqDataR = new Float32Array(this.analyserR.frequencyBinCount) as Float32Array<ArrayBuffer>;
+        this.timeDataL = new Float32Array(this.analyserL.fftSize) as Float32Array<ArrayBuffer>;
+        this.timeDataR = new Float32Array(this.analyserR.fftSize) as Float32Array<ArrayBuffer>;
+
+        // Zero-gain sink keeps all parallel branches actively pulled on Safari/iOS and Chromium
         this.pshhSilentGain = this.ctx.createGain();
         this.pshhSilentGain.gain.value = 0;
 
         this.masterGain.connect(this.analyser);
+        this.masterGain.connect(this.stereoTapGain);
+        this.stereoTapGain.connect(this.channelSplitter);
+        this.channelSplitter.connect(this.analyserL, 0);
+        this.channelSplitter.connect(this.analyserR, 1);
+        this.analyserL.connect(this.pshhSilentGain);
+        this.analyserR.connect(this.pshhSilentGain);
         this.masterGain.connect(this.pshhFilter);
         this.pshhFilter.connect(this.pshhAnalyser);
         this.pshhAnalyser.connect(this.pshhSilentGain);
@@ -784,6 +853,9 @@ export class TetrisChiptunePlayer {
     try {
       this.mediaSource = ctx.createMediaElementSource(audio);
       this.mediaSource.connect(this.analyser);
+      if (this.stereoTapGain) {
+        this.mediaSource.connect(this.stereoTapGain);
+      }
       if (this.pshhFilter) {
         this.mediaSource.connect(this.pshhFilter);
       }
@@ -914,7 +986,23 @@ export class TetrisChiptunePlayer {
       this.neonMid = 0;
       this.neonHigh = 0;
       this.neonDrum = 0;
+      this.neonGuitar = 0;
+      this.neonGuitarCooldownSec = 0;
+      this.neonGuitarFast = 0;
+      this.neonGuitarAvg = 4.0;
+      this.neonPrevGuitar = 0;
       this.neonMood = 0;
+      this.neonSustain = 0;
+      this.prevSustainEnergy = 0;
+      this.neonStereoWidth = 0;
+      this.neonPanRms = 0;
+      this.neonPanBass = 0;
+      this.neonPanMid = 0;
+      this.neonPanHigh = 0;
+      this.neonSustainL = 0;
+      this.neonSustainR = 0;
+      this.prevEnergyL = 0;
+      this.prevEnergyR = 0;
       this.resetRegularBaselines();
     }
 
@@ -1017,20 +1105,48 @@ export class TetrisChiptunePlayer {
       this.neonMid *= decayFast;
       this.neonHigh *= decayDrum;
       this.neonDrum *= decayDrum;
+      this.neonGuitar *= decayDrum;
       this.neonSurge *= decayFast;
       this.neonDriveFast *= decaySlow;
       this.neonMood *= decaySlow;
+      this.neonSustain *= decayFast;
+      this.neonSustainL *= decayFast;
+      this.neonSustainR *= decayFast;
+      this.neonStereoWidth *= decaySlow;
+      this.neonPanRms *= decayFast;
+      this.neonPanBass *= decayFast;
+      this.neonPanMid *= decayFast;
+      this.neonPanHigh *= decayFast;
+      this.prevSustainEnergy = this.neonEnergy;
+      this.prevEnergyL = this.neonEnergy;
+      this.prevEnergyR = this.neonEnergy;
       this.neonPrevBass = 0;
       this.neonPrevPshh = 0;
+      this.neonPrevGuitar = 0;
       this.neonDrumCooldownSec = 0;
+      this.neonGuitarCooldownSec = 0;
+      const idleSide: StereoBandLevels = {
+        bass: this.neonBass,
+        mid: this.neonMid,
+        high: this.neonHigh,
+        energy: this.neonEnergy,
+        drum: this.neonDrum,
+        guitar: this.neonGuitar,
+        sustain: this.neonSustain,
+      };
       return {
         energy: this.neonEnergy,
         bass: this.neonBass,
         mid: this.neonMid,
         high: this.neonHigh,
         drum: this.neonDrum,
+        guitar: this.neonGuitar,
         surge: this.neonSurge,
         mood: this.neonMood,
+        sustain: this.neonSustain,
+        stereoWidth: this.neonStereoWidth,
+        left: idleSide,
+        right: idleSide,
         active: false,
         profile: this.audioProfile,
       };
@@ -1118,6 +1234,105 @@ export class TetrisChiptunePlayer {
         pshhLin = (rawPshh / volNorm) * 100;
 
         gotAudio = rmsLin > 0.25;
+
+        // 5) Real stereo L/R balance per band (preserves exact mono when L == R)
+        if (
+          gotAudio &&
+          this.analyserL &&
+          this.analyserR &&
+          this.floatFreqDataL &&
+          this.floatFreqDataR &&
+          this.timeDataL &&
+          this.timeDataR
+        ) {
+          this.analyserL.getFloatTimeDomainData(this.timeDataL);
+          this.analyserR.getFloatTimeDomainData(this.timeDataR);
+          let sumSqL = 0;
+          let sumSqR = 0;
+          const stLen = Math.min(this.timeDataL.length, this.timeDataR.length);
+          for (let i = 0; i < stLen; i++) {
+            const vl = this.timeDataL[i];
+            const vr = this.timeDataR[i];
+            sumSqL += vl * vl;
+            sumSqR += vr * vr;
+          }
+          const rmsL = Math.sqrt(sumSqL / Math.max(1, stLen));
+          const rmsR = Math.sqrt(sumSqR / Math.max(1, stLen));
+
+          this.analyserL.getFloatFrequencyData(this.floatFreqDataL);
+          this.analyserR.getFloatFrequencyData(this.floatFreqDataR);
+          const sfLen = Math.min(this.floatFreqDataL.length, this.floatFreqDataR.length);
+
+          let bSqL = 0;
+          let bSqR = 0;
+          const sbEnd = Math.min(5, sfLen);
+          for (let i = 1; i < sbEnd; i++) {
+            const ml = toLin(this.floatFreqDataL[i]);
+            const mr = toLin(this.floatFreqDataR[i]);
+            bSqL += ml * ml;
+            bSqR += mr * mr;
+          }
+          const bL = sbEnd > 1 ? Math.sqrt(bSqL / (sbEnd - 1)) : 0;
+          const bR = sbEnd > 1 ? Math.sqrt(bSqR / (sbEnd - 1)) : 0;
+
+          let mSqL = 0;
+          let mSqR = 0;
+          const smStart = Math.min(5, sfLen);
+          const smEnd = Math.min(28, sfLen);
+          for (let i = smStart; i < smEnd; i++) {
+            const ml = toLin(this.floatFreqDataL[i]);
+            const mr = toLin(this.floatFreqDataR[i]);
+            mSqL += ml * ml;
+            mSqR += mr * mr;
+          }
+          const mL = smEnd > smStart ? Math.sqrt(mSqL / (smEnd - smStart)) : 0;
+          const mR = smEnd > smStart ? Math.sqrt(mSqR / (smEnd - smStart)) : 0;
+
+          let hSqL = 0;
+          let hSqR = 0;
+          const shStart = Math.min(28, sfLen);
+          const shEnd = Math.min(96, sfLen);
+          for (let i = shStart; i < shEnd; i++) {
+            const ml = toLin(this.floatFreqDataL[i]);
+            const mr = toLin(this.floatFreqDataR[i]);
+            hSqL += ml * ml;
+            hSqR += mr * mr;
+          }
+          const hL = shEnd > shStart ? Math.sqrt(hSqL / (shEnd - shStart)) : 0;
+          const hR = shEnd > shStart ? Math.sqrt(hSqR / (shEnd - shStart)) : 0;
+
+          const computePan = (lVal: number, rVal: number, eps: number) => {
+            const sum = lVal + rVal;
+            if (sum < eps) return 0;
+            const raw = (lVal - rVal) / sum; // +1 = hard Left, -1 = hard Right
+            const absRaw = Math.abs(raw);
+            if (absRaw < 0.04) return 0; // clean center dead-zone ignores tiny codec asymmetry
+            return Math.sign(raw) * Math.min(1, (absRaw - 0.04) / 0.62);
+          };
+
+          const rawPanRms = computePan(rmsL, rmsR, 1e-4);
+          const rawPanBass = computePan(bL, bR, 5e-5);
+          const rawPanMid = computePan(mL, mR, 2e-5);
+          const rawPanHigh = computePan(hL, hR, 1e-5);
+
+          const panRate = lerpRate(0.032);
+          this.neonPanRms += (rawPanRms - this.neonPanRms) * panRate;
+          this.neonPanBass += (rawPanBass - this.neonPanBass) * panRate;
+          this.neonPanMid += (rawPanMid - this.neonPanMid) * panRate;
+          this.neonPanHigh += (rawPanHigh - this.neonPanHigh) * lerpRate(0.022);
+
+          const rawWidth = Math.min(
+            1,
+            Math.max(
+              Math.abs(rawPanRms),
+              Math.abs(rawPanBass) * 0.9,
+              Math.abs(rawPanMid),
+              Math.abs(rawPanHigh) * 0.95,
+            ),
+          );
+          const wTau = rawWidth > this.neonStereoWidth ? 0.12 : 0.42;
+          this.neonStereoWidth += (rawWidth - this.neonStereoWidth) * lerpRate(wTau);
+        }
       } catch {
         gotAudio = false;
       }
@@ -1267,6 +1482,24 @@ export class TetrisChiptunePlayer {
           this.neonDrum += (accent * 0.4 - this.neonDrum) * lerpRate(0.09);
         }
 
+        // Dedicated second neon burst: electric guitar / lead riff attacks (~344Hz–5.6kHz, distinct from kick/hats)
+        const guitarLin = crunchLin * 0.58 + biteLin * 0.42;
+        const guitarFlux = crunchF * 0.56 + biteF * 0.44;
+        this.regGuitarFluxAvg += (guitarFlux - this.regGuitarFluxAvg) * lerpRate(guitarFlux < this.regGuitarFluxAvg ? 0.14 : 0.32);
+        this.neonGuitarFast += (guitarLin - this.neonGuitarFast) * lerpRate(guitarLin > this.neonGuitarFast ? 0.01 : 0.056);
+        this.neonGuitarAvg += (guitarLin - this.neonGuitarAvg) * lerpRate(guitarLin < this.neonGuitarAvg ? 0.12 : 0.28);
+        const gEnvJump = Math.max(0, (this.neonGuitarFast - this.neonGuitarAvg * 1.1) / Math.max(2.0, this.neonGuitarAvg * 0.44));
+        const gFluxJump = Math.max(0, (guitarFlux - this.regGuitarFluxAvg * 1.16) / Math.max(0.12, this.regGuitarFluxAvg * 0.82));
+        const kickSuppress = kickAccent > 0.65 && gFluxJump < 0.28 ? 0.42 : 1;
+        const guitarCand = Math.max(0, Math.min(1, Math.max(gFluxJump * 0.96, gEnvJump * 0.9) * kickSuppress));
+        this.neonGuitarCooldownSec = Math.max(0, this.neonGuitarCooldownSec - dt);
+        if (guitarCand > 0.26 && (this.neonGuitarCooldownSec <= 0 || guitarCand > this.neonGuitar + 0.24)) {
+          this.neonGuitar = Math.max(this.neonGuitar, guitarCand);
+          this.neonGuitarCooldownSec = 0.105;
+        } else {
+          this.neonGuitar *= Math.exp(-dt / 0.095);
+        }
+
         // Full-song perceptual Drive (Blue -> Orange -> Red): 42% power + 40% GUITAR (crunch+bite) + 18% chug
         const rmsLo = Math.sqrt(Math.max(14, this.regRmsPeak * 0.36));
         const rmsHi = Math.sqrt(Math.max(26, this.regRmsPeak * 0.85));
@@ -1374,6 +1607,22 @@ export class TetrisChiptunePlayer {
           this.neonDrum *= Math.exp(-dt / 0.095);
         }
 
+        // Dedicated second neon burst for 8-bit lead melody / guitar riff notes (~430–2410Hz, distinct from kick & "пшык")
+        this.neonGuitarFast += (midLin - this.neonGuitarFast) * lerpRate(midLin > this.neonGuitarFast ? 0.012 : 0.055);
+        this.neonGuitarAvg += (midLin - this.neonGuitarAvg) * lerpRate(midLin < this.neonGuitarAvg ? 0.12 : 0.28);
+        const gJump = Math.max(0, (this.neonGuitarFast - this.neonGuitarAvg * 1.1) / Math.max(1.2, this.neonGuitarAvg * 0.44));
+        const gFlux = Math.max(0, (midLin - this.neonPrevGuitar) / Math.max(1.4, this.neonPrevGuitar * 0.4));
+        this.neonPrevGuitar = midLin;
+        const gDrumSuppress = drumCandidate > 0.7 && gFlux < 0.22 ? 0.45 : 1;
+        const guitarCand = Math.max(0, Math.min(1, Math.max(gJump * 0.94, gFlux * 0.88) * gDrumSuppress));
+        this.neonGuitarCooldownSec = Math.max(0, this.neonGuitarCooldownSec - dt);
+        if (guitarCand > 0.28 && (this.neonGuitarCooldownSec <= 0 || guitarCand > this.neonGuitar + 0.24)) {
+          this.neonGuitar = Math.max(this.neonGuitar, guitarCand);
+          this.neonGuitarCooldownSec = 0.1;
+        } else {
+          this.neonGuitar *= Math.exp(-dt / 0.095);
+        }
+
         // --- 3. Bass, mid, high & sustained surge (holds bright for the ENTIRE duration of a heavy section!) ---
         const bassRaw = Math.max(0, Math.min(1, (bassLin - 6) / 26 + kickJump * 0.55));
         const midRaw = Math.max(0, Math.min(1, (midLin - 2.0) / 7.2));
@@ -1402,10 +1651,52 @@ export class TetrisChiptunePlayer {
       this.neonMid += (targetMid - this.neonMid) * lerpRate(0.04);
       this.neonHigh += (targetHigh - this.neonHigh) * lerpRate(0.025);
       this.neonDrum += (targetDrum - this.neonDrum) * lerpRate(0.025);
+      this.neonGuitar += (Math.min(1, offBeat * 0.9) - this.neonGuitar) * lerpRate(0.03);
       this.neonEnergy += (targetEnergy - this.neonEnergy) * lerpRate(0.07);
       this.neonSurge += (targetSurge - this.neonSurge) * lerpRate(0.18);
       this.neonMood += (0.14 - this.neonMood) * lerpRate(0.6);
+      this.neonStereoWidth += (0 - this.neonStereoWidth) * lerpRate(0.3);
+      this.neonPanRms += (0 - this.neonPanRms) * lerpRate(0.15);
+      this.neonPanBass += (0 - this.neonPanBass) * lerpRate(0.15);
+      this.neonPanMid += (0 - this.neonPanMid) * lerpRate(0.15);
+      this.neonPanHigh += (0 - this.neonPanHigh) * lerpRate(0.15);
     }
+
+    // Derive true L/R band levels by tilting calibrated mono bands with real measured panning.
+    // On mono audio (pan = 0), both sides match identically; on stereo mixes each driver follows its real side.
+    const stereoSplit = (val: number, pan: number): [number, number] => {
+      if (Math.abs(pan) < 0.005) return [val, val];
+      const lGain = pan >= 0 ? 1 + pan * 0.28 : Math.max(0.08, 1 + pan * 0.92);
+      const rGain = pan <= 0 ? 1 - pan * 0.28 : Math.max(0.08, 1 - pan * 0.92);
+      return [Math.min(1, val * lGain), Math.min(1, val * rGain)];
+    };
+
+    const [bassL, bassR] = stereoSplit(this.neonBass, this.neonPanBass);
+    const [midL, midR] = stereoSplit(this.neonMid, this.neonPanMid);
+    const [highL, highR] = stereoSplit(this.neonHigh, this.neonPanHigh);
+    const [energyL, energyR] = stereoSplit(this.neonEnergy, this.neonPanRms);
+    const drumPan = this.neonPanBass * 0.45 + this.neonPanHigh * 0.4 + this.neonPanMid * 0.15;
+    const [drumL, drumR] = stereoSplit(this.neonDrum, drumPan);
+    const [guitarL, guitarR] = stereoSplit(this.neonGuitar, this.neonPanMid);
+
+    // Measure true sustained held notes (active steady energy without sharp drum/transient spikes)
+    const calcSustain = (curE: number, prevE: number, curDrum: number, curSus: number) => {
+      const slope = Math.abs(curE - prevE) / Math.max(0.008, dt);
+      const steadyMask = Math.max(0, 1 - slope * 0.48) * Math.max(0, 1 - curDrum * 0.85);
+      const rawSus =
+        curE > 0.18
+          ? Math.min(1, ((curE - 0.16) / 0.5) * (0.42 + 0.58 * steadyMask))
+          : 0;
+      const tau = rawSus > curSus ? 0.22 : 0.16;
+      return Math.max(0, Math.min(1, curSus + (rawSus - curSus) * lerpRate(tau)));
+    };
+
+    this.neonSustain = calcSustain(this.neonEnergy, this.prevSustainEnergy, this.neonDrum, this.neonSustain);
+    this.prevSustainEnergy = this.neonEnergy;
+    this.neonSustainL = calcSustain(energyL, this.prevEnergyL, drumL, this.neonSustainL);
+    this.prevEnergyL = energyL;
+    this.neonSustainR = calcSustain(energyR, this.prevEnergyR, drumR, this.neonSustainR);
+    this.prevEnergyR = energyR;
 
     return {
       energy: this.neonEnergy,
@@ -1413,8 +1704,29 @@ export class TetrisChiptunePlayer {
       mid: this.neonMid,
       high: this.neonHigh,
       drum: this.neonDrum,
+      guitar: this.neonGuitar,
       surge: this.neonSurge,
       mood: this.neonMood,
+      sustain: this.neonSustain,
+      stereoWidth: this.neonStereoWidth,
+      left: {
+        bass: bassL,
+        mid: midL,
+        high: highL,
+        energy: energyL,
+        drum: drumL,
+        guitar: guitarL,
+        sustain: this.neonSustainL,
+      },
+      right: {
+        bass: bassR,
+        mid: midR,
+        high: highR,
+        energy: energyR,
+        drum: drumR,
+        guitar: guitarR,
+        sustain: this.neonSustainR,
+      },
       active: true,
       profile: this.audioProfile,
     };
@@ -1470,6 +1782,38 @@ export class TetrisChiptunePlayer {
       }
       this.kickFilter = null;
     }
+    if (this.analyserL) {
+      try {
+        this.analyserL.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
+      this.analyserL = null;
+    }
+    if (this.analyserR) {
+      try {
+        this.analyserR.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
+      this.analyserR = null;
+    }
+    if (this.channelSplitter) {
+      try {
+        this.channelSplitter.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
+      this.channelSplitter = null;
+    }
+    if (this.stereoTapGain) {
+      try {
+        this.stereoTapGain.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
+      this.stereoTapGain = null;
+    }
     if (this.pshhSilentGain) {
       try {
         this.pshhSilentGain.disconnect();
@@ -1479,7 +1823,11 @@ export class TetrisChiptunePlayer {
       this.pshhSilentGain = null;
     }
     this.floatFreqData = null;
+    this.floatFreqDataL = null;
+    this.floatFreqDataR = null;
     this.timeData = null;
+    this.timeDataL = null;
+    this.timeDataR = null;
     this.pshhTimeData = null;
     this.kickTimeData = null;
     this.regPrevSpec = null;

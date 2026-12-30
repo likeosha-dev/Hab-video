@@ -106,6 +106,8 @@ function saveGarlandEnabled(enabled: boolean): void {
 type NeonMode = 'theme' | 'custom' | 'dynamic' | 'rgb';
 
 const DEFAULT_NEON_INTENSITY = 45;
+const DEFAULT_GUITAR_NEON_COLOR = '#facc15';
+const DEFAULT_GUITAR_NEON_INTENSITY = 75;
 
 const NEON_SWATCHES = [
   { hex: '#38bdf8', label: 'Голубой' },
@@ -117,15 +119,27 @@ const NEON_SWATCHES = [
   { hex: '#ef4444', label: 'Красный' },
 ] as const;
 
+const GUITAR_NEON_SWATCHES = [
+  { hex: '#facc15', label: 'Жёлтый' },
+  { hex: '#f97316', label: 'Оранжевый' },
+  { hex: '#ef4444', label: 'Красный' },
+  { hex: '#ec4899', label: 'Розовый' },
+  { hex: '#a855f7', label: 'Фиолетовый' },
+  { hex: '#22d3ee', label: 'Бирюзовый' },
+  { hex: '#4ade80', label: 'Салатовый' },
+] as const;
+
 interface NeonPrefs {
   enabled: boolean;
   mode: NeonMode;
   color: string;
   intensity: number; // 0..100
+  guitarColor: string;
+  guitarIntensity: number; // 0..100
 }
 
-function clampIntensity(v: unknown): number {
-  if (typeof v !== 'number' || !Number.isFinite(v)) return DEFAULT_NEON_INTENSITY;
+function clampIntensity(v: unknown, fallback = DEFAULT_NEON_INTENSITY): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return fallback;
   return Math.max(0, Math.min(100, Math.round(v)));
 }
 
@@ -134,9 +148,15 @@ function isHexColor(v: unknown): v is string {
 }
 
 function loadNeonPrefs(): NeonPrefs {
-  if (typeof window === 'undefined') {
-    return { enabled: true, mode: 'theme', color: '#38bdf8', intensity: DEFAULT_NEON_INTENSITY };
-  }
+  const defaults: NeonPrefs = {
+    enabled: true,
+    mode: 'theme',
+    color: '#38bdf8',
+    intensity: DEFAULT_NEON_INTENSITY,
+    guitarColor: DEFAULT_GUITAR_NEON_COLOR,
+    guitarIntensity: DEFAULT_GUITAR_NEON_INTENSITY,
+  };
+  if (typeof window === 'undefined') return defaults;
   try {
     const raw = window.localStorage.getItem(NEON_STORAGE_KEY);
     if (raw) {
@@ -151,13 +171,15 @@ function loadNeonPrefs(): NeonPrefs {
               ? 'rgb'
               : 'theme';
       const color = isHexColor(parsed.color) ? parsed.color : '#38bdf8';
-      const intensity = clampIntensity(parsed.intensity);
-      return { enabled, mode, color, intensity };
+      const intensity = clampIntensity(parsed.intensity, DEFAULT_NEON_INTENSITY);
+      const guitarColor = isHexColor(parsed.guitarColor) ? parsed.guitarColor : DEFAULT_GUITAR_NEON_COLOR;
+      const guitarIntensity = clampIntensity(parsed.guitarIntensity, DEFAULT_GUITAR_NEON_INTENSITY);
+      return { enabled, mode, color, intensity, guitarColor, guitarIntensity };
     }
   } catch {
     // Ignore storage errors
   }
-  return { enabled: true, mode: 'theme', color: '#38bdf8', intensity: DEFAULT_NEON_INTENSITY };
+  return defaults;
 }
 
 function hueToNeonRgb(hueDeg: number): { r: number; g: number; b: number } {
@@ -416,6 +438,10 @@ export function TetrisGame({
   const rightNeonHaloRef = useRef<HTMLDivElement | null>(null);
   const leftBoardGlowRef = useRef<HTMLDivElement | null>(null);
   const rightBoardGlowRef = useRef<HTMLDivElement | null>(null);
+  const leftGuitarFlareRef = useRef<HTMLDivElement | null>(null);
+  const rightGuitarFlareRef = useRef<HTMLDivElement | null>(null);
+  const leftGuitarCoreRef = useRef<HTMLDivElement | null>(null);
+  const rightGuitarCoreRef = useRef<HTMLDivElement | null>(null);
   const boardFrameRef = useRef<HTMLDivElement | null>(null);
   const garlandRef = useRef<NewYearGarlandHandle | null>(null);
   const speakersRef = useRef<TetrisSpeakersHandle | null>(null);
@@ -452,6 +478,10 @@ export function TetrisGame({
   neonEnabledRef.current = neonPrefs.enabled;
   const neonIntensityRef = useRef(neonPrefs.intensity);
   neonIntensityRef.current = neonPrefs.intensity;
+  const guitarNeonRgbRef = useRef(hexToRgb(neonPrefs.guitarColor));
+  guitarNeonRgbRef.current = hexToRgb(neonPrefs.guitarColor);
+  const guitarIntensityRef = useRef(neonPrefs.guitarIntensity);
+  guitarIntensityRef.current = neonPrefs.guitarIntensity;
   const neonHeatRef = useRef(0);
   const neonRgbHueRef = useRef(200);
 
@@ -1087,7 +1117,12 @@ export function TetrisGame({
         enabled: patch.enabled ?? prev.enabled,
         mode: patch.mode ?? prev.mode,
         color: patch.color && isHexColor(patch.color) ? patch.color : prev.color,
-        intensity: patch.intensity !== undefined ? clampIntensity(patch.intensity) : prev.intensity,
+        intensity: patch.intensity !== undefined ? clampIntensity(patch.intensity, DEFAULT_NEON_INTENSITY) : prev.intensity,
+        guitarColor: patch.guitarColor && isHexColor(patch.guitarColor) ? patch.guitarColor : prev.guitarColor,
+        guitarIntensity:
+          patch.guitarIntensity !== undefined
+            ? clampIntensity(patch.guitarIntensity, DEFAULT_GUITAR_NEON_INTENSITY)
+            : prev.guitarIntensity,
       };
       saveNeonPrefs(next);
       return next;
@@ -1118,6 +1153,19 @@ export function TetrisGame({
 
   const handleNeonIntensityChange = (val: number) => {
     updateNeonPrefs({ enabled: val > 0, intensity: val });
+  };
+
+  const handlePickGuitarColor = (hex: string) => {
+    if (!isHexColor(hex)) return;
+    updateNeonPrefs({
+      enabled: true,
+      guitarColor: hex,
+      guitarIntensity: neonPrefs.guitarIntensity === 0 ? DEFAULT_GUITAR_NEON_INTENSITY : neonPrefs.guitarIntensity,
+    });
+  };
+
+  const handleGuitarIntensityChange = (val: number) => {
+    updateNeonPrefs({ guitarIntensity: val });
   };
 
   const handleToggleGarland = () => {
@@ -1284,11 +1332,27 @@ export function TetrisGame({
       hueBucket: -1,
       hidden: false,
       lastColorUpdateTs: 0,
-      coreOp: -1,
-      coreScale: -1,
-      haloOp: -1,
-      haloScale: -1,
-      edgeOp: -1,
+      coreOpL: -1,
+      coreOpR: -1,
+      coreScaleL: -1,
+      coreScaleR: -1,
+      haloOpL: -1,
+      haloOpR: -1,
+      haloScaleL: -1,
+      haloScaleR: -1,
+      edgeOpL: -1,
+      edgeOpR: -1,
+      smoothBrightL: 0.18,
+      smoothBrightR: 0.18,
+      smoothSurgeL: 0,
+      smoothSurgeR: 0,
+      guitarColorKey: '',
+      guitarOpL: -1,
+      guitarOpR: -1,
+      guitarScaleL: -1,
+      guitarScaleR: -1,
+      guitarValL: 0,
+      guitarValR: 0,
     };
 
     const tick = (now: number) => {
@@ -1590,21 +1654,38 @@ export function TetrisGame({
       const rHalo = rightNeonHaloRef.current;
       const lEdge = leftBoardGlowRef.current;
       const rEdge = rightBoardGlowRef.current;
+      const lGuitarFlare = leftGuitarFlareRef.current;
+      const rGuitarFlare = rightGuitarFlareRef.current;
+      const lGuitarCore = leftGuitarCoreRef.current;
+      const rGuitarCore = rightGuitarCoreRef.current;
 
       if (!neonEnabledRef.current || s <= 0.01) {
         if (!neonCache.hidden) {
           neonCache.hidden = true;
-          neonCache.coreOp = -1;
-          neonCache.coreScale = -1;
-          neonCache.haloOp = -1;
-          neonCache.haloScale = -1;
-          neonCache.edgeOp = -1;
+          neonCache.coreOpL = -1;
+          neonCache.coreOpR = -1;
+          neonCache.coreScaleL = -1;
+          neonCache.coreScaleR = -1;
+          neonCache.haloOpL = -1;
+          neonCache.haloOpR = -1;
+          neonCache.haloScaleL = -1;
+          neonCache.haloScaleR = -1;
+          neonCache.edgeOpL = -1;
+          neonCache.edgeOpR = -1;
+          neonCache.guitarOpL = -1;
+          neonCache.guitarOpR = -1;
+          neonCache.guitarScaleL = -1;
+          neonCache.guitarScaleR = -1;
           if (lBar) lBar.style.opacity = '0';
           if (rBar) rBar.style.opacity = '0';
           if (lHalo) lHalo.style.opacity = '0';
           if (rHalo) rHalo.style.opacity = '0';
           if (lEdge) lEdge.style.opacity = '0';
           if (rEdge) rEdge.style.opacity = '0';
+          if (lGuitarFlare) lGuitarFlare.style.opacity = '0';
+          if (rGuitarFlare) rGuitarFlare.style.opacity = '0';
+          if (lGuitarCore) lGuitarCore.style.opacity = '0';
+          if (rGuitarCore) rGuitarCore.style.opacity = '0';
         }
       } else {
         neonCache.hidden = false;
@@ -1732,79 +1813,188 @@ export function TetrisGame({
           }
         }
 
-        // Tri-layer brightness for all neon modes:
-        // 1) Bright sustained glow + soft slow shimmer during a heavy "шквал" (wall of sound)
+        // Tri-layer brightness per stereo side (identical in mono, independent in real stereo):
+        // 1) Steady, even sustained glow during held notes / heavy sections (NO wavy shimmer!)
         // 2) Rhythmic beat/bass pulse
-        // 3) Crisp drum transient flash (kick + snare + crash) layered on top with headroom so drums ALWAYS pop
+        // 3) Crisp drum transient flash layered on top with headroom so drums ALWAYS pop
         const idleBreath = 0.18 + 0.08 * Math.sin(now * 0.0022);
-        let brightness = idleBreath;
-        let surge = 0;
-        if (sample?.active) {
-          const isRegular = sample.profile === 'regular';
-          const beatPunch = Math.min(1, sample.bass * 0.62 + sample.energy * 0.38);
-          const drumHit = Math.min(1, Math.pow(sample.drum, isRegular ? 1.12 : 1.02));
-          // Gentle slow shimmer wave (~0.85 Hz) that comes alive during sustained heavy sections
-          const slowShimmer = 0.5 + 0.5 * Math.sin(now * 0.0054);
+        const strengthScale = 0.28 + 0.72 * s;
+        const haloScaleAmt = 0.18 + 0.82 * s;
+        const edgeScaleAmt = 0.2 + 0.8 * s;
 
+        const computeSideNeon = (
+          side: { bass: number; mid: number; high: number; energy: number; drum: number; sustain: number } | undefined,
+          prevBright: number,
+          prevSurge: number,
+        ): [number, number] => {
+          if (!sample?.active) {
+            const k = 1 - Math.exp(-dtSec / 0.22);
+            return [prevBright + (idleBreath - prevBright) * k, prevSurge * Math.exp(-dtSec / 0.2)];
+          }
+          const isRegular = sample.profile === 'regular';
+          const sBass = side?.bass ?? sample.bass;
+          const sMid = side?.mid ?? sample.mid;
+          const sEnergy = side?.energy ?? sample.energy;
+          const sDrum = side?.drum ?? sample.drum;
+          const sSustain = side?.sustain ?? sample.sustain;
+
+          const beatPunch = Math.min(1, sBass * 0.62 + sEnergy * 0.38);
+          const drumHit = Math.min(1, Math.pow(sDrum, isRegular ? 1.12 : 1.02));
+
+          let targetBright: number;
+          let targetSurge: number;
           if (isRegular) {
-            // Same lively full-song feel as 8-bit, weighted for guitars (mid), bass chugs & drum/pick accents
-            const wallOfSound = Math.min(1, Math.max(0, neonHeatRef.current * 0.88 + sample.surge * 0.36));
-            const shimmerBoost = wallOfSound * (0.03 + slowShimmer * 0.14);
-            const sustainLevel = wallOfSound * 0.54 + shimmerBoost;
-            const fullWave = Math.min(1, sample.mid * 0.42 + sample.bass * 0.36 + sample.energy * 0.22);
-            const beatLevel = Math.pow(fullWave, 1.15) * 0.66;
+            const wallOfSound = Math.min(1, Math.max(0, neonHeatRef.current * 0.88 + sample.surge * 0.34));
+            const sustainLevel = Math.max(wallOfSound * 0.6, sSustain * 0.56);
+            const fullWave = Math.min(1, sMid * 0.42 + sBass * 0.36 + sEnergy * 0.22);
+            const beatLevel = Math.pow(fullWave, 1.15) * 0.64;
             const baseGlow = Math.max(sustainLevel, beatLevel);
-            const accentHit = Math.min(1, sample.drum);
-            brightness = Math.min(1, baseGlow + accentHit * (0.58 - baseGlow * 0.22));
-            surge = Math.min(1, Math.max(sample.surge, wallOfSound * (0.52 + slowShimmer * 0.2), accentHit * 0.94));
+            targetBright = Math.min(1, baseGlow + drumHit * (0.58 - baseGlow * 0.22));
+            targetSurge = Math.min(1, Math.max(sample.surge * 0.9, wallOfSound * 0.58, sSustain * 0.46, drumHit * 0.94));
           } else {
-            const wallOfSound = Math.min(1, Math.max(0, neonHeatRef.current * 0.92 + sample.surge * 0.42));
-            const shimmerBoost = wallOfSound * (0.04 + slowShimmer * 0.16);
-            // Leave clear headroom above sustained glow so every 8-bit "пшык" drum burst pops unmistakably
-            const sustainLevel = wallOfSound * 0.62 + shimmerBoost;
-            const beatLevel = Math.pow(beatPunch, 1.2) * 0.66;
+            const wallOfSound = Math.min(1, Math.max(0, neonHeatRef.current * 0.92 + sample.surge * 0.4));
+            // Steady even sustained glow so held notes don't flicker or pulse in waves
+            const sustainLevel = Math.max(wallOfSound * 0.66, sSustain * 0.6);
+            const beatLevel = Math.pow(beatPunch, 1.2) * 0.64;
             const baseGlow = Math.max(sustainLevel, beatLevel);
-            brightness = Math.min(1, baseGlow + drumHit * (0.6 - baseGlow * 0.2));
-            surge = Math.min(1, Math.max(sample.surge, wallOfSound * (0.58 + slowShimmer * 0.24), drumHit * 0.96));
+            targetBright = Math.min(1, baseGlow + drumHit * (0.6 - baseGlow * 0.2));
+            targetSurge = Math.min(1, Math.max(sample.surge * 0.92, wallOfSound * 0.62, sSustain * 0.5, drumHit * 0.96));
+          }
+
+          // When a note sustains without a sharp drum hit, smooth the light noticeably for an even steady glow;
+          // sharp drum hits still punch upward instantly!
+          const steadyFactor = Math.max(0, Math.min(1, sSustain * (1 - drumHit * 0.9)));
+          const brightTau =
+            drumHit > 0.36 && targetBright > prevBright
+              ? 0.018
+              : targetBright > prevBright
+                ? 0.055 + steadyFactor * 0.14
+                : 0.14 + steadyFactor * 0.26;
+          const surgeTau =
+            drumHit > 0.36 && targetSurge > prevSurge
+              ? 0.025
+              : 0.16 + steadyFactor * 0.22;
+
+          const nextBright = prevBright + (targetBright - prevBright) * (1 - Math.exp(-dtSec / brightTau));
+          const nextSurge = prevSurge + (targetSurge - prevSurge) * (1 - Math.exp(-dtSec / surgeTau));
+          return [nextBright, nextSurge];
+        };
+
+        const [brightL, surgeL] = computeSideNeon(sample?.left, neonCache.smoothBrightL, neonCache.smoothSurgeL);
+        const [brightR, surgeR] = computeSideNeon(sample?.right, neonCache.smoothBrightR, neonCache.smoothSurgeR);
+        neonCache.smoothBrightL = brightL;
+        neonCache.smoothBrightR = brightR;
+        neonCache.smoothSurgeL = surgeL;
+        neonCache.smoothSurgeR = surgeR;
+
+        const coreOpL = Math.min(1, (0.16 + brightL * 0.92) * strengthScale);
+        const coreScaleL = 0.72 + brightL * 0.7 + surgeL * 0.34;
+        const haloOpL = Math.min(0.96, (0.05 + brightL * 0.86 + surgeL * 0.22) * haloScaleAmt);
+        const haloScaleL = 0.24 + brightL * 0.72 + surgeL * 0.36;
+        const edgeOpL = Math.min(0.92, (0.08 + brightL * 0.82) * edgeScaleAmt);
+
+        const coreOpR = Math.min(1, (0.16 + brightR * 0.92) * strengthScale);
+        const coreScaleR = 0.72 + brightR * 0.7 + surgeR * 0.34;
+        const haloOpR = Math.min(0.96, (0.05 + brightR * 0.86 + surgeR * 0.22) * haloScaleAmt);
+        const haloScaleR = 0.24 + brightR * 0.72 + surgeR * 0.36;
+        const edgeOpR = Math.min(0.92, (0.08 + brightR * 0.82) * edgeScaleAmt);
+
+        if (Math.abs(coreOpL - neonCache.coreOpL) > 0.008) {
+          neonCache.coreOpL = coreOpL;
+          if (lBar) lBar.style.opacity = coreOpL.toFixed(3);
+        }
+        if (Math.abs(coreOpR - neonCache.coreOpR) > 0.008) {
+          neonCache.coreOpR = coreOpR;
+          if (rBar) rBar.style.opacity = coreOpR.toFixed(3);
+        }
+        if (Math.abs(coreScaleL - neonCache.coreScaleL) > 0.015) {
+          neonCache.coreScaleL = coreScaleL;
+          if (lBar) lBar.style.transform = `scaleX(${coreScaleL.toFixed(3)})`;
+        }
+        if (Math.abs(coreScaleR - neonCache.coreScaleR) > 0.015) {
+          neonCache.coreScaleR = coreScaleR;
+          if (rBar) rBar.style.transform = `scaleX(${coreScaleR.toFixed(3)})`;
+        }
+        if (Math.abs(haloOpL - neonCache.haloOpL) > 0.008) {
+          neonCache.haloOpL = haloOpL;
+          if (lHalo) lHalo.style.opacity = haloOpL.toFixed(3);
+        }
+        if (Math.abs(haloOpR - neonCache.haloOpR) > 0.008) {
+          neonCache.haloOpR = haloOpR;
+          if (rHalo) rHalo.style.opacity = haloOpR.toFixed(3);
+        }
+        if (Math.abs(haloScaleL - neonCache.haloScaleL) > 0.015) {
+          neonCache.haloScaleL = haloScaleL;
+          if (lHalo) lHalo.style.transform = `scaleX(${haloScaleL.toFixed(3)})`;
+        }
+        if (Math.abs(haloScaleR - neonCache.haloScaleR) > 0.015) {
+          neonCache.haloScaleR = haloScaleR;
+          if (rHalo) rHalo.style.transform = `scaleX(${haloScaleR.toFixed(3)})`;
+        }
+        if (Math.abs(edgeOpL - neonCache.edgeOpL) > 0.008) {
+          neonCache.edgeOpL = edgeOpL;
+          if (lEdge) lEdge.style.opacity = edgeOpL.toFixed(3);
+        }
+        if (Math.abs(edgeOpR - neonCache.edgeOpR) > 0.008) {
+          neonCache.edgeOpR = edgeOpR;
+          if (rEdge) rEdge.style.opacity = edgeOpR.toFixed(3);
+        }
+
+        // Independent second neon burst: guitar / mid-frequency riff attacks with custom color & strength
+        const gs = guitarIntensityRef.current / 100;
+        const gRgb = guitarNeonRgbRef.current;
+        const gKey = `${gRgb.r},${gRgb.g},${gRgb.b}`;
+        if (neonCache.guitarColorKey !== gKey) {
+          neonCache.guitarColorKey = gKey;
+          const gCoreGrad = `linear-gradient(to bottom, rgba(${gRgb.r},${gRgb.g},${gRgb.b},0) 0%, rgba(${gRgb.r},${gRgb.g},${gRgb.b},1) 30%, rgba(${gRgb.r},${gRgb.g},${gRgb.b},1) 70%, rgba(${gRgb.r},${gRgb.g},${gRgb.b},0) 100%)`;
+          if (lGuitarCore) lGuitarCore.style.background = gCoreGrad;
+          if (rGuitarCore) rGuitarCore.style.background = gCoreGrad;
+          if (lGuitarFlare) {
+            lGuitarFlare.style.background = `radial-gradient(ellipse at 0% 50%, rgba(${gRgb.r},${gRgb.g},${gRgb.b},0.88) 0%, rgba(${gRgb.r},${gRgb.g},${gRgb.b},0.34) 44%, rgba(${gRgb.r},${gRgb.g},${gRgb.b},0) 78%)`;
+          }
+          if (rGuitarFlare) {
+            rGuitarFlare.style.background = `radial-gradient(ellipse at 100% 50%, rgba(${gRgb.r},${gRgb.g},${gRgb.b},0.88) 0%, rgba(${gRgb.r},${gRgb.g},${gRgb.b},0.34) 44%, rgba(${gRgb.r},${gRgb.g},${gRgb.b},0) 78%)`;
           }
         }
 
-        const strengthScale = 0.28 + 0.72 * s;
-        const coreOp = Math.min(1, (0.16 + brightness * 0.92) * strengthScale);
-        const coreScale = 0.72 + brightness * 0.7 + surge * 0.34;
-        const haloOp = Math.min(0.96, (0.05 + brightness * 0.86 + surge * 0.22) * (0.18 + 0.82 * s));
-        const haloScale = 0.24 + brightness * 0.72 + surge * 0.36;
-        const edgeOp = Math.min(0.92, (0.08 + brightness * 0.82) * (0.2 + 0.8 * s));
+        if (gs <= 0.01 || !sample?.active) {
+          neonCache.guitarValL *= Math.exp(-dtSec / 0.1);
+          neonCache.guitarValR *= Math.exp(-dtSec / 0.1);
+        } else {
+          const targetGL = sample.left?.guitar ?? sample.guitar;
+          const targetGR = sample.right?.guitar ?? sample.guitar;
+          const gTauL = targetGL > neonCache.guitarValL ? 0.014 : 0.095;
+          const gTauR = targetGR > neonCache.guitarValR ? 0.014 : 0.095;
+          neonCache.guitarValL += (targetGL - neonCache.guitarValL) * (1 - Math.exp(-dtSec / gTauL));
+          neonCache.guitarValR += (targetGR - neonCache.guitarValR) * (1 - Math.exp(-dtSec / gTauR));
+        }
 
-        if (Math.abs(coreOp - neonCache.coreOp) > 0.008) {
-          neonCache.coreOp = coreOp;
-          const v = coreOp.toFixed(3);
-          if (lBar) lBar.style.opacity = v;
-          if (rBar) rBar.style.opacity = v;
+        const gOpL = gs <= 0.01 ? 0 : Math.min(1, Math.pow(neonCache.guitarValL, 1.05) * (0.28 + 0.92 * gs));
+        const gOpR = gs <= 0.01 ? 0 : Math.min(1, Math.pow(neonCache.guitarValR, 1.05) * (0.28 + 0.92 * gs));
+        const gScaleL = 0.22 + neonCache.guitarValL * (0.72 + 0.56 * gs);
+        const gScaleR = 0.22 + neonCache.guitarValR * (0.72 + 0.56 * gs);
+
+        if (Math.abs(gOpL - neonCache.guitarOpL) > 0.008) {
+          neonCache.guitarOpL = gOpL;
+          const v = gOpL.toFixed(3);
+          if (lGuitarFlare) lGuitarFlare.style.opacity = v;
+          if (lGuitarCore) lGuitarCore.style.opacity = Math.min(1, gOpL * 1.15).toFixed(3);
         }
-        if (Math.abs(coreScale - neonCache.coreScale) > 0.015) {
-          neonCache.coreScale = coreScale;
-          const v = `scaleX(${coreScale.toFixed(3)})`;
-          if (lBar) lBar.style.transform = v;
-          if (rBar) rBar.style.transform = v;
+        if (Math.abs(gOpR - neonCache.guitarOpR) > 0.008) {
+          neonCache.guitarOpR = gOpR;
+          const v = gOpR.toFixed(3);
+          if (rGuitarFlare) rGuitarFlare.style.opacity = v;
+          if (rGuitarCore) rGuitarCore.style.opacity = Math.min(1, gOpR * 1.15).toFixed(3);
         }
-        if (Math.abs(haloOp - neonCache.haloOp) > 0.008) {
-          neonCache.haloOp = haloOp;
-          const v = haloOp.toFixed(3);
-          if (lHalo) lHalo.style.opacity = v;
-          if (rHalo) rHalo.style.opacity = v;
+        if (Math.abs(gScaleL - neonCache.guitarScaleL) > 0.015) {
+          neonCache.guitarScaleL = gScaleL;
+          if (lGuitarFlare) lGuitarFlare.style.transform = `scaleX(${gScaleL.toFixed(3)})`;
+          if (lGuitarCore) lGuitarCore.style.transform = `scaleX(${(0.8 + neonCache.guitarValL * 1.1).toFixed(3)})`;
         }
-        if (Math.abs(haloScale - neonCache.haloScale) > 0.015) {
-          neonCache.haloScale = haloScale;
-          const v = `scaleX(${haloScale.toFixed(3)})`;
-          if (lHalo) lHalo.style.transform = v;
-          if (rHalo) rHalo.style.transform = v;
-        }
-        if (Math.abs(edgeOp - neonCache.edgeOp) > 0.008) {
-          neonCache.edgeOp = edgeOp;
-          const v = edgeOp.toFixed(3);
-          if (lEdge) lEdge.style.opacity = v;
-          if (rEdge) rEdge.style.opacity = v;
+        if (Math.abs(gScaleR - neonCache.guitarScaleR) > 0.015) {
+          neonCache.guitarScaleR = gScaleR;
+          if (rGuitarFlare) rGuitarFlare.style.transform = `scaleX(${gScaleR.toFixed(3)})`;
+          if (rGuitarCore) rGuitarCore.style.transform = `scaleX(${(0.8 + neonCache.guitarValR * 1.1).toFixed(3)})`;
         }
       }
 
@@ -1862,6 +2052,31 @@ export function TetrisGame({
         ref={rightNeonBarRef}
         aria-hidden="true"
         className="pointer-events-none absolute inset-y-0 right-0 z-10 w-[3px] origin-right rounded-l-full will-change-[transform,opacity]"
+      />
+      {/* Independent second neon burst layers (guitar / mid-frequency riff attacks) */}
+      <div
+        ref={leftGuitarFlareRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-[10%] left-0 z-[5] w-24 origin-left will-change-[transform,opacity]"
+        style={{ opacity: 0 }}
+      />
+      <div
+        ref={leftGuitarCoreRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-[16%] left-0 z-[11] w-[3px] origin-left rounded-r-full will-change-[transform,opacity]"
+        style={{ opacity: 0 }}
+      />
+      <div
+        ref={rightGuitarFlareRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-[10%] right-0 z-[5] w-24 origin-right will-change-[transform,opacity]"
+        style={{ opacity: 0 }}
+      />
+      <div
+        ref={rightGuitarCoreRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-[16%] right-0 z-[11] w-[3px] origin-right rounded-l-full will-change-[transform,opacity]"
+        style={{ opacity: 0 }}
       />
 
       {/* Clean Music Bar + Popover Neon Settings */}
@@ -2303,6 +2518,76 @@ export function TetrisGame({
                   aria-label="Сила неоновой подсветки"
                   className="h-1.5 w-full cursor-pointer accent-blue-600 dark:accent-blue-400"
                 />
+              </div>
+
+              {/* Independent Second Burst (Guitar / Mid-Range) Color & Intensity */}
+              <div className="kadr-divider space-y-2 border-t pt-2.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-semibold">Второй всплеск (гитара / СЧ)</span>
+                  <span className="kadr-muted-text font-mono text-[10px] uppercase">
+                    {neonPrefs.guitarIntensity === 0 ? 'Выкл' : neonPrefs.guitarColor}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-1.5">
+                  {GUITAR_NEON_SWATCHES.map((sw) => {
+                    const selected =
+                      neonPrefs.guitarColor.toLowerCase() === sw.hex.toLowerCase();
+                    return (
+                      <button
+                        key={sw.hex}
+                        type="button"
+                        onClick={() => handlePickGuitarColor(sw.hex)}
+                        aria-label={`Цвет второго всплеска: ${sw.label}`}
+                        title={sw.label}
+                        className={`h-6 w-6 rounded-full transition-transform hover:scale-110 ${
+                          selected
+                            ? 'ring-2 ring-slate-900 ring-offset-2 ring-offset-white dark:ring-white dark:ring-offset-slate-900'
+                            : 'border border-white/25'
+                        }`}
+                        style={{
+                          backgroundColor: sw.hex,
+                          boxShadow: selected ? `0 0 10px ${sw.hex}` : undefined,
+                        }}
+                      />
+                    );
+                  })}
+                  <label
+                    title="Выбрать свой цвет для второго всплеска"
+                    className="relative flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-full border border-white/40 transition-transform hover:scale-110"
+                    style={{
+                      background:
+                        'conic-gradient(from 0deg, #ff3b30, #ff9500, #ffcc00, #34c759, #00c7be, #007aff, #af52de, #ff3b30)',
+                    }}
+                  >
+                    <input
+                      type="color"
+                      aria-label="Свой цвет второго всплеска"
+                      value={neonPrefs.guitarColor}
+                      onChange={(e) => handlePickGuitarColor(e.target.value)}
+                      className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                    />
+                  </label>
+                </div>
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="kadr-muted-text font-medium">Сила всплеска</span>
+                    <span className="kadr-subsurface rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums">
+                      {!neonPrefs.enabled || neonPrefs.guitarIntensity === 0
+                        ? 'Выкл'
+                        : `${neonPrefs.guitarIntensity}%`}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={neonPrefs.enabled ? neonPrefs.guitarIntensity : 0}
+                    onChange={(e) => handleGuitarIntensityChange(Number(e.target.value))}
+                    aria-label="Сила второго всплеска неона"
+                    className="h-1.5 w-full cursor-pointer accent-amber-500 dark:accent-amber-400"
+                  />
+                </div>
               </div>
             </div>
 
