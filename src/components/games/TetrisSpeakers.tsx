@@ -615,7 +615,7 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
             // 7.1 tuning: side tower woofers handle tight stereo mid-bass punch while bottom LFE subwoofer takes deep bass boom
             const targetSub = isActive
               ? Math.min(1.16, Math.pow(side.bass, 0.9) * 0.72 + side.mid * 0.16 + side.drum * 0.3 + surge * 0.12)
-              : 0.02 * (0.5 + 0.5 * Math.sin(now * 0.002 + tIdx * 0.7));
+              : 0;
 
             const stiffness = 365;
             const damping = 24;
@@ -628,13 +628,13 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
 
             const targetMid = isActive
               ? Math.min(1.12, side.mid * 0.86 + side.energy * 0.22 + side.drum * 0.16)
-              : 0.016 * (0.5 + 0.5 * Math.sin(now * 0.0024 + tIdx * 1.1));
+              : 0;
             const midTau = targetMid > st.midPos[tIdx] ? 0.018 : 0.085;
             st.midPos[tIdx] += (targetMid - st.midPos[tIdx]) * (1 - Math.exp(-dt / midTau));
 
             const targetHigh = isActive
               ? Math.min(1.18, side.high * 0.92 + side.drum * 0.38)
-              : 0.01 * (0.5 + 0.5 * Math.sin(now * 0.003 + tIdx));
+              : 0;
             const highTau = targetHigh > st.highPos[tIdx] ? 0.008 : 0.055;
             st.highPos[tIdx] += (targetHigh - st.highPos[tIdx]) * (1 - Math.exp(-dt / highTau));
 
@@ -911,7 +911,7 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
           // Heavier, deeper long-throw bass suspension physics
           const targetLfe = isActive
             ? Math.min(1.28, Math.pow(lfeBass, 0.82) * 1.02 + drum * 0.36 + surge * 0.16)
-            : 0.022 * (0.5 + 0.5 * Math.sin(now * 0.0018));
+            : 0;
           const lfeStiff = 215;
           const lfeDamp = 17.5;
           const lfeAccel = (targetLfe - st.lfePos) * lfeStiff - st.lfeVel * lfeDamp;
@@ -1022,14 +1022,22 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
             lfe.portR.style.transform = `scale(${(0.9 + sideSamples[1].bass * 0.22).toFixed(3)})`;
           }
           if (lfe.barFillL) {
-            const wL = Math.max(0.06, Math.min(1, sideSamples[0].bass * 0.82 + sideSamples[0].drum * 0.25));
+            const wL = isActive
+              ? Math.max(0.04, Math.min(1, sideSamples[0].bass * 0.82 + sideSamples[0].drum * 0.25))
+              : 0;
             lfe.barFillL.style.transform = `scaleX(${wL.toFixed(3)})`;
-            lfe.barFillL.style.opacity = Math.min(1, (0.28 + wL * 0.72) * activeNeonMix).toFixed(3);
+            lfe.barFillL.style.opacity = isActive
+              ? Math.min(1, (0.28 + wL * 0.72) * activeNeonMix).toFixed(3)
+              : '0.08';
           }
           if (lfe.barFillR) {
-            const wR = Math.max(0.06, Math.min(1, sideSamples[1].bass * 0.82 + sideSamples[1].drum * 0.25));
+            const wR = isActive
+              ? Math.max(0.04, Math.min(1, sideSamples[1].bass * 0.82 + sideSamples[1].drum * 0.25))
+              : 0;
             lfe.barFillR.style.transform = `scaleX(${wR.toFixed(3)})`;
-            lfe.barFillR.style.opacity = Math.min(1, (0.28 + wR * 0.72) * activeNeonMix).toFixed(3);
+            lfe.barFillR.style.opacity = isActive
+              ? Math.min(1, (0.28 + wR * 0.72) * activeNeonMix).toFixed(3)
+              : '0.08';
           }
         },
       }),

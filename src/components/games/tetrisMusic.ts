@@ -1267,11 +1267,10 @@ export class TetrisChiptunePlayer {
     const dt = Math.min(0.05, Math.max(0.004, dtSec));
     const lerpRate = (tauSec: number) => 1 - Math.exp(-dt / tauSec);
 
-    const active = this.isPlaying() && this.isAudioAllowed();
-    if (!active) {
-      const decayFast = Math.exp(-dt / 0.16);
-      const decayDrum = Math.exp(-dt / 0.09);
-      const decaySlow = Math.exp(-dt / 0.5);
+    const returnSilentSample = () => {
+      const decayFast = Math.exp(-dt / 0.14);
+      const decayDrum = Math.exp(-dt / 0.085);
+      const decaySlow = Math.exp(-dt / 0.4);
       this.neonEnergy *= decayFast;
       this.neonBass *= decayFast;
       this.neonMid *= decayFast;
@@ -1289,6 +1288,13 @@ export class TetrisChiptunePlayer {
       this.neonPanBass *= decayFast;
       this.neonPanMid *= decayFast;
       this.neonPanHigh *= decayFast;
+      if (this.neonEnergy < 0.001) this.neonEnergy = 0;
+      if (this.neonBass < 0.001) this.neonBass = 0;
+      if (this.neonMid < 0.001) this.neonMid = 0;
+      if (this.neonHigh < 0.001) this.neonHigh = 0;
+      if (this.neonDrum < 0.001) this.neonDrum = 0;
+      if (this.neonGuitar < 0.001) this.neonGuitar = 0;
+      if (this.neonSustain < 0.001) this.neonSustain = 0;
       this.prevSustainEnergy = this.neonEnergy;
       this.prevEnergyL = this.neonEnergy;
       this.prevEnergyR = this.neonEnergy;
@@ -1323,6 +1329,11 @@ export class TetrisChiptunePlayer {
         active: false,
         profile: this.audioProfile,
       };
+    };
+
+    const active = this.isPlaying() && this.isAudioAllowed();
+    if (!active) {
+      return returnSilentSample();
     }
 
     let rmsLin = 0;
@@ -1331,6 +1342,14 @@ export class TetrisChiptunePlayer {
     let kickLin = 0;
     let pshhLin = 0;
     let gotAudio = false;
+    const isMp3 = Boolean(this.audioEl && !this.audioEl.paused);
+    const hasLiveSpectrumCapture = Boolean(
+      this.analyser &&
+        this.floatFreqData &&
+        this.timeData &&
+        this.ctx?.state === 'running' &&
+        (!isMp3 || this.mediaSource !== null),
+    );
 
     if (this.analyser && this.floatFreqData && this.timeData && this.ctx?.state === 'running') {
       try {
@@ -1395,7 +1414,6 @@ export class TetrisChiptunePlayer {
         }
 
         // Normalize for slider volume so reactivity matches real loudness at quiet OR loud volume
-        const isMp3 = Boolean(this.audioEl && !this.audioEl.paused);
         const volNorm = isMp3
           ? Math.max(0.18, this.audioEl?.volume ?? 0.9)
           : Math.max(0.02, this.getVolumeScale() * 3.8);
@@ -1406,7 +1424,7 @@ export class TetrisChiptunePlayer {
         kickLin = (rawKick / volNorm) * 100; // isolated <=115Hz kick thump
         pshhLin = (rawPshh / volNorm) * 100;
 
-        gotAudio = rmsLin > 0.25;
+        gotAudio = rmsLin > 0.45;
 
         // 5) Real stereo L/R balance per band (preserves exact mono when L == R)
         if (
@@ -1810,7 +1828,19 @@ export class TetrisChiptunePlayer {
         this.neonSurge += (surgeRaw - this.neonSurge) * (surgeRaw > this.neonSurge ? lerpRate(0.09) : lerpRate(0.26));
       }
     } else {
-      // Punchy fallback beat pulse when browser blocks spectrum capture; keep Drive cool blue instead of fake red
+      // If spectrum capture works and measured silence, OR audio is buffering/suspended, decay cleanly to 0 (never animate in silence!)
+      const canUseFallbackBeat =
+        !hasLiveSpectrumCapture &&
+        isMp3 &&
+        Boolean(this.audioEl && !this.audioEl.paused && this.audioEl.readyState >= 2 && !this.audioEl.seeking) &&
+        this.ctx?.state === 'running' &&
+        this.mediaSource === null;
+
+      if (!canUseFallbackBeat) {
+        return returnSilentSample();
+      }
+
+      // Fallback beat pulse ONLY when browser strictly blocks MediaElement spectrum capture on an actively playing <audio>
       const t = performance.now() / 1000;
       const beat = Math.pow(0.5 + 0.5 * Math.sin(t * Math.PI * 2 * 2.15), 3.6);
       const offBeat = Math.pow(0.5 + 0.5 * Math.sin(t * Math.PI * 2 * 4.3 + 0.8), 4.0) * 0.45;
