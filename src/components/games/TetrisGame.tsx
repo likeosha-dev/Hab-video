@@ -1796,10 +1796,10 @@ export function TetrisGame({
 
             // Crisp single vertical rainbow gradient faded horizontally by a static mask (set once on mode switch)
             if (lHalo) {
-              lHalo.style.background = `linear-gradient(to bottom, rgba(${cTop.r},${cTop.g},${cTop.b},0.46) 0%, rgba(${cMid.r},${cMid.g},${cMid.b},0.5) 50%, rgba(${cBot.r},${cBot.g},${cBot.b},0.46) 100%)`;
+              lHalo.style.background = `linear-gradient(to bottom, rgba(${cTop.r},${cTop.g},${cTop.b},0.68) 0%, rgba(${cMid.r},${cMid.g},${cMid.b},0.74) 50%, rgba(${cBot.r},${cBot.g},${cBot.b},0.68) 100%)`;
             }
             if (rHalo) {
-              rHalo.style.background = `linear-gradient(to bottom, rgba(${cOppTop.r},${cOppTop.g},${cOppTop.b},0.46) 0%, rgba(${cOppMid.r},${cOppMid.g},${cOppMid.b},0.5) 50%, rgba(${cOppBot.r},${cOppBot.g},${cOppBot.b},0.46) 100%)`;
+              rHalo.style.background = `linear-gradient(to bottom, rgba(${cOppTop.r},${cOppTop.g},${cOppTop.b},0.68) 0%, rgba(${cOppMid.r},${cOppMid.g},${cOppMid.b},0.74) 50%, rgba(${cOppBot.r},${cOppBot.g},${cOppBot.b},0.68) 100%)`;
             }
             if (lEdge) {
               lEdge.style.background = `linear-gradient(to bottom, rgba(${cTop.r},${cTop.g},${cTop.b},0.72) 0%, rgba(${cMid.r},${cMid.g},${cMid.b},0.75) 50%, rgba(${cBot.r},${cBot.g},${cBot.b},0.72) 100%)`;
@@ -1869,8 +1869,8 @@ export function TetrisGame({
             if (lBar) lBar.style.background = coreGrad;
             if (rBar) rBar.style.background = coreGrad;
 
-            const leftHaloGrad = `linear-gradient(to right, rgba(${r},${gc},${b},0.44) 0%, rgba(${r},${gc},${b},0.12) 45%, rgba(${r},${gc},${b},0) 100%)`;
-            const rightHaloGrad = `linear-gradient(to left, rgba(${r},${gc},${b},0.44) 0%, rgba(${r},${gc},${b},0.12) 45%, rgba(${r},${gc},${b},0) 100%)`;
+            const leftHaloGrad = `linear-gradient(to right, rgba(${r},${gc},${b},0.74) 0%, rgba(${r},${gc},${b},0.32) 46%, rgba(${r},${gc},${b},0) 100%)`;
+            const rightHaloGrad = `linear-gradient(to left, rgba(${r},${gc},${b},0.74) 0%, rgba(${r},${gc},${b},0.32) 46%, rgba(${r},${gc},${b},0) 100%)`;
             if (lHalo) lHalo.style.background = leftHaloGrad;
             if (rHalo) rHalo.style.background = rightHaloGrad;
 
@@ -1964,16 +1964,16 @@ export function TetrisGame({
         const panWeightL = pan < 0 ? 1 + absPan * 0.24 : Math.max(0.24, 1 - absPan * 0.76);
         const panWeightR = pan > 0 ? 1 + absPan * 0.24 : Math.max(0.24, 1 - absPan * 0.76);
 
-        const coreOpL = Math.min(1, (0.16 + brightL * 0.92) * strengthScale * panWeightL);
-        const coreScaleL = (0.72 + brightL * 0.7 + surgeL * 0.34) * (0.78 + 0.32 * panWeightL);
-        const haloOpL = Math.min(0.58, (0.04 + brightL * 0.48 + surgeL * 0.14) * haloScaleAmt * panWeightL);
-        const haloScaleL = (0.2 + brightL * 0.52 + surgeL * 0.22) * (0.78 + 0.26 * panWeightL);
+        const coreOpL = Math.min(1, (0.2 + brightL * 0.94) * strengthScale * panWeightL);
+        const coreScaleL = (0.76 + brightL * 0.72 + surgeL * 0.36) * (0.78 + 0.32 * panWeightL);
+        const haloOpL = Math.min(0.96, (0.06 + brightL * 0.84 + surgeL * 0.24) * haloScaleAmt * panWeightL);
+        const haloScaleL = (0.3 + brightL * 0.78 + surgeL * 0.42) * (0.72 + 0.36 * panWeightL);
         const edgeOpL = Math.min(0.92, (0.08 + brightL * 0.82) * edgeScaleAmt * panWeightL);
 
-        const coreOpR = Math.min(1, (0.16 + brightR * 0.92) * strengthScale * panWeightR);
-        const coreScaleR = (0.72 + brightR * 0.7 + surgeR * 0.34) * (0.78 + 0.32 * panWeightR);
-        const haloOpR = Math.min(0.58, (0.04 + brightR * 0.48 + surgeR * 0.14) * haloScaleAmt * panWeightR);
-        const haloScaleR = (0.2 + brightR * 0.52 + surgeR * 0.22) * (0.78 + 0.26 * panWeightR);
+        const coreOpR = Math.min(1, (0.2 + brightR * 0.94) * strengthScale * panWeightR);
+        const coreScaleR = (0.76 + brightR * 0.72 + surgeR * 0.36) * (0.78 + 0.32 * panWeightR);
+        const haloOpR = Math.min(0.96, (0.06 + brightR * 0.84 + surgeR * 0.24) * haloScaleAmt * panWeightR);
+        const haloScaleR = (0.3 + brightR * 0.78 + surgeR * 0.42) * (0.72 + 0.36 * panWeightR);
         const edgeOpR = Math.min(0.92, (0.08 + brightR * 0.82) * edgeScaleAmt * panWeightR);
 
         if (Math.abs(coreOpL - neonCache.coreOpL) > 0.008) {
@@ -2045,10 +2045,10 @@ export function TetrisGame({
           if (lGuitarCore) lGuitarCore.style.background = gCoreGrad;
           if (rGuitarCore) rGuitarCore.style.background = gCoreGrad;
           if (lGuitarFlare) {
-            lGuitarFlare.style.background = `radial-gradient(ellipse at 0% 50%, rgba(${gRgb.r},${gRgb.g},${gRgb.b},0.78) 0%, rgba(${gRgb.r},${gRgb.g},${gRgb.b},0.2) 40%, rgba(${gRgb.r},${gRgb.g},${gRgb.b},0) 70%)`;
+            lGuitarFlare.style.background = `radial-gradient(ellipse at 0% 50%, rgba(${gRgb.r},${gRgb.g},${gRgb.b},0.94) 0%, rgba(${gRgb.r},${gRgb.g},${gRgb.b},0.46) 44%, rgba(${gRgb.r},${gRgb.g},${gRgb.b},0) 80%)`;
           }
           if (rGuitarFlare) {
-            rGuitarFlare.style.background = `radial-gradient(ellipse at 100% 50%, rgba(${gRgb.r},${gRgb.g},${gRgb.b},0.78) 0%, rgba(${gRgb.r},${gRgb.g},${gRgb.b},0.2) 40%, rgba(${gRgb.r},${gRgb.g},${gRgb.b},0) 70%)`;
+            rGuitarFlare.style.background = `radial-gradient(ellipse at 100% 50%, rgba(${gRgb.r},${gRgb.g},${gRgb.b},0.94) 0%, rgba(${gRgb.r},${gRgb.g},${gRgb.b},0.46) 44%, rgba(${gRgb.r},${gRgb.g},${gRgb.b},0) 80%)`;
           }
         }
 
@@ -2066,8 +2066,8 @@ export function TetrisGame({
 
         const gOpL = gs <= 0.01 ? 0 : Math.min(1, Math.pow(neonCache.guitarValL, 1.05) * (0.28 + 0.92 * gs));
         const gOpR = gs <= 0.01 ? 0 : Math.min(1, Math.pow(neonCache.guitarValR, 1.05) * (0.28 + 0.92 * gs));
-        const gScaleL = 0.2 + neonCache.guitarValL * (0.52 + 0.34 * gs);
-        const gScaleR = 0.2 + neonCache.guitarValR * (0.52 + 0.34 * gs);
+        const gScaleL = 0.3 + neonCache.guitarValL * (0.78 + 0.56 * gs);
+        const gScaleR = 0.3 + neonCache.guitarValR * (0.78 + 0.56 * gs);
 
         if (Math.abs(gOpL - neonCache.guitarOpL) > 0.008) {
           neonCache.guitarOpL = gOpL;
@@ -2103,17 +2103,17 @@ export function TetrisGame({
           neonCache.topPanColorKey = topKey;
           const rgbStr = `${topRgb.r},${topRgb.g},${topRgb.b}`;
           if (tPanTrack) {
-            tPanTrack.style.background = `linear-gradient(90deg, rgba(${rgbStr},0.12) 0%, rgba(${rgbStr},0.34) 50%, rgba(${rgbStr},0.12) 100%)`;
+            tPanTrack.style.background = `linear-gradient(90deg, rgba(${rgbStr},0.16) 0%, rgba(${rgbStr},0.42) 50%, rgba(${rgbStr},0.16) 100%)`;
           }
           if (tPanSpark) {
-            tPanSpark.style.background = `linear-gradient(90deg, rgba(${rgbStr},0) 0%, rgba(${rgbStr},0.92) 32%, rgb(255,255,255) 50%, rgba(${rgbStr},0.92) 68%, rgba(${rgbStr},0) 100%)`;
-            tPanSpark.style.boxShadow = `0 0 7px 1px rgba(${rgbStr},0.85), 0 0 3px 0 rgba(255,255,255,0.7)`;
+            tPanSpark.style.background = `linear-gradient(90deg, rgba(${rgbStr},0) 0%, rgba(${rgbStr},0.95) 28%, rgb(255,255,255) 50%, rgba(${rgbStr},0.95) 72%, rgba(${rgbStr},0) 100%)`;
+            tPanSpark.style.boxShadow = `0 0 10px 2px rgba(${rgbStr},0.9), 0 0 4px 0 rgba(255,255,255,0.82)`;
           }
         }
 
         const avgBright = (brightL + brightR) * 0.5;
-        const topOp = Math.min(1, (0.28 + avgBright * 0.72 + absPan * 0.16) * strengthScale);
-        const topX = pan * 46; // -46% (left) .. 0% (center) .. +46% (right)
+        const topOp = Math.min(1, (0.42 + avgBright * 0.58 + absPan * 0.16) * strengthScale);
+        const topX = pan * 44; // -44% (left) .. 0% (center) .. +44% (right)
         if (Math.abs(topOp - neonCache.topPanOp) > 0.008) {
           neonCache.topPanOp = topOp;
           if (tPanTrack) tPanTrack.style.opacity = Math.min(0.85, topOp * 0.65).toFixed(3);
@@ -2159,69 +2159,51 @@ export function TetrisGame({
   return (
     <div className="relative -mx-2 flex h-full min-h-0 flex-col items-center gap-1.5 overflow-hidden px-2 sm:-mx-4 sm:gap-2 sm:px-4">
       {garlandEnabled && <NewYearGarland ref={garlandRef} zIndexClass="z-[60]" />}
-      {/* Top stereo-tracking glowing light rail ("огонек"): glides toward real sound direction */}
-      <div
-        ref={topPanTrackRef}
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 z-[15] h-[2px] will-change-[opacity]"
-        style={{ opacity: 0 }}
-      />
-      <div
-        ref={topPanMoverRef}
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 z-[16] flex h-2 justify-center overflow-visible will-change-[transform,opacity]"
-        style={{ opacity: 0, transform: 'translate3d(0%, 0, 0)' }}
-      >
-        <div
-          ref={topPanSparkRef}
-          className="relative top-[0.5px] h-[3px] w-14 rounded-full sm:w-20"
-        />
-      </div>
-      {/* GPU-composited audio-reactive neon side strips kept clear of top & bottom bars */}
+      {/* GPU-composited audio-reactive neon side bursts kept clear of top & bottom bars */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 inset-y-[12%] z-0"
+        className="pointer-events-none absolute inset-x-0 inset-y-[10%] z-0"
         style={{
-          maskImage: 'linear-gradient(to bottom, transparent 0%, black 20%, black 80%, transparent 100%)',
+          maskImage: 'linear-gradient(to bottom, transparent 0%, black 22%, black 78%, transparent 100%)',
           WebkitMaskImage:
-            'linear-gradient(to bottom, transparent 0%, black 20%, black 80%, transparent 100%)',
+            'linear-gradient(to bottom, transparent 0%, black 22%, black 78%, transparent 100%)',
         }}
       >
         <div
           ref={leftNeonHaloRef}
-          className="pointer-events-none absolute inset-y-0 left-0 z-0 w-5 origin-left will-change-[transform,opacity] sm:w-7"
+          className="pointer-events-none absolute inset-y-0 left-0 z-0 w-24 origin-left will-change-[transform,opacity] sm:w-36"
         />
         <div
           ref={leftNeonBarRef}
-          className="pointer-events-none absolute inset-y-0 left-0 z-10 w-[3px] origin-left rounded-r-full will-change-[transform,opacity]"
+          className="pointer-events-none absolute inset-y-0 left-0 z-10 w-[4px] origin-left rounded-r-full will-change-[transform,opacity]"
         />
         <div
           ref={rightNeonHaloRef}
-          className="pointer-events-none absolute inset-y-0 right-0 z-0 w-5 origin-right will-change-[transform,opacity] sm:w-7"
+          className="pointer-events-none absolute inset-y-0 right-0 z-0 w-24 origin-right will-change-[transform,opacity] sm:w-36"
         />
         <div
           ref={rightNeonBarRef}
-          className="pointer-events-none absolute inset-y-0 right-0 z-10 w-[3px] origin-right rounded-l-full will-change-[transform,opacity]"
+          className="pointer-events-none absolute inset-y-0 right-0 z-10 w-[4px] origin-right rounded-l-full will-change-[transform,opacity]"
         />
         {/* Independent second neon burst layers (guitar / mid-frequency riff attacks) */}
         <div
           ref={leftGuitarFlareRef}
-          className="pointer-events-none absolute inset-y-[16%] left-0 z-[5] w-9 origin-left will-change-[transform,opacity] sm:w-12"
+          className="pointer-events-none absolute inset-y-[14%] left-0 z-[6] w-28 origin-left will-change-[transform,opacity] sm:w-44"
           style={{ opacity: 0 }}
         />
         <div
           ref={leftGuitarCoreRef}
-          className="pointer-events-none absolute inset-y-[18%] left-0 z-[11] w-[3px] origin-left rounded-r-full will-change-[transform,opacity]"
+          className="pointer-events-none absolute inset-y-[16%] left-0 z-[11] w-[4px] origin-left rounded-r-full will-change-[transform,opacity]"
           style={{ opacity: 0 }}
         />
         <div
           ref={rightGuitarFlareRef}
-          className="pointer-events-none absolute inset-y-[16%] right-0 z-[5] w-9 origin-right will-change-[transform,opacity] sm:w-12"
+          className="pointer-events-none absolute inset-y-[14%] right-0 z-[6] w-28 origin-right will-change-[transform,opacity] sm:w-44"
           style={{ opacity: 0 }}
         />
         <div
           ref={rightGuitarCoreRef}
-          className="pointer-events-none absolute inset-y-[18%] right-0 z-[11] w-[3px] origin-right rounded-l-full will-change-[transform,opacity]"
+          className="pointer-events-none absolute inset-y-[16%] right-0 z-[11] w-[4px] origin-right rounded-l-full will-change-[transform,opacity]"
           style={{ opacity: 0 }}
         />
       </div>
@@ -2800,6 +2782,30 @@ export function TetrisGame({
             </div>
           </div>
         )}
+      </div>
+
+      {/* Visible Stereo-Tracking Light Rail ("огонек"): glides cleanly left <-> center <-> right below music bar */}
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none relative z-20 flex h-2.5 w-full shrink-0 items-center overflow-hidden rounded-full transition-[max-width] duration-300 ${
+          speakersMode ? 'max-w-[720px]' : 'max-w-[440px]'
+        }`}
+      >
+        <div
+          ref={topPanTrackRef}
+          className="absolute inset-x-1 top-1/2 h-[2px] -translate-y-1/2 rounded-full will-change-[opacity]"
+          style={{ opacity: 0 }}
+        />
+        <div
+          ref={topPanMoverRef}
+          className="absolute inset-0 flex items-center justify-center will-change-[transform,opacity]"
+          style={{ opacity: 0, transform: 'translate3d(0%, 0, 0)' }}
+        >
+          <div
+            ref={topPanSparkRef}
+            className="h-[4px] w-14 rounded-full sm:w-20"
+          />
+        </div>
       </div>
 
       {/* Tap-outside backdrop to close neon settings popover without closing modal */}
