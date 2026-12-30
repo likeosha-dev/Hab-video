@@ -2159,54 +2159,52 @@ export function TetrisGame({
   return (
     <div className="relative -mx-2 flex h-full min-h-0 flex-col items-center gap-1.5 overflow-hidden px-2 sm:-mx-4 sm:gap-2 sm:px-4">
       {garlandEnabled && <NewYearGarland ref={garlandRef} zIndexClass="z-[60]" />}
-      {/* GPU-composited audio-reactive neon side bursts kept clear of top & bottom bars */}
+      {/* GPU-composited audio-reactive full-height neon side strips & bursts */}
       <div
+        ref={leftNeonHaloRef}
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 inset-y-[10%] z-0"
-        style={{
-          maskImage: 'linear-gradient(to bottom, transparent 0%, black 22%, black 78%, transparent 100%)',
-          WebkitMaskImage:
-            'linear-gradient(to bottom, transparent 0%, black 22%, black 78%, transparent 100%)',
-        }}
-      >
-        <div
-          ref={leftNeonHaloRef}
-          className="pointer-events-none absolute inset-y-0 left-0 z-0 w-24 origin-left will-change-[transform,opacity] sm:w-36"
-        />
-        <div
-          ref={leftNeonBarRef}
-          className="pointer-events-none absolute inset-y-0 left-0 z-10 w-[4px] origin-left rounded-r-full will-change-[transform,opacity]"
-        />
-        <div
-          ref={rightNeonHaloRef}
-          className="pointer-events-none absolute inset-y-0 right-0 z-0 w-24 origin-right will-change-[transform,opacity] sm:w-36"
-        />
-        <div
-          ref={rightNeonBarRef}
-          className="pointer-events-none absolute inset-y-0 right-0 z-10 w-[4px] origin-right rounded-l-full will-change-[transform,opacity]"
-        />
-        {/* Independent second neon burst layers (guitar / mid-frequency riff attacks) */}
-        <div
-          ref={leftGuitarFlareRef}
-          className="pointer-events-none absolute inset-y-[14%] left-0 z-[6] w-28 origin-left will-change-[transform,opacity] sm:w-44"
-          style={{ opacity: 0 }}
-        />
-        <div
-          ref={leftGuitarCoreRef}
-          className="pointer-events-none absolute inset-y-[16%] left-0 z-[11] w-[4px] origin-left rounded-r-full will-change-[transform,opacity]"
-          style={{ opacity: 0 }}
-        />
-        <div
-          ref={rightGuitarFlareRef}
-          className="pointer-events-none absolute inset-y-[14%] right-0 z-[6] w-28 origin-right will-change-[transform,opacity] sm:w-44"
-          style={{ opacity: 0 }}
-        />
-        <div
-          ref={rightGuitarCoreRef}
-          className="pointer-events-none absolute inset-y-[16%] right-0 z-[11] w-[4px] origin-right rounded-l-full will-change-[transform,opacity]"
-          style={{ opacity: 0 }}
-        />
-      </div>
+        className="pointer-events-none absolute inset-y-0 left-0 z-0 w-16 origin-left will-change-[transform,opacity] sm:w-24"
+      />
+      <div
+        ref={leftNeonBarRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-0 left-0 z-10 w-[3.5px] origin-left rounded-r-full will-change-[transform,opacity]"
+      />
+      <div
+        ref={rightNeonHaloRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-0 right-0 z-0 w-16 origin-right will-change-[transform,opacity] sm:w-24"
+      />
+      <div
+        ref={rightNeonBarRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-0 right-0 z-10 w-[3.5px] origin-right rounded-l-full will-change-[transform,opacity]"
+      />
+      {/* Independent second neon burst layers (guitar / mid-frequency riff attacks) */}
+      <div
+        ref={leftGuitarFlareRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-[10%] left-0 z-[5] w-24 origin-left will-change-[transform,opacity] sm:w-32"
+        style={{ opacity: 0 }}
+      />
+      <div
+        ref={leftGuitarCoreRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-[16%] left-0 z-[11] w-[3.5px] origin-left rounded-r-full will-change-[transform,opacity]"
+        style={{ opacity: 0 }}
+      />
+      <div
+        ref={rightGuitarFlareRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-[10%] right-0 z-[5] w-24 origin-right will-change-[transform,opacity] sm:w-32"
+        style={{ opacity: 0 }}
+      />
+      <div
+        ref={rightGuitarCoreRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-[16%] right-0 z-[11] w-[3.5px] origin-right rounded-l-full will-change-[transform,opacity]"
+        style={{ opacity: 0 }}
+      />
 
       {/* Clean Music Bar + Popover Neon Settings */}
       <div

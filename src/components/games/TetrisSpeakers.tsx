@@ -355,6 +355,7 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
           const mid = isActive ? (sample?.mid ?? 0) : 0;
           const high = isActive ? (sample?.high ?? 0) : 0;
           const drum = isActive ? (sample?.drum ?? 0) : 0;
+          const guitar = isActive ? (sample?.guitar ?? 0) : 0;
           const surge = isActive ? (sample?.surge ?? 0) : 0;
           const energy = isActive ? (sample?.energy ?? 0) : 0;
           const leftSide = sample?.left;
@@ -366,6 +367,7 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
               high: isActive ? (leftSide?.high ?? high) : 0,
               energy: isActive ? (leftSide?.energy ?? energy) : 0,
               drum: isActive ? (leftSide?.drum ?? drum) : 0,
+              guitar: isActive ? (leftSide?.guitar ?? guitar) : 0,
               sustain: isActive ? (leftSide?.sustain ?? sample?.sustain ?? 0) : 0,
             },
             {
@@ -374,6 +376,7 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
               high: isActive ? (rightSide?.high ?? high) : 0,
               energy: isActive ? (rightSide?.energy ?? energy) : 0,
               drum: isActive ? (rightSide?.drum ?? drum) : 0,
+              guitar: isActive ? (rightSide?.guitar ?? guitar) : 0,
               sustain: isActive ? (rightSide?.sustain ?? sample?.sustain ?? 0) : 0,
             },
           ] as const;
@@ -599,10 +602,43 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
               }
             }
 
+            // Audio-reactive acoustic micro-tremble per driver band (strictly scaled by live stereo audio)
+            const cabVibAmp = isActive
+              ? Math.min(0.65, Math.max(0, subV * 0.36 + midV * 0.14 + side.drum * 0.28 - 0.08))
+              : 0;
+            const cabVibX =
+              cabVibAmp * (Math.sin(now * 0.057 + tIdx * 1.9) * 0.65 + Math.cos(now * 0.091 + tIdx) * 0.35);
+            const cabVibY =
+              cabVibAmp * (Math.cos(now * 0.069 + tIdx * 2.3) * 0.65 + Math.sin(now * 0.103 + tIdx) * 0.35);
+
+            const highVibAmp = isActive
+              ? Math.min(0.62, Math.max(0, highV * 0.44 + side.drum * 0.24 - 0.06))
+              : 0;
+            const highVibX =
+              highVibAmp * (Math.sin(now * 0.138 + tIdx * 1.7) * 0.6 + Math.cos(now * 0.211 + tIdx) * 0.4);
+            const highVibY =
+              highVibAmp * (Math.cos(now * 0.163 + tIdx * 2.1) * 0.6 + Math.sin(now * 0.237 + tIdx) * 0.4);
+
+            const midVibAmp = isActive
+              ? Math.min(0.84, Math.max(0, midV * 0.52 + side.guitar * 0.36 + side.drum * 0.18 - 0.07))
+              : 0;
+            const midVibX =
+              midVibAmp * (Math.sin(now * 0.094 + tIdx * 1.4) * 0.65 + Math.cos(now * 0.147 + tIdx) * 0.35);
+            const midVibY =
+              midVibAmp * (Math.cos(now * 0.112 + tIdx * 2.2) * 0.65 + Math.sin(now * 0.169 + tIdx) * 0.35);
+
+            const subVibAmp = isActive
+              ? Math.min(1.05, Math.max(0, subV * 0.66 + side.drum * 0.34 - 0.08))
+              : 0;
+            const subVibX =
+              subVibAmp * (Math.sin(now * 0.062 + tIdx * 1.6) * 0.65 + Math.cos(now * 0.098 + tIdx) * 0.35);
+            const subVibY =
+              subVibAmp * (Math.cos(now * 0.074 + tIdx * 2.5) * 0.65 + Math.sin(now * 0.116 + tIdx) * 0.35);
+
             if (dom.cabinet) {
-              const recoilY = isActive ? subV * 1.9 : 0;
+              const recoilY = (isActive ? subV * 1.9 : 0) + cabVibY;
               const recoilScale = 1 + (isActive ? subV * 0.011 : 0);
-              dom.cabinet.style.transform = `translate3d(0, ${recoilY.toFixed(2)}px, 0) scale(${recoilScale.toFixed(4)})`;
+              dom.cabinet.style.transform = `translate3d(${cabVibX.toFixed(2)}px, ${recoilY.toFixed(2)}px, 0) scale(${recoilScale.toFixed(4)})`;
             }
 
             if (dom.cabinetRim) {
@@ -614,7 +650,7 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
             }
 
             if (dom.tweeterDome) {
-              dom.tweeterDome.style.transform = `scale(${(1 + highV * 0.09).toFixed(3)})`;
+              dom.tweeterDome.style.transform = `translate3d(${highVibX.toFixed(2)}px, ${highVibY.toFixed(2)}px, 0) scale(${(1 + highV * 0.09).toFixed(3)})`;
             }
             if (dom.tweeterRing) {
               const tOp = Math.min(1, (0.12 + highV * 0.88) * activeNeonMix);
@@ -623,7 +659,7 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
             }
 
             if (dom.midCone) {
-              dom.midCone.style.transform = `scale(${(1 + midV * 0.115).toFixed(3)})`;
+              dom.midCone.style.transform = `translate3d(${midVibX.toFixed(2)}px, ${midVibY.toFixed(2)}px, 0) scale(${(1 + midV * 0.115).toFixed(3)})`;
             }
             if (dom.midRing) {
               const mOp = Math.min(1, (0.14 + midV * 0.84) * activeNeonMix);
@@ -642,10 +678,10 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
             }
 
             if (dom.subCone) {
-              dom.subCone.style.transform = `scale(${(1 + subV * 0.155).toFixed(3)})`;
+              dom.subCone.style.transform = `translate3d(${subVibX.toFixed(2)}px, ${subVibY.toFixed(2)}px, 0) scale(${(1 + subV * 0.155).toFixed(3)})`;
             }
             if (dom.subSurround) {
-              dom.subSurround.style.transform = `scale(${(1 + subV * 0.065).toFixed(3)})`;
+              dom.subSurround.style.transform = `translate3d(${(subVibX * 0.45).toFixed(2)}px, ${(subVibY * 0.45).toFixed(2)}px, 0) scale(${(1 + subV * 0.065).toFixed(3)})`;
             }
             if (dom.subGlow) {
               const gOp = Math.min(0.98, (0.14 + subV * 0.86) * activeNeonMix);
@@ -756,10 +792,18 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
           }
 
           const panX = isActive ? (sample?.stereoPan ?? 0) * lfeV * 1.6 : 0;
+          const lfeVibAmp = isActive
+            ? Math.min(1.25, Math.max(0, lfeV * 0.72 + drum * 0.36 - 0.09))
+            : 0;
+          const lfeVibX =
+            lfeVibAmp * (Math.sin(now * 0.054) * 0.65 + Math.cos(now * 0.087) * 0.35);
+          const lfeVibY =
+            lfeVibAmp * (Math.cos(now * 0.066) * 0.65 + Math.sin(now * 0.104) * 0.35);
+
           if (lfe.cabinet) {
-            const recoilY = isActive ? lfeV * 2.2 : 0;
+            const recoilY = (isActive ? lfeV * 2.2 : 0) + lfeVibY * 0.55;
             const recoilScale = 1 + (isActive ? lfeV * 0.012 : 0);
-            lfe.cabinet.style.transform = `translate3d(${panX.toFixed(2)}px, ${recoilY.toFixed(2)}px, 0) scale(${recoilScale.toFixed(4)})`;
+            lfe.cabinet.style.transform = `translate3d(${(panX + lfeVibX * 0.55).toFixed(2)}px, ${recoilY.toFixed(2)}px, 0) scale(${recoilScale.toFixed(4)})`;
           }
           if (lfe.rim) {
             const rimOp =
@@ -769,10 +813,10 @@ export const TetrisSpeakers = forwardRef<TetrisSpeakersHandle, TetrisSpeakersPro
             lfe.rim.style.opacity = rimOp.toFixed(3);
           }
           if (lfe.cone) {
-            lfe.cone.style.transform = `scale(${(1 + lfeV * 0.18).toFixed(3)})`;
+            lfe.cone.style.transform = `translate3d(${lfeVibX.toFixed(2)}px, ${lfeVibY.toFixed(2)}px, 0) scale(${(1 + lfeV * 0.18).toFixed(3)})`;
           }
           if (lfe.surround) {
-            lfe.surround.style.transform = `scale(${(1 + lfeV * 0.08).toFixed(3)})`;
+            lfe.surround.style.transform = `translate3d(${(lfeVibX * 0.45).toFixed(2)}px, ${(lfeVibY * 0.45).toFixed(2)}px, 0) scale(${(1 + lfeV * 0.08).toFixed(3)})`;
           }
           if (lfe.glow) {
             const gOp = Math.min(0.98, (0.16 + lfeV * 0.84) * activeNeonMix);
