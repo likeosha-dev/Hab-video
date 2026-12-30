@@ -1730,19 +1730,31 @@ export function TetrisGame({
         let brightness = idleBreath;
         let surge = 0;
         if (sample?.active) {
+          const isRegular = sample.profile === 'regular';
           const beatPunch = Math.min(1, sample.bass * 0.62 + sample.energy * 0.38);
-          const drumHit = Math.min(1, Math.pow(sample.drum, 1.02));
-          const wallOfSound = Math.min(1, Math.max(0, neonHeatRef.current * 0.92 + sample.surge * 0.42));
+          const drumHit = Math.min(1, Math.pow(sample.drum, isRegular ? 0.92 : 1.02));
           // Gentle slow shimmer wave (~0.85 Hz) that comes alive during sustained heavy sections
           const slowShimmer = 0.5 + 0.5 * Math.sin(now * 0.0054);
-          const shimmerBoost = wallOfSound * (0.04 + slowShimmer * 0.16);
 
-          // Leave clear headroom above sustained glow so every 8-bit "пшык" drum burst pops unmistakably
-          const sustainLevel = wallOfSound * 0.62 + shimmerBoost;
-          const beatLevel = Math.pow(beatPunch, 1.2) * 0.66;
-          const baseGlow = Math.max(sustainLevel, beatLevel);
-          brightness = Math.min(1, baseGlow + drumHit * (0.6 - baseGlow * 0.2));
-          surge = Math.min(1, Math.max(sample.surge, wallOfSound * (0.58 + slowShimmer * 0.24), drumHit * 0.96));
+          if (isRegular) {
+            // Regular mastered tracks stay denser/louder: keep sustained glow lower so kicks & snares visibly pop
+            const wallOfSound = Math.min(1, Math.max(0, neonHeatRef.current * 0.78 + sample.surge * 0.22));
+            const shimmerBoost = wallOfSound * (0.02 + slowShimmer * 0.09);
+            const sustainLevel = wallOfSound * 0.36 + shimmerBoost;
+            const beatLevel = Math.pow(beatPunch, 1.45) * 0.44;
+            const baseGlow = Math.max(sustainLevel, beatLevel);
+            brightness = Math.min(1, baseGlow + drumHit * (0.82 - baseGlow * 0.32));
+            surge = Math.min(1, Math.max(sample.surge * 0.72, wallOfSound * (0.4 + slowShimmer * 0.16), drumHit * 0.98));
+          } else {
+            const wallOfSound = Math.min(1, Math.max(0, neonHeatRef.current * 0.92 + sample.surge * 0.42));
+            const shimmerBoost = wallOfSound * (0.04 + slowShimmer * 0.16);
+            // Leave clear headroom above sustained glow so every 8-bit "пшык" drum burst pops unmistakably
+            const sustainLevel = wallOfSound * 0.62 + shimmerBoost;
+            const beatLevel = Math.pow(beatPunch, 1.2) * 0.66;
+            const baseGlow = Math.max(sustainLevel, beatLevel);
+            brightness = Math.min(1, baseGlow + drumHit * (0.6 - baseGlow * 0.2));
+            surge = Math.min(1, Math.max(sample.surge, wallOfSound * (0.58 + slowShimmer * 0.24), drumHit * 0.96));
+          }
         }
 
         const strengthScale = 0.28 + 0.72 * s;

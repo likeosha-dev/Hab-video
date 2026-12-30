@@ -571,6 +571,8 @@ function midiToFreq(midi: number): number {
   return 440 * Math.pow(2, (midi - 69) / 12);
 }
 
+export type NeonAudioProfile = 'chiptune' | 'regular';
+
 export interface AudioEnergySample {
   energy: number; // 0..1 crisp overall rhythmic brightness drive
   bass: number; // 0..1 punchy kick/bass hit pulse
@@ -580,6 +582,7 @@ export interface AudioEnergySample {
   surge: number; // 0..1 "шквал" intensity spike above moving baseline
   mood: number; // 0..1 responsive sustained intensity ("wall of sound")
   active: boolean; // whether music is actively playing aloud
+  profile: NeonAudioProfile; // auto-selected tuning: 8-bit chiptune vs regular mastered music
 }
 
 export class TetrisChiptunePlayer {
@@ -600,6 +603,7 @@ export class TetrisChiptunePlayer {
   private activeOscs = new Set<OscillatorNode>();
   private playing = false;
   private trackId: SynthTrackId = 'theme_a';
+  private activeTrackId: TetrisTrackId = 'theme_a';
   private lastSynthTrackId: SynthTrackId | null = null;
   private leadIndex = 0;
   private bassIndex = 0;
@@ -609,6 +613,7 @@ export class TetrisChiptunePlayer {
   private nextBassTime = 0;
   private musicVolume = loadSavedTetrisVolume();
   private onTrackEnded: (() => void) | null = null;
+  private audioProfile: NeonAudioProfile = 'chiptune';
   private neonKickAvg = 40;
   private neonPrevBass = 0;
   private neonPshhAvg = 1.6;
@@ -622,6 +627,42 @@ export class TetrisChiptunePlayer {
   private neonDrum = 0;
   private neonSurge = 0;
   private neonMood = 0;
+  // Adaptive baselines for regular (non-8-bit, louder/compressed) tracks
+  private regRmsAvg = 20;
+  private regRmsPeak = 32;
+  private regMidAvg = 8.5;
+  private regMidPeak = 14.5;
+  private regBassAvg = 36;
+  private regBassPeak = 76;
+  private regSubAvg = 24;
+  private regPrevSub = 0;
+  private regSnareAvg = 3.2;
+  private regPrevSnare = 0;
+  private regPshhAvg = 4.5;
+  private regPrevPshh = 0;
+  private regLowHoldSec = 0;
+  private regHighHoldSec = 0;
+
+  private resetRegularBaselines(): void {
+    this.regRmsAvg = 20;
+    this.regRmsPeak = 32;
+    this.regMidAvg = 8.5;
+    this.regMidPeak = 14.5;
+    this.regBassAvg = 36;
+    this.regBassPeak = 76;
+    this.regSubAvg = 24;
+    this.regPrevSub = 0;
+    this.regSnareAvg = 3.2;
+    this.regPrevSnare = 0;
+    this.regPshhAvg = 4.5;
+    this.regPrevPshh = 0;
+    this.regLowHoldSec = 0;
+    this.regHighHoldSec = 0;
+  }
+
+  public getAudioProfile(): NeonAudioProfile {
+    return this.audioProfile;
+  }
 
   public setOnTrackEnded(cb: (() => void) | null): void {
     this.onTrackEnded = cb;
@@ -779,6 +820,14 @@ export class TetrisChiptunePlayer {
 
   public start(track: TetrisTrackId, options?: { restart?: boolean }): void {
     const meta = getTetrisTrackMeta(track);
+    const trackChanged = this.activeTrackId !== track;
+    this.activeTrackId = track;
+    if (trackChanged || options?.restart) {
+      // Built-in chiptune themes & 8-bit covers stay on exact chiptune tuning;
+      // custom user songs start on regular mastered-music tuning and auto-adapt if sparse 8-bit is detected.
+      this.audioProfile = isCustomTrackId(track) ? 'regular' : 'chiptune';
+      this.resetRegularBaselines();
+    }
     if (!options?.restart && track !== 'off' && this.isPlaying()) {
       if (meta?.audioUrl && this.currentAudioUrl === meta.audioUrl) {
         this.syncAudioVolume();
@@ -803,6 +852,7 @@ export class TetrisChiptunePlayer {
       this.neonHigh = 0;
       this.neonDrum = 0;
       this.neonMood = 0;
+      this.resetRegularBaselines();
     }
 
     if (track === 'off') {
@@ -919,12 +969,15 @@ export class TetrisChiptunePlayer {
         surge: this.neonSurge,
         mood: this.neonMood,
         active: false,
+        profile: this.audioProfile,
       };
     }
 
     let rmsLin = 0;
     let bassLin = 0;
+    let subKickLin = 0;
     let midLin = 0;
+    let snareLin = 0;
     let pshhLin = 0;
     let gotAudio = false;
 
@@ -945,6 +998,15 @@ export class TetrisChiptunePlayer {
         const fLen = this.floatFreqData.length;
         const toLin = (db: number) => (Number.isFinite(db) && db > -110 ? Math.pow(10, db / 20) : 0);
 
+        // Tight kick/sub band: bins 1..2 (~86..258Hz) — isolates punchy kick from muddy bassline
+        let subSq = 0;
+        const subEnd = Math.min(3, fLen);
+        for (let i = 1; i < subEnd; i++) {
+          const m = toLin(this.floatFreqData[i]);
+          subSq += m * m;
+        }
+        const rawSub = subEnd > 1 ? Math.sqrt(subSq / (subEnd - 1)) : 0;
+
         // Bass / kick band: bins 1..4 (~86..430Hz)
         let bassSq = 0;
         const bEnd = Math.min(5, fLen);
@@ -964,7 +1026,17 @@ export class TetrisChiptunePlayer {
         }
         const rawMid = mEnd > mStart ? Math.sqrt(midSq / (mEnd - mStart)) : 0;
 
-        // 3) Instant 4.8kHz+ high-pass side-chain RMS for 8-bit white-noise drums ("пшыки")
+        // Snare crack / clap / transient body: bins 18..48 (~1.55..4.13kHz)
+        let snareSq = 0;
+        const sStart = Math.min(18, fLen);
+        const sEnd = Math.min(48, fLen);
+        for (let i = sStart; i < sEnd; i++) {
+          const m = toLin(this.floatFreqData[i]);
+          snareSq += m * m;
+        }
+        const rawSnare = sEnd > sStart ? Math.sqrt(snareSq / (sEnd - sStart)) : 0;
+
+        // 3) Instant 4.8kHz+ high-pass side-chain RMS for hi-hats, cymbals & 8-bit noise drums ("пшыки")
         let rawPshh = 0;
         if (this.pshhAnalyser && this.pshhTimeData) {
           this.pshhAnalyser.getFloatTimeDomainData(this.pshhTimeData);
@@ -983,10 +1055,12 @@ export class TetrisChiptunePlayer {
           ? Math.max(0.18, this.audioEl?.volume ?? 0.9)
           : Math.max(0.02, this.getVolumeScale() * 3.8);
 
-        rmsLin = (rawRms / volNorm) * 100; // Matches measured scale: ~5 quiet, ~12 verse, ~19-26 heavy chorus
-        bassLin = (rawBass / volNorm) * 1000; // ~2-26 quiet, ~35-58 verse, ~65-170 heavy/kick
-        midLin = (rawMid / volNorm) * 1000; // ~4-10 quiet, ~10-13 verse, ~15-22 full wall of sound
-        pshhLin = (rawPshh / volNorm) * 100; // Instant 4.8kHz+ noise energy ("пшыки")
+        rmsLin = (rawRms / volNorm) * 100; // 8-bit: ~5..24, regular mastered: ~12..48
+        subKickLin = (rawSub / volNorm) * 1000;
+        bassLin = (rawBass / volNorm) * 1000; // 8-bit: ~2..58, regular: ~25..170
+        midLin = (rawMid / volNorm) * 1000; // 8-bit: ~2..13, regular: ~7..28
+        snareLin = (rawSnare / volNorm) * 1000;
+        pshhLin = (rawPshh / volNorm) * 100;
 
         gotAudio = rmsLin > 0.25;
       } catch {
@@ -995,67 +1069,231 @@ export class TetrisChiptunePlayer {
     }
 
     if (gotAudio) {
-      // --- 1. Sustained multi-instrument power ("шквал" & Drive color: Blue -> Orange -> Red) ---
-      // Calibrated to exact Web Audio Blackman-windowed FFT + time-domain RMS measurements across MP3 tracks.
-      // Never uses a rising floor that would cancel out long choruses after 3 seconds!
-      const powerScore = Math.max(0, Math.min(1, (rmsLin - 8.0) / 10.5)); // <=8 quiet/blue, 13.2 mid, >=18.5 full
-      const richnessScore = Math.max(0, Math.min(1, (midLin - 3.6) / 3.4)); // <=3.6 sparse intro, >=7.0 dense wall of sound
-      const bassDrive = Math.max(0, Math.min(1, (bassLin - 11.0) / 15.0)); // <=11 light, >=26 heavy low-end
-      const rawHeavy = Math.max(0, Math.min(1, powerScore * 0.45 + richnessScore * 0.4 + bassDrive * 0.15));
+      // Auto-switch between 'regular' and 'chiptune' ONLY for custom user songs;
+      // built-in 8-bit themes & covers stay locked to the tuned 'chiptune' profile.
+      if (isCustomTrackId(this.activeTrackId)) {
+        if (rmsLin > 2.5) {
+          this.regRmsAvg += (rmsLin - this.regRmsAvg) * lerpRate(0.9);
+          this.regMidAvg += (midLin - this.regMidAvg) * lerpRate(0.9);
+          this.regBassAvg += (bassLin - this.regBassAvg) * lerpRate(0.9);
+        }
+        const looksLoudRegular =
+          rmsLin > 19.5 || midLin > 8.6 || bassLin > 38;
+        const looksSparseChiptune =
+          rmsLin > 4.2 &&
+          this.regRmsAvg < 14.5 &&
+          this.regMidAvg < 6.4 &&
+          this.regBassAvg < 24;
 
-      const driveTau = rawHeavy > this.neonDriveFast ? 0.14 : 0.28;
-      this.neonDriveFast += (rawHeavy - this.neonDriveFast) * lerpRate(driveTau);
-      this.neonMood = Math.max(0, Math.min(1, this.neonDriveFast));
-
-      // --- 2. Crisp 8-bit "пшык" noise drum + kick transient detector (with short cooldown) ---
-      this.neonDrumCooldownSec = Math.max(0, this.neonDrumCooldownSec - dt);
-      const pshhTau = pshhLin < this.neonPshhAvg ? 0.08 : 0.22;
-      this.neonPshhAvg += (pshhLin - this.neonPshhAvg) * lerpRate(pshhTau);
-      const kickTau = bassLin < this.neonKickAvg ? 0.09 : 0.24;
-      this.neonKickAvg += (bassLin - this.neonKickAvg) * lerpRate(kickTau);
-
-      const pshhJump = Math.max(
-        0,
-        (pshhLin - this.neonPshhAvg * 1.12) / Math.max(0.55, this.neonPshhAvg * 0.52),
-      );
-      const pshhFlux = Math.max(
-        0,
-        (pshhLin - this.neonPrevPshh) / Math.max(0.75, this.neonPrevPshh * 0.42),
-      );
-      const kickJump = Math.max(
-        0,
-        (bassLin - this.neonKickAvg * 1.18) / Math.max(12, this.neonKickAvg * 0.55),
-      );
-      const kickFlux = Math.max(
-        0,
-        (bassLin - this.neonPrevBass) / Math.max(16, this.neonPrevBass * 0.5),
-      );
-      this.neonPrevPshh = pshhLin;
-      this.neonPrevBass = bassLin;
-
-      const drumCandidate = Math.max(
-        0,
-        Math.min(1, Math.max(pshhJump * 0.95, pshhFlux * 0.85, kickJump * 0.9, kickFlux * 0.8)),
-      );
-      if (drumCandidate > 0.32 && (this.neonDrumCooldownSec <= 0 || drumCandidate > this.neonDrum + 0.25)) {
-        this.neonDrum = Math.max(this.neonDrum, drumCandidate);
-        this.neonDrumCooldownSec = 0.09; // ~90ms hold-off prevents double-trigger blur on fast hits
+        if (this.audioProfile === 'chiptune' && looksLoudRegular) {
+          this.regHighHoldSec += dt;
+          this.regLowHoldSec = 0;
+          if (this.regHighHoldSec >= 0.25) {
+            this.audioProfile = 'regular';
+            this.regHighHoldSec = 0;
+            this.regPrevSub = subKickLin;
+            this.regPrevSnare = snareLin;
+            this.regPrevPshh = pshhLin;
+            this.regSubAvg = Math.max(12, subKickLin);
+            this.regSnareAvg = Math.max(1.8, snareLin);
+            this.regPshhAvg = Math.max(2.0, pshhLin);
+          }
+        } else if (this.audioProfile === 'regular' && looksSparseChiptune) {
+          this.regLowHoldSec += dt;
+          this.regHighHoldSec = 0;
+          if (this.regLowHoldSec >= 3.5) {
+            this.audioProfile = 'chiptune';
+            this.regLowHoldSec = 0;
+            this.neonPrevBass = bassLin;
+            this.neonPrevPshh = pshhLin;
+          }
+        } else {
+          this.regLowHoldSec = Math.max(0, this.regLowHoldSec - dt * 0.5);
+          this.regHighHoldSec = Math.max(0, this.regHighHoldSec - dt * 0.5);
+        }
       } else {
-        this.neonDrum *= Math.exp(-dt / 0.095);
+        this.audioProfile = 'chiptune';
       }
 
-      // --- 3. Bass, mid, high & sustained surge (holds bright for the ENTIRE duration of a heavy section!) ---
-      const bassRaw = Math.max(0, Math.min(1, (bassLin - 6) / 26 + kickJump * 0.55));
-      const midRaw = Math.max(0, Math.min(1, (midLin - 2.0) / 7.2));
-      const highRaw = Math.max(0, Math.min(1, pshhJump * 0.72 + Math.min(1, pshhLin / 6.5) * 0.45));
-      const energyRaw = Math.max(0, Math.min(1, this.neonMood * 0.62 + bassRaw * 0.38));
-      const surgeRaw = Math.max(0, Math.min(1, this.neonMood * 0.95 + Math.max(0, rawHeavy - this.neonMood) * 0.35));
+      if (this.audioProfile === 'regular') {
+        // --- REGULAR MASTERED MUSIC PROFILE (adaptive headroom + kick/snare/hat transients) ---
+        if (rmsLin > 3.5) {
+          const rmsPeakTau = rmsLin > this.regRmsPeak ? 0.22 : 14.0;
+          this.regRmsPeak = Math.max(24, this.regRmsPeak + (rmsLin - this.regRmsPeak) * lerpRate(rmsPeakTau));
 
-      this.neonBass += (bassRaw - this.neonBass) * (bassRaw > this.neonBass ? lerpRate(0.018) : lerpRate(0.12));
-      this.neonMid += (midRaw - this.neonMid) * (midRaw > this.neonMid ? lerpRate(0.024) : lerpRate(0.11));
-      this.neonHigh += (highRaw - this.neonHigh) * (highRaw > this.neonHigh ? lerpRate(0.012) : lerpRate(0.075));
-      this.neonEnergy += (energyRaw - this.neonEnergy) * (energyRaw > this.neonEnergy ? lerpRate(0.03) : lerpRate(0.16));
-      this.neonSurge += (surgeRaw - this.neonSurge) * (surgeRaw > this.neonSurge ? lerpRate(0.09) : lerpRate(0.26));
+          const midPeakTau = midLin > this.regMidPeak ? 0.25 : 14.0;
+          this.regMidPeak = Math.max(10.5, this.regMidPeak + (midLin - this.regMidPeak) * lerpRate(midPeakTau));
+
+          const bassPeakTau = bassLin > this.regBassPeak ? 0.22 : 12.0;
+          this.regBassPeak = Math.max(46, this.regBassPeak + (bassLin - this.regBassPeak) * lerpRate(bassPeakTau));
+        }
+
+        // Dynamic Drive (blue on intro/soft verse, orange on full verse, red ONLY on real chorus/drop peaks)
+        const rmsLo = Math.max(12, this.regRmsPeak * 0.46);
+        const rmsHi = Math.max(rmsLo + 10, this.regRmsPeak * 0.96);
+        const midLo = Math.max(5.0, this.regMidPeak * 0.48);
+        const midHi = Math.max(midLo + 4.5, this.regMidPeak * 0.96);
+        const bassLo = Math.max(20, this.regBassPeak * 0.44);
+        const bassHi = Math.max(bassLo + 18, this.regBassPeak * 0.95);
+
+        const powerScore = Math.max(0, Math.min(1, (rmsLin - rmsLo) / (rmsHi - rmsLo)));
+        const richnessScore = Math.max(0, Math.min(1, (midLin - midLo) / (midHi - midLo)));
+        const bassDrive = Math.max(0, Math.min(1, (bassLin - bassLo) / (bassHi - bassLo)));
+        const rawHeavyLin = Math.max(0, Math.min(1, powerScore * 0.48 + richnessScore * 0.34 + bassDrive * 0.18));
+        const rawHeavy = Math.pow(rawHeavyLin, 1.35);
+
+        const driveTau = rawHeavy > this.neonDriveFast ? 0.22 : 0.48;
+        this.neonDriveFast += (rawHeavy - this.neonDriveFast) * lerpRate(driveTau);
+        this.neonMood = Math.max(0, Math.min(1, this.neonDriveFast));
+
+        // Multi-band kick + snare/clap + hi-hat transient detector tuned for compressed modern tracks
+        this.neonDrumCooldownSec = Math.max(0, this.neonDrumCooldownSec - dt);
+        const subTau = subKickLin < this.regSubAvg ? 0.08 : 0.26;
+        this.regSubAvg += (subKickLin - this.regSubAvg) * lerpRate(subTau);
+        const snareTau = snareLin < this.regSnareAvg ? 0.08 : 0.25;
+        this.regSnareAvg += (snareLin - this.regSnareAvg) * lerpRate(snareTau);
+        const pshhTau = pshhLin < this.regPshhAvg ? 0.08 : 0.26;
+        this.regPshhAvg += (pshhLin - this.regPshhAvg) * lerpRate(pshhTau);
+
+        const kickJump = Math.max(
+          0,
+          (subKickLin - this.regSubAvg * 1.18) / Math.max(10, this.regSubAvg * 0.48),
+        );
+        const kickFlux = Math.max(
+          0,
+          (subKickLin - this.regPrevSub) / Math.max(10, this.regSubAvg * 0.42),
+        );
+        const snareJump = Math.max(
+          0,
+          (snareLin - this.regSnareAvg * 1.2) / Math.max(1.2, this.regSnareAvg * 0.45),
+        );
+        const snareFlux = Math.max(
+          0,
+          (snareLin - this.regPrevSnare) / Math.max(1.2, this.regSnareAvg * 0.4),
+        );
+        const hatJump = Math.max(
+          0,
+          (pshhLin - this.regPshhAvg * 1.22) / Math.max(1.5, this.regPshhAvg * 0.52),
+        );
+        const hatFlux = Math.max(
+          0,
+          (pshhLin - this.regPrevPshh) / Math.max(1.5, this.regPshhAvg * 0.48),
+        );
+        this.regPrevSub = subKickLin;
+        this.regPrevSnare = snareLin;
+        this.regPrevPshh = pshhLin;
+
+        const drumCandidate = Math.max(
+          0,
+          Math.min(
+            1,
+            Math.max(
+              kickJump * 1.05,
+              kickFlux * 0.92,
+              snareJump * 1.0,
+              snareFlux * 0.9,
+              hatJump * 0.68,
+              hatFlux * 0.6,
+            ),
+          ),
+        );
+        if (drumCandidate > 0.28 && (this.neonDrumCooldownSec <= 0 || drumCandidate > this.neonDrum + 0.22)) {
+          this.neonDrum = Math.max(this.neonDrum, drumCandidate);
+          this.neonDrumCooldownSec = 0.1;
+        } else {
+          this.neonDrum *= Math.exp(-dt / 0.085);
+        }
+
+        // Dynamic VU / speaker / neon bands scaled to the track's own peaks with real bounce headroom
+        const bassRaw = Math.max(
+          0,
+          Math.min(1, (bassLin - bassLo * 0.55) / Math.max(24, this.regBassPeak * 0.72) + kickJump * 0.52),
+        );
+        const midRaw = Math.max(
+          0,
+          Math.min(1, (midLin - midLo * 0.5) / Math.max(8, this.regMidPeak * 0.72)),
+        );
+        const highRaw = Math.max(
+          0,
+          Math.min(
+            1,
+            hatJump * 0.75 +
+              snareJump * 0.35 +
+              Math.max(0, Math.min(1, (pshhLin - this.regPshhAvg * 0.6) / Math.max(4, this.regPshhAvg * 1.1))) *
+                0.32,
+          ),
+        );
+        const energyRaw = Math.max(0, Math.min(1, this.neonMood * 0.42 + bassRaw * 0.38 + this.neonDrum * 0.28));
+        const surgeRaw = Math.max(0, Math.min(1, this.neonMood * 0.85 + Math.max(0, rawHeavy - this.neonMood) * 0.45));
+
+        this.neonBass += (bassRaw - this.neonBass) * (bassRaw > this.neonBass ? lerpRate(0.016) : lerpRate(0.095));
+        this.neonMid += (midRaw - this.neonMid) * (midRaw > this.neonMid ? lerpRate(0.024) : lerpRate(0.095));
+        this.neonHigh += (highRaw - this.neonHigh) * (highRaw > this.neonHigh ? lerpRate(0.012) : lerpRate(0.065));
+        this.neonEnergy += (energyRaw - this.neonEnergy) * (energyRaw > this.neonEnergy ? lerpRate(0.028) : lerpRate(0.13));
+        this.neonSurge += (surgeRaw - this.neonSurge) * (surgeRaw > this.neonSurge ? lerpRate(0.11) : lerpRate(0.3));
+      } else {
+        // --- 1. Sustained multi-instrument power ("шквал" & Drive color: Blue -> Orange -> Red) ---
+        // Calibrated to exact Web Audio Blackman-windowed FFT + time-domain RMS measurements across 8-bit tracks.
+        // Never uses a rising floor that would cancel out long choruses after 3 seconds!
+        const powerScore = Math.max(0, Math.min(1, (rmsLin - 8.0) / 10.5)); // <=8 quiet/blue, 13.2 mid, >=18.5 full
+        const richnessScore = Math.max(0, Math.min(1, (midLin - 3.6) / 3.4)); // <=3.6 sparse intro, >=7.0 dense wall of sound
+        const bassDrive = Math.max(0, Math.min(1, (bassLin - 11.0) / 15.0)); // <=11 light, >=26 heavy low-end
+        const rawHeavy = Math.max(0, Math.min(1, powerScore * 0.45 + richnessScore * 0.4 + bassDrive * 0.15));
+
+        const driveTau = rawHeavy > this.neonDriveFast ? 0.14 : 0.28;
+        this.neonDriveFast += (rawHeavy - this.neonDriveFast) * lerpRate(driveTau);
+        this.neonMood = Math.max(0, Math.min(1, this.neonDriveFast));
+
+        // --- 2. Crisp 8-bit "пшык" noise drum + kick transient detector (with short cooldown) ---
+        this.neonDrumCooldownSec = Math.max(0, this.neonDrumCooldownSec - dt);
+        const pshhTau = pshhLin < this.neonPshhAvg ? 0.08 : 0.22;
+        this.neonPshhAvg += (pshhLin - this.neonPshhAvg) * lerpRate(pshhTau);
+        const kickTau = bassLin < this.neonKickAvg ? 0.09 : 0.24;
+        this.neonKickAvg += (bassLin - this.neonKickAvg) * lerpRate(kickTau);
+
+        const pshhJump = Math.max(
+          0,
+          (pshhLin - this.neonPshhAvg * 1.12) / Math.max(0.55, this.neonPshhAvg * 0.52),
+        );
+        const pshhFlux = Math.max(
+          0,
+          (pshhLin - this.neonPrevPshh) / Math.max(0.75, this.neonPrevPshh * 0.42),
+        );
+        const kickJump = Math.max(
+          0,
+          (bassLin - this.neonKickAvg * 1.18) / Math.max(12, this.neonKickAvg * 0.55),
+        );
+        const kickFlux = Math.max(
+          0,
+          (bassLin - this.neonPrevBass) / Math.max(16, this.neonPrevBass * 0.5),
+        );
+        this.neonPrevPshh = pshhLin;
+        this.neonPrevBass = bassLin;
+
+        const drumCandidate = Math.max(
+          0,
+          Math.min(1, Math.max(pshhJump * 0.95, pshhFlux * 0.85, kickJump * 0.9, kickFlux * 0.8)),
+        );
+        if (drumCandidate > 0.32 && (this.neonDrumCooldownSec <= 0 || drumCandidate > this.neonDrum + 0.25)) {
+          this.neonDrum = Math.max(this.neonDrum, drumCandidate);
+          this.neonDrumCooldownSec = 0.09; // ~90ms hold-off prevents double-trigger blur on fast hits
+        } else {
+          this.neonDrum *= Math.exp(-dt / 0.095);
+        }
+
+        // --- 3. Bass, mid, high & sustained surge (holds bright for the ENTIRE duration of a heavy section!) ---
+        const bassRaw = Math.max(0, Math.min(1, (bassLin - 6) / 26 + kickJump * 0.55));
+        const midRaw = Math.max(0, Math.min(1, (midLin - 2.0) / 7.2));
+        const highRaw = Math.max(0, Math.min(1, pshhJump * 0.72 + Math.min(1, pshhLin / 6.5) * 0.45));
+        const energyRaw = Math.max(0, Math.min(1, this.neonMood * 0.62 + bassRaw * 0.38));
+        const surgeRaw = Math.max(0, Math.min(1, this.neonMood * 0.95 + Math.max(0, rawHeavy - this.neonMood) * 0.35));
+
+        this.neonBass += (bassRaw - this.neonBass) * (bassRaw > this.neonBass ? lerpRate(0.018) : lerpRate(0.12));
+        this.neonMid += (midRaw - this.neonMid) * (midRaw > this.neonMid ? lerpRate(0.024) : lerpRate(0.11));
+        this.neonHigh += (highRaw - this.neonHigh) * (highRaw > this.neonHigh ? lerpRate(0.012) : lerpRate(0.075));
+        this.neonEnergy += (energyRaw - this.neonEnergy) * (energyRaw > this.neonEnergy ? lerpRate(0.03) : lerpRate(0.16));
+        this.neonSurge += (surgeRaw - this.neonSurge) * (surgeRaw > this.neonSurge ? lerpRate(0.09) : lerpRate(0.26));
+      }
     } else {
       // Punchy fallback beat pulse when browser blocks spectrum capture; keep Drive cool blue instead of fake red
       const t = performance.now() / 1000;
@@ -1085,6 +1323,7 @@ export class TetrisChiptunePlayer {
       surge: this.neonSurge,
       mood: this.neonMood,
       active: true,
+      profile: this.audioProfile,
     };
   }
 
