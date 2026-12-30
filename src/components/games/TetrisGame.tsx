@@ -37,9 +37,11 @@ import {
   addOrReplaceCustomTrack,
   getSharedTetrisPlayer,
   getTetrisTrackMeta,
+  isCustomTrackId,
   MAX_CUSTOM_TRACKS,
   removeCustomTrack,
   selectTetrisMusicTrack,
+  setTetrisCustomNeonProfile,
   setTetrisLifecycle,
   setTetrisMusicVolumeLevel,
   setTetrisSpeakersMode,
@@ -419,7 +421,8 @@ export function TetrisGame({
   const speakersRef = useRef<TetrisSpeakersHandle | null>(null);
 
   const musicStore = useTetrisMusicStore();
-  const { trackId, musicVolume, musicPaused, speakersMode, customTracks } = musicStore;
+  const { trackId, musicVolume, musicPaused, speakersMode, customTracks, customNeonProfile } = musicStore;
+  const isPlayingCustom = speakersMode && isCustomTrackId(trackId);
   const activeTrackMeta = getTetrisTrackMeta(trackId);
 
   const [boardSize, setBoardSize] = useState<{ w: number; h: number }>({ w: 200, h: 400 });
@@ -1573,8 +1576,8 @@ export function TetrisGame({
       const isRegularHeat = sample?.profile === 'regular';
       const heatTau = isRegularHeat
         ? targetHeat > neonHeatRef.current
-          ? 0.32
-          : 0.62
+          ? 0.14
+          : 0.32
         : targetHeat > neonHeatRef.current
           ? 0.22
           : 0.45;
@@ -1744,14 +1747,12 @@ export function TetrisGame({
           const slowShimmer = 0.5 + 0.5 * Math.sin(now * 0.0054);
 
           if (isRegular) {
-            // Regular mastered tracks: steady musical glow (so orange & red shine richly) with smooth, unmistakable kick/snare pulses
-            const wallOfSound = Math.min(1, Math.max(0, neonHeatRef.current * 0.8 + sample.surge * 0.2));
-            const shimmerBoost = wallOfSound * (0.02 + slowShimmer * 0.08);
-            const sustainLevel = wallOfSound * 0.44 + shimmerBoost;
-            const beatLevel = Math.pow(beatPunch, 1.35) * 0.42;
-            const baseGlow = Math.max(sustainLevel, beatLevel);
-            brightness = Math.min(1, baseGlow + drumHit * (0.58 - baseGlow * 0.22));
-            surge = Math.min(1, Math.max(sample.surge * 0.78, wallOfSound * (0.45 + slowShimmer * 0.16), drumHit * 0.85));
+            // Continuous music-reactive wave + crisp spectral-flux/kick onset punch
+            const beatWave = Math.min(1, sample.bass * 0.54 + sample.energy * 0.28 + sample.mid * 0.18);
+            const baseGlow = 0.08 + neonHeatRef.current * 0.24 + beatWave * 0.38;
+            const regularDrumHit = Math.min(1, Math.pow(sample.drum, 1.05));
+            brightness = Math.min(1, baseGlow + regularDrumHit * (0.5 - baseGlow * 0.22));
+            surge = Math.min(1, Math.max(sample.surge * 0.85, beatWave * 0.62, regularDrumHit * 0.88));
           } else {
             const wallOfSound = Math.min(1, Math.max(0, neonHeatRef.current * 0.92 + sample.surge * 0.42));
             const shimmerBoost = wallOfSound * (0.04 + slowShimmer * 0.16);
@@ -2168,6 +2169,59 @@ export function TetrisGame({
                 <p className="kadr-muted-text -mt-1.5 text-[11px] leading-snug">
                   Плавный перелив всех цветов RGB по краям поля с ускорением на битах.
                 </p>
+              )}
+
+              {isPlayingCustom && (
+                <div className="kadr-subsurface flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2">
+                  <div className="min-w-0">
+                    <span className="block text-[11px] font-semibold">Реакция для «Моей музыки»</span>
+                    <span className="kadr-muted-text block text-[10px]">
+                      {customNeonProfile === 'chiptune'
+                        ? 'Сейчас: режим 8-бит'
+                        : 'Сейчас: обычная музыка'}
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <span
+                      className={`text-[10px] font-semibold ${
+                        customNeonProfile === 'regular' ? 'text-blue-600 dark:text-blue-400' : 'kadr-muted-text'
+                      }`}
+                    >
+                      Обычн.
+                    </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={customNeonProfile === 'chiptune'}
+                      aria-label={
+                        customNeonProfile === 'chiptune'
+                          ? 'Переключить реакцию неона на обычную музыку'
+                          : 'Переключить реакцию неона на 8-бит'
+                      }
+                      onClick={() =>
+                        setTetrisCustomNeonProfile(customNeonProfile === 'chiptune' ? 'regular' : 'chiptune')
+                      }
+                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors ${
+                        customNeonProfile === 'chiptune'
+                          ? 'border-blue-600 bg-blue-600 dark:border-blue-500 dark:bg-blue-500'
+                          : 'border-slate-300 bg-slate-200 dark:border-slate-600 dark:bg-slate-700'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                          customNeonProfile === 'chiptune' ? 'translate-x-4' : 'translate-x-0.5'
+                        }`}
+                      />
+                    </button>
+                    <span
+                      className={`text-[10px] font-semibold ${
+                        customNeonProfile === 'chiptune' ? 'text-blue-600 dark:text-blue-400' : 'kadr-muted-text'
+                      }`}
+                    >
+                      8-бит
+                    </span>
+                  </div>
+                </div>
               )}
 
               {/* Curated Swatches + Custom Color Picker */}
@@ -2593,6 +2647,59 @@ export function TetrisGame({
                 </p>
               )}
 
+              {customTracks.length > 0 && (
+                <div className="kadr-subsurface mt-2.5 flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2">
+                  <div className="min-w-0">
+                    <span className="block text-[11px] font-semibold">Реакция неона</span>
+                    <span className="kadr-muted-text block text-[10px]">
+                      {customNeonProfile === 'chiptune'
+                        ? 'Для своих песен: 8-бит'
+                        : 'Для своих песен: обычная музыка'}
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <span
+                      className={`text-[10px] font-semibold ${
+                        customNeonProfile === 'regular' ? 'text-blue-600 dark:text-blue-400' : 'kadr-muted-text'
+                      }`}
+                    >
+                      Обычн.
+                    </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={customNeonProfile === 'chiptune'}
+                      aria-label={
+                        customNeonProfile === 'chiptune'
+                          ? 'Переключить реакцию неона на обычную музыку'
+                          : 'Переключить реакцию неона на 8-бит'
+                      }
+                      onClick={() =>
+                        setTetrisCustomNeonProfile(customNeonProfile === 'chiptune' ? 'regular' : 'chiptune')
+                      }
+                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors ${
+                        customNeonProfile === 'chiptune'
+                          ? 'border-blue-600 bg-blue-600 dark:border-blue-500 dark:bg-blue-500'
+                          : 'border-slate-300 bg-slate-200 dark:border-slate-600 dark:bg-slate-700'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                          customNeonProfile === 'chiptune' ? 'translate-x-4' : 'translate-x-0.5'
+                        }`}
+                      />
+                    </button>
+                    <span
+                      className={`text-[10px] font-semibold ${
+                        customNeonProfile === 'chiptune' ? 'text-blue-600 dark:text-blue-400' : 'kadr-muted-text'
+                      }`}
+                    >
+                      8-бит
+                    </span>
+                  </div>
+                </div>
+              )}
+
               <div className="mt-2.5 flex items-center justify-between gap-2">
                 {customTracks.length < MAX_CUSTOM_TRACKS ? (
                   <button
@@ -2623,6 +2730,40 @@ export function TetrisGame({
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
+            {isPlayingCustom && (
+              <div
+                className="kadr-control flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2"
+                title="Переключить реакцию неона для своей музыки: обычная или 8-бит"
+              >
+                <span className="text-[10px] font-semibold whitespace-nowrap">
+                  {customNeonProfile === 'chiptune' ? '8-бит' : 'Обычн.'}
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={customNeonProfile === 'chiptune'}
+                  aria-label={
+                    customNeonProfile === 'chiptune'
+                      ? 'Реакция неона 8-бит — переключить на обычную'
+                      : 'Реакция неона обычная — переключить на 8-бит'
+                  }
+                  onClick={() =>
+                    setTetrisCustomNeonProfile(customNeonProfile === 'chiptune' ? 'regular' : 'chiptune')
+                  }
+                  className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full border transition-colors ${
+                    customNeonProfile === 'chiptune'
+                      ? 'border-blue-600 bg-blue-600 dark:border-blue-500 dark:bg-blue-500'
+                      : 'border-slate-300 bg-slate-200 dark:border-slate-600 dark:bg-slate-700'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-2.5 w-2.5 transform rounded-full bg-white shadow transition-transform ${
+                      customNeonProfile === 'chiptune' ? 'translate-x-3.5' : 'translate-x-0.5'
+                    }`}
+                  />
+                </button>
+              </div>
+            )}
             <button
               type="button"
               onClick={() => setCustomSongsOpen((v) => !v)}
