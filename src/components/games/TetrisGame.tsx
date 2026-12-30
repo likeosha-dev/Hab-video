@@ -129,11 +129,14 @@ const GUITAR_NEON_SWATCHES = [
   { hex: '#4ade80', label: 'Салатовый' },
 ] as const;
 
+type GuitarNeonMode = 'drive' | 'custom';
+
 interface NeonPrefs {
   enabled: boolean;
   mode: NeonMode;
   color: string;
   intensity: number; // 0..100
+  guitarMode: GuitarNeonMode;
   guitarColor: string;
   guitarIntensity: number; // 0..100
 }
@@ -153,6 +156,7 @@ function loadNeonPrefs(): NeonPrefs {
     mode: 'theme',
     color: '#38bdf8',
     intensity: DEFAULT_NEON_INTENSITY,
+    guitarMode: 'drive',
     guitarColor: DEFAULT_GUITAR_NEON_COLOR,
     guitarIntensity: DEFAULT_GUITAR_NEON_INTENSITY,
   };
@@ -172,9 +176,10 @@ function loadNeonPrefs(): NeonPrefs {
               : 'theme';
       const color = isHexColor(parsed.color) ? parsed.color : '#38bdf8';
       const intensity = clampIntensity(parsed.intensity, DEFAULT_NEON_INTENSITY);
+      const guitarMode: GuitarNeonMode = parsed.guitarMode === 'custom' ? 'custom' : 'drive';
       const guitarColor = isHexColor(parsed.guitarColor) ? parsed.guitarColor : DEFAULT_GUITAR_NEON_COLOR;
       const guitarIntensity = clampIntensity(parsed.guitarIntensity, DEFAULT_GUITAR_NEON_INTENSITY);
-      return { enabled, mode, color, intensity, guitarColor, guitarIntensity };
+      return { enabled, mode, color, intensity, guitarMode, guitarColor, guitarIntensity };
     }
   } catch {
     // Ignore storage errors
@@ -241,6 +246,39 @@ function dynamicRockColor(heat: number): { r: number; g: number; b: number } {
     r: Math.round(255 - 10 * s),
     g: Math.round(134 + (32 - 134) * s),
     b: Math.round(18 + (36 - 18) * s),
+  };
+}
+
+function dynamicGuitarColor(heat: number): { r: number; g: number; b: number } {
+  const h = Math.max(0, Math.min(1, heat));
+  // Same Drive colors (blue -> orange -> red) in a distinctly brighter/different shade:
+  // 0.00..0.42: bright icy sky-cyan blue (vs deep electric blue main strip)
+  // 0.42..0.64: luminous golden-tangerine orange (vs deeper burnt orange main strip)
+  // 0.64..1.00: bright glowing coral-red (vs deep crimson red main strip)
+  if (h <= 0.42) {
+    const s = h / 0.42;
+    return {
+      r: Math.round(112 + 28 * s),
+      g: Math.round(220 + 26 * s),
+      b: 255,
+    };
+  }
+  if (h < 0.64) {
+    const raw = (h - 0.42) / 0.22;
+    const s = raw * raw * (3 - 2 * raw);
+    const warmBridge = Math.sin(s * Math.PI);
+    return {
+      r: Math.min(255, Math.round(140 + (255 - 140) * s + warmBridge * 20)),
+      g: Math.max(120, Math.min(255, Math.round(246 + (192 - 246) * s - warmBridge * 12))),
+      b: Math.max(36, Math.min(255, Math.round(255 + (52 - 255) * s - warmBridge * 18))),
+    };
+  }
+  const raw = (h - 0.64) / 0.36;
+  const s = raw * raw * (3 - 2 * raw);
+  return {
+    r: 255,
+    g: Math.round(192 + (98 - 192) * s),
+    b: Math.round(52 + (104 - 52) * s),
   };
 }
 
@@ -478,6 +516,8 @@ export function TetrisGame({
   neonEnabledRef.current = neonPrefs.enabled;
   const neonIntensityRef = useRef(neonPrefs.intensity);
   neonIntensityRef.current = neonPrefs.intensity;
+  const guitarModeRef = useRef<GuitarNeonMode>(neonPrefs.guitarMode);
+  guitarModeRef.current = neonPrefs.guitarMode;
   const guitarNeonRgbRef = useRef(hexToRgb(neonPrefs.guitarColor));
   guitarNeonRgbRef.current = hexToRgb(neonPrefs.guitarColor);
   const guitarIntensityRef = useRef(neonPrefs.guitarIntensity);
@@ -1118,6 +1158,7 @@ export function TetrisGame({
         mode: patch.mode ?? prev.mode,
         color: patch.color && isHexColor(patch.color) ? patch.color : prev.color,
         intensity: patch.intensity !== undefined ? clampIntensity(patch.intensity, DEFAULT_NEON_INTENSITY) : prev.intensity,
+        guitarMode: patch.guitarMode ?? prev.guitarMode,
         guitarColor: patch.guitarColor && isHexColor(patch.guitarColor) ? patch.guitarColor : prev.guitarColor,
         guitarIntensity:
           patch.guitarIntensity !== undefined
@@ -1159,7 +1200,16 @@ export function TetrisGame({
     if (!isHexColor(hex)) return;
     updateNeonPrefs({
       enabled: true,
+      guitarMode: 'custom',
       guitarColor: hex,
+      guitarIntensity: neonPrefs.guitarIntensity === 0 ? DEFAULT_GUITAR_NEON_INTENSITY : neonPrefs.guitarIntensity,
+    });
+  };
+
+  const handleSetGuitarDriveMode = () => {
+    updateNeonPrefs({
+      enabled: true,
+      guitarMode: 'drive',
       guitarIntensity: neonPrefs.guitarIntensity === 0 ? DEFAULT_GUITAR_NEON_INTENSITY : neonPrefs.guitarIntensity,
     });
   };
@@ -1347,6 +1397,10 @@ export function TetrisGame({
       smoothSurgeL: 0,
       smoothSurgeR: 0,
       guitarColorKey: '',
+      guitarR: -1,
+      guitarG: -1,
+      guitarB: -1,
+      lastGuitarColorUpdateTs: 0,
       guitarOpL: -1,
       guitarOpR: -1,
       guitarScaleL: -1,
@@ -1940,12 +1994,30 @@ export function TetrisGame({
           if (rEdge) rEdge.style.opacity = edgeOpR.toFixed(3);
         }
 
-        // Independent second neon burst: guitar / mid-frequency riff attacks with custom color & strength
+        // Independent second neon burst: guitar / mid-frequency riff attacks.
+        // In Drive mode with guitarMode === 'drive', follows the same blue/orange/red palette in a distinct brighter shade!
         const gs = guitarIntensityRef.current / 100;
-        const gRgb = guitarNeonRgbRef.current;
-        const gKey = `${gRgb.r},${gRgb.g},${gRgb.b}`;
-        if (neonCache.guitarColorKey !== gKey) {
+        const followDriveShade = mode === 'dynamic' && guitarModeRef.current === 'drive';
+        const gRgb = followDriveShade
+          ? dynamicGuitarColor(neonHeatRef.current)
+          : guitarNeonRgbRef.current;
+        const gKey = followDriveShade ? `d:${gRgb.r},${gRgb.g},${gRgb.b}` : `c:${gRgb.r},${gRgb.g},${gRgb.b}`;
+        const gColorDelta =
+          Math.abs(gRgb.r - neonCache.guitarR) +
+          Math.abs(gRgb.g - neonCache.guitarG) +
+          Math.abs(gRgb.b - neonCache.guitarB);
+        const shouldPaintGuitarColor =
+          neonCache.guitarColorKey === '' ||
+          (!followDriveShade && neonCache.guitarColorKey !== gKey) ||
+          (followDriveShade &&
+            (neonCache.guitarColorKey[0] !== 'd' ||
+              (gColorDelta >= 10 && now - neonCache.lastGuitarColorUpdateTs >= 105)));
+        if (shouldPaintGuitarColor) {
           neonCache.guitarColorKey = gKey;
+          neonCache.guitarR = gRgb.r;
+          neonCache.guitarG = gRgb.g;
+          neonCache.guitarB = gRgb.b;
+          neonCache.lastGuitarColorUpdateTs = now;
           const gCoreGrad = `linear-gradient(to bottom, rgba(${gRgb.r},${gRgb.g},${gRgb.b},0) 0%, rgba(${gRgb.r},${gRgb.g},${gRgb.b},1) 30%, rgba(${gRgb.r},${gRgb.g},${gRgb.b},1) 70%, rgba(${gRgb.r},${gRgb.g},${gRgb.b},0) 100%)`;
           if (lGuitarCore) lGuitarCore.style.background = gCoreGrad;
           if (rGuitarCore) rGuitarCore.style.background = gCoreGrad;
@@ -2522,15 +2594,41 @@ export function TetrisGame({
 
               {/* Independent Second Burst (Guitar / Mid-Range) Color & Intensity */}
               <div className="kadr-divider space-y-2 border-t pt-2.5">
-                <div className="flex items-center justify-between text-[11px]">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
                   <span className="font-semibold">Второй всплеск (гитара / СЧ)</span>
                   <span className="kadr-muted-text font-mono text-[10px] uppercase">
-                    {neonPrefs.guitarIntensity === 0 ? 'Выкл' : neonPrefs.guitarColor}
+                    {neonPrefs.guitarIntensity === 0
+                      ? 'Выкл'
+                      : neonPrefs.mode === 'dynamic' && neonPrefs.guitarMode === 'drive'
+                        ? 'Оттенок Драйва'
+                        : neonPrefs.guitarColor}
                   </span>
                 </div>
+                {neonPrefs.mode === 'dynamic' && (
+                  <button
+                    type="button"
+                    onClick={handleSetGuitarDriveMode}
+                    aria-pressed={neonPrefs.guitarMode === 'drive'}
+                    className={`flex w-full items-center justify-center gap-1.5 rounded-lg border px-2 py-1 text-[10px] font-semibold transition-colors ${
+                      neonPrefs.guitarMode === 'drive'
+                        ? 'border-blue-500/70 bg-blue-500/10 text-blue-700 dark:text-blue-300'
+                        : 'kadr-subsurface kadr-muted-text hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="h-2.5 w-2.5 rounded-full"
+                      style={{
+                        background: 'linear-gradient(135deg, #70dcff 0%, #ffc034 52%, #ff6268 100%)',
+                      }}
+                    />
+                    В тон Драйва (другой оттенок)
+                  </button>
+                )}
                 <div className="flex items-center justify-between gap-1.5">
                   {GUITAR_NEON_SWATCHES.map((sw) => {
                     const selected =
+                      !(neonPrefs.mode === 'dynamic' && neonPrefs.guitarMode === 'drive') &&
                       neonPrefs.guitarColor.toLowerCase() === sw.hex.toLowerCase();
                     return (
                       <button
