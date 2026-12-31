@@ -3320,40 +3320,6 @@ export function TetrisGame({
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
-            {isPlayingCustom && (
-              <div
-                className="kadr-control flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2"
-                title="Переключить реакцию неона для своей музыки: обычная или 8-бит"
-              >
-                <span className="text-[10px] font-semibold whitespace-nowrap">
-                  {customNeonProfile === 'chiptune' ? '8-бит' : 'Обычн.'}
-                </span>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={customNeonProfile === 'chiptune'}
-                  aria-label={
-                    customNeonProfile === 'chiptune'
-                      ? 'Реакция неона 8-бит — переключить на обычную'
-                      : 'Реакция неона обычная — переключить на 8-бит'
-                  }
-                  onClick={() =>
-                    setTetrisCustomNeonProfile(customNeonProfile === 'chiptune' ? 'regular' : 'chiptune')
-                  }
-                  className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full border transition-colors ${
-                    customNeonProfile === 'chiptune'
-                      ? 'border-blue-600 bg-blue-600 dark:border-blue-500 dark:bg-blue-500'
-                      : 'border-slate-300 bg-slate-200 dark:border-slate-600 dark:bg-slate-700'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-2.5 w-2.5 transform rounded-full bg-white shadow transition-transform ${
-                      customNeonProfile === 'chiptune' ? 'translate-x-3.5' : 'translate-x-0.5'
-                    }`}
-                  />
-                </button>
-              </div>
-            )}
             <button
               type="button"
               onClick={() => setCustomSongsOpen((v) => !v)}

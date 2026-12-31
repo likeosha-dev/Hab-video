@@ -20,18 +20,36 @@ export function ScrollingTrackText({
     const inner = innerRef.current;
     if (!container || !inner) return;
 
+    let cancelled = false;
     const measure = () => {
-      const diff = Math.ceil(inner.scrollWidth - container.clientWidth);
-      const next = diff > 2 ? diff + 4 : 0;
+      if (cancelled) return;
+      const containerW = container.getBoundingClientRect().width || container.clientWidth;
+      const innerW = Math.max(inner.scrollWidth, inner.getBoundingClientRect().width);
+      const diff = Math.ceil(innerW - containerW);
+      const next = diff > 1 ? diff + 6 : 0;
       setOverflowPx((prev) => (prev === next ? prev : next));
     };
 
     measure();
+    const rafId = window.requestAnimationFrame(measure);
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      void document.fonts.ready.then(measure);
+    }
 
-    if (typeof ResizeObserver === 'undefined') return;
+    if (typeof ResizeObserver === 'undefined') {
+      return () => {
+        cancelled = true;
+        window.cancelAnimationFrame(rafId);
+      };
+    }
     const observer = new ResizeObserver(measure);
     observer.observe(container);
-    return () => observer.disconnect();
+    observer.observe(inner);
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
   }, [text]);
 
   const isScrolling = overflowPx > 0;
@@ -57,9 +75,7 @@ export function ScrollingTrackText({
         ref={innerRef}
         style={marqueeStyle}
         className={`inline-block whitespace-nowrap ${
-          isScrolling
-            ? 'animate-[kadrTextMarquee_var(--kadr-marquee-duration,7s)_ease-in-out_infinite] will-change-transform motion-reduce:animate-none'
-            : ''
+          isScrolling ? 'kadr-text-marquee motion-reduce:animate-none' : ''
         }`}
       >
         {text}

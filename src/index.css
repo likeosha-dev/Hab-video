@@ -983,6 +983,14 @@ html[data-style="neon"] .kadr-header {
   }
 }
 
+.kadr-text-marquee {
+  animation-name: kadrTextMarquee;
+  animation-duration: var(--kadr-marquee-duration, 7s);
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
