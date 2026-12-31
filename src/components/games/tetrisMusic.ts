@@ -1,5 +1,9 @@
 import { useSyncExternalStore } from 'react';
-import { getFeedbackPreferences } from '../../utils/feedback';
+import {
+  DSP_EQ_FREQS,
+  registerSpeakerDspAudioSink,
+  type SpeakerDspState,
+} from './speakerDsp';
 
 export type SynthTrackId = 'theme_a' | 'theme_b' | 'theme_c';
 
@@ -720,6 +724,24 @@ export class TetrisChiptunePlayer {
   private kickAnalyser: AnalyserNode | null = null;
   private pshhSilentGain: GainNode | null = null;
   private mediaSource: MediaElementAudioSourceNode | null = null;
+  // Poweramp-style DSP processing graph (placed before analysers so speaker motion mirrors processed audio)
+  private dspInputGain: GainNode | null = null;
+  private dspPreamp: GainNode | null = null;
+  private dspEqBands: BiquadFilterNode[] = [];
+  private dspBassFilter: BiquadFilterNode | null = null;
+  private dspTrebleFilter: BiquadFilterNode | null = null;
+  private dspMsSplitter: ChannelSplitterNode | null = null;
+  private dspMidSum: GainNode | null = null;
+  private dspSideL: GainNode | null = null;
+  private dspSideR: GainNode | null = null;
+  private dspSideGain: GainNode | null = null;
+  private dspSideNeg: GainNode | null = null;
+  private dspOutL: GainNode | null = null;
+  private dspOutR: GainNode | null = null;
+  private dspMsMerger: ChannelMergerNode | null = null;
+  private dspLimiter: DynamicsCompressorNode | null = null;
+  private dspOutputGain: GainNode | null = null;
+  private dspUnsubscribe: (() => void) | null = null;
   private floatFreqData: Float32Array<ArrayBuffer> | null = null;
   private floatFreqDataL: Float32Array<ArrayBuffer> | null = null;
   private floatFreqDataR: Float32Array<ArrayBuffer> | null = null;
@@ -741,6 +763,13 @@ export class TetrisChiptunePlayer {
   private bassIndex = 0;
   private leadLoops = 0;
   private endedFired = false;
+  private desiredActive = false;
+  private pendingMp3Play = false;
+  private audioPlaySeq = 0;
+  private unlockBound = false;
+  private boundGestureUnlock: (() => void) | null = null;
+  private boundVisibilityUnlock: (() => void) | null = null;
+  private onCtxStateChange: (() => void) | null = null;
   private nextLeadTime = 0;
   private nextBassTime = 0;
   private synthScheduledSec = 0;
@@ -910,29 +939,285 @@ export class TetrisChiptunePlayer {
         this.pshhSilentGain = this.ctx.createGain();
         this.pshhSilentGain.gain.value = 0;
 
-        this.masterGain.connect(this.analyser);
-        this.masterGain.connect(this.stereoTapGain);
+        // Build Poweramp-style DSP chain: Input -> Preamp -> 10-band EQ -> Bass/Treble shelves -> M/S Stereo Expand -> Soft Limiter -> Output
+        this.dspInputGain = this.ctx.createGain();
+        this.dspInputGain.channelCount = 2;
+        this.dspInputGain.channelCountMode = 'explicit';
+        this.dspInputGain.channelInterpretation = 'speakers';
+
+        this.dspPreamp = this.ctx.createGain();
+        this.dspPreamp.gain.value = 1;
+
+        this.dspEqBands = DSP_EQ_FREQS.map((freq) => {
+          const band = this.ctx!.createBiquadFilter();
+          band.type = 'peaking';
+          band.frequency.value = freq;
+          band.Q.value = 1.41;
+          band.gain.value = 0;
+          return band;
+        });
+
+        this.dspBassFilter = this.ctx.createBiquadFilter();
+        this.dspBassFilter.type = 'lowshelf';
+        this.dspBassFilter.frequency.value = 110;
+        this.dspBassFilter.Q.value = 0.707;
+        this.dspBassFilter.gain.value = 0;
+
+        this.dspTrebleFilter = this.ctx.createBiquadFilter();
+        this.dspTrebleFilter.type = 'highshelf';
+        this.dspTrebleFilter.frequency.value = 8000;
+        this.dspTrebleFilter.Q.value = 0.707;
+        this.dspTrebleFilter.gain.value = 0;
+
+        // Mid/Side stereo expand matrix:
+        // L' = 0.5*(L+R) + s*0.5*(L-R), R' = 0.5*(L+R) - s*0.5*(L-R)
+        // s = 1 is exact unity pass-through; s = 0 is mono; s = 2 is wide stereo expand.
+        this.dspMsSplitter = this.ctx.createChannelSplitter(2);
+        this.dspMidSum = this.ctx.createGain();
+        this.dspMidSum.gain.value = 0.5;
+        this.dspSideL = this.ctx.createGain();
+        this.dspSideL.gain.value = 0.5;
+        this.dspSideR = this.ctx.createGain();
+        this.dspSideR.gain.value = -0.5;
+        this.dspSideGain = this.ctx.createGain();
+        this.dspSideGain.gain.value = 1;
+        this.dspSideNeg = this.ctx.createGain();
+        this.dspSideNeg.gain.value = -1;
+        this.dspOutL = this.ctx.createGain();
+        this.dspOutL.gain.value = 1;
+        this.dspOutR = this.ctx.createGain();
+        this.dspOutR.gain.value = 1;
+        this.dspMsMerger = this.ctx.createChannelMerger(2);
+
+        this.dspLimiter = this.ctx.createDynamicsCompressor();
+        this.dspLimiter.threshold.value = 0;
+        this.dspLimiter.knee.value = 0;
+        this.dspLimiter.ratio.value = 1;
+        this.dspLimiter.attack.value = 0.002;
+        this.dspLimiter.release.value = 0.14;
+
+        this.dspOutputGain = this.ctx.createGain();
+        this.dspOutputGain.gain.value = 1;
+
+        this.dspInputGain.connect(this.dspPreamp);
+        let chainNode: AudioNode = this.dspPreamp;
+        for (const band of this.dspEqBands) {
+          chainNode.connect(band);
+          chainNode = band;
+        }
+        chainNode.connect(this.dspBassFilter);
+        this.dspBassFilter.connect(this.dspTrebleFilter);
+        this.dspTrebleFilter.connect(this.dspMsSplitter);
+
+        this.dspMsSplitter.connect(this.dspMidSum, 0);
+        this.dspMsSplitter.connect(this.dspMidSum, 1);
+        this.dspMsSplitter.connect(this.dspSideL, 0);
+        this.dspMsSplitter.connect(this.dspSideR, 1);
+        this.dspSideL.connect(this.dspSideGain);
+        this.dspSideR.connect(this.dspSideGain);
+        this.dspSideGain.connect(this.dspSideNeg);
+
+        this.dspMidSum.connect(this.dspOutL);
+        this.dspSideGain.connect(this.dspOutL);
+        this.dspMidSum.connect(this.dspOutR);
+        this.dspSideNeg.connect(this.dspOutR);
+
+        this.dspOutL.connect(this.dspMsMerger, 0, 0);
+        this.dspOutR.connect(this.dspMsMerger, 0, 1);
+        this.dspMsMerger.connect(this.dspLimiter);
+        this.dspLimiter.connect(this.dspOutputGain);
+
+        // Route synth bus into DSP input, and feed analysers + destination from DSP output
+        this.masterGain.connect(this.dspInputGain);
+        this.dspOutputGain.connect(this.analyser);
+        this.dspOutputGain.connect(this.stereoTapGain);
         this.stereoTapGain.connect(this.channelSplitter);
         this.channelSplitter.connect(this.analyserL, 0);
         this.channelSplitter.connect(this.analyserR, 1);
         this.analyserL.connect(this.pshhSilentGain);
         this.analyserR.connect(this.pshhSilentGain);
-        this.masterGain.connect(this.pshhFilter);
+        this.dspOutputGain.connect(this.pshhFilter);
         this.pshhFilter.connect(this.pshhAnalyser);
         this.pshhAnalyser.connect(this.pshhSilentGain);
-        this.masterGain.connect(this.kickFilter);
+        this.dspOutputGain.connect(this.kickFilter);
         this.kickFilter.connect(this.kickAnalyser);
         this.kickAnalyser.connect(this.pshhSilentGain);
         this.pshhSilentGain.connect(this.ctx.destination);
         this.analyser.connect(this.ctx.destination);
+
+        this.dspUnsubscribe?.();
+        this.dspUnsubscribe = registerSpeakerDspAudioSink((state) => {
+          this.applyDspState(state);
+        });
+
+        this.onCtxStateChange = () => {
+          if (this.ctx?.state === 'running') {
+            this.onContextRunning();
+          }
+        };
+        this.ctx.addEventListener('statechange', this.onCtxStateChange);
       } catch {
         return null;
       }
     }
+    this.bindUnlockListeners();
     if (this.ctx.state === 'suspended') {
-      void this.ctx.resume().catch(() => {});
+      void this.ctx
+        .resume()
+        .then(() => {
+          if (this.ctx?.state === 'running') {
+            this.onContextRunning();
+          }
+        })
+        .catch(() => {});
     }
     return this.ctx;
+  }
+
+  private bindUnlockListeners(): void {
+    if (this.unlockBound || typeof document === 'undefined') return;
+    this.unlockBound = true;
+    const onGesture = () => {
+      this.unlock();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        this.unlock();
+      }
+    };
+    this.boundGestureUnlock = onGesture;
+    this.boundVisibilityUnlock = onVisibility;
+    document.addEventListener('pointerdown', onGesture, { passive: true, capture: true });
+    document.addEventListener('touchstart', onGesture, { passive: true, capture: true });
+    document.addEventListener('keydown', onGesture, { passive: true, capture: true });
+    document.addEventListener('click', onGesture, { passive: true, capture: true });
+    document.addEventListener('visibilitychange', onVisibility, { passive: true });
+  }
+
+  private unbindUnlockListeners(): void {
+    if (!this.unlockBound || typeof document === 'undefined') return;
+    this.unlockBound = false;
+    if (this.boundGestureUnlock) {
+      document.removeEventListener('pointerdown', this.boundGestureUnlock, true);
+      document.removeEventListener('touchstart', this.boundGestureUnlock, true);
+      document.removeEventListener('keydown', this.boundGestureUnlock, true);
+      document.removeEventListener('click', this.boundGestureUnlock, true);
+      this.boundGestureUnlock = null;
+    }
+    if (this.boundVisibilityUnlock) {
+      document.removeEventListener('visibilitychange', this.boundVisibilityUnlock);
+      this.boundVisibilityUnlock = null;
+    }
+  }
+
+  private shouldPlayMp3(): boolean {
+    if (!this.desiredActive || this.playing || !this.isAudioAllowed()) return false;
+    if (this.activeTrackId === 'off') return false;
+    return Boolean(getTetrisTrackMeta(this.activeTrackId)?.audioUrl);
+  }
+
+  private safePlayAudio(audio: HTMLAudioElement): void {
+    const seq = ++this.audioPlaySeq;
+    try {
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            if (seq === this.audioPlaySeq) {
+              this.pendingMp3Play = false;
+            }
+          })
+          .catch((err: unknown) => {
+            if (seq !== this.audioPlaySeq) return;
+            const errName = err instanceof DOMException ? err.name : '';
+            if (errName === 'AbortError') return;
+            this.pendingMp3Play = true;
+          });
+      } else {
+        this.pendingMp3Play = false;
+      }
+    } catch {
+      this.pendingMp3Play = true;
+    }
+  }
+
+  private onContextRunning(): void {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running') return;
+    if (this.playing && !this.endedFired) {
+      if (this.nextLeadTime < ctx.currentTime - 0.12 || this.nextBassTime < ctx.currentTime - 0.12) {
+        const anchor = ctx.currentTime + 0.03;
+        const leadGap = this.nextBassTime - this.nextLeadTime;
+        this.nextLeadTime = anchor;
+        this.nextBassTime = anchor + Math.max(-0.25, Math.min(0.25, leadGap));
+      }
+      this.scheduleLoop();
+    }
+    if (this.shouldPlayMp3() && this.audioEl && this.audioEl.paused && !this.endedFired) {
+      this.syncAudioVolume();
+      this.safePlayAudio(this.audioEl);
+    }
+  }
+
+  public unlock(): void {
+    if (this.ctx && this.ctx.state === 'suspended') {
+      void this.ctx
+        .resume()
+        .then(() => {
+          if (this.ctx?.state === 'running') {
+            this.onContextRunning();
+          }
+        })
+        .catch(() => {});
+    }
+    if ((this.pendingMp3Play || (this.desiredActive && this.audioEl?.paused)) && this.shouldPlayMp3()) {
+      const audio = this.audioEl;
+      if (audio && audio.paused && !this.endedFired) {
+        this.ensureAudioAnalyserConnected(audio);
+        this.syncAudioVolume();
+        this.safePlayAudio(audio);
+      }
+    }
+  }
+
+  private applyDspState(state: SpeakerDspState): void {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state === 'closed') return;
+    const now = ctx.currentTime;
+    const tau = 0.025;
+    const active = state.enabled;
+
+    if (this.dspPreamp) {
+      const targetPreamp = active ? Math.pow(10, state.preampDb / 20) : 1;
+      this.dspPreamp.gain.setTargetAtTime(targetPreamp, now, tau);
+    }
+
+    for (let i = 0; i < this.dspEqBands.length; i++) {
+      const targetDb = active ? (state.bands[i] ?? 0) : 0;
+      this.dspEqBands[i].gain.setTargetAtTime(targetDb, now, tau);
+    }
+
+    if (this.dspBassFilter) {
+      this.dspBassFilter.gain.setTargetAtTime(active ? state.bassDb : 0, now, tau);
+    }
+
+    if (this.dspTrebleFilter) {
+      this.dspTrebleFilter.gain.setTargetAtTime(active ? state.trebleDb : 0, now, tau);
+    }
+
+    if (this.dspSideGain) {
+      const targetSide = active ? Math.max(0, Math.min(2, 1 + state.stereoExpand / 100)) : 1;
+      this.dspSideGain.gain.setTargetAtTime(targetSide, now, tau);
+    }
+
+    if (this.dspLimiter) {
+      const useLimiter = active && state.limiter;
+      this.dspLimiter.threshold.setTargetAtTime(useLimiter ? -1.5 : 0, now, tau);
+      this.dspLimiter.knee.setTargetAtTime(useLimiter ? 6 : 0, now, tau);
+      this.dspLimiter.ratio.setTargetAtTime(useLimiter ? 16 : 1, now, tau);
+      this.dspLimiter.attack.setTargetAtTime(0.002, now, tau);
+      this.dspLimiter.release.setTargetAtTime(0.14, now, tau);
+    }
   }
 
   private ensureAudioAnalyserConnected(audio: HTMLAudioElement): void {
@@ -941,15 +1226,19 @@ export class TetrisChiptunePlayer {
     if (!ctx || !this.analyser) return;
     try {
       this.mediaSource = ctx.createMediaElementSource(audio);
-      this.mediaSource.connect(this.analyser);
-      if (this.stereoTapGain) {
-        this.mediaSource.connect(this.stereoTapGain);
-      }
-      if (this.pshhFilter) {
-        this.mediaSource.connect(this.pshhFilter);
-      }
-      if (this.kickFilter) {
-        this.mediaSource.connect(this.kickFilter);
+      if (this.dspInputGain) {
+        this.mediaSource.connect(this.dspInputGain);
+      } else {
+        this.mediaSource.connect(this.analyser);
+        if (this.stereoTapGain) {
+          this.mediaSource.connect(this.stereoTapGain);
+        }
+        if (this.pshhFilter) {
+          this.mediaSource.connect(this.pshhFilter);
+        }
+        if (this.kickFilter) {
+          this.mediaSource.connect(this.kickFilter);
+        }
       }
     } catch {
       // If browser blocks media element graph capture, keep audio playing normally
@@ -963,17 +1252,26 @@ export class TetrisChiptunePlayer {
       const audio = new Audio();
       audio.loop = false;
       audio.preload = 'auto';
+      audio.addEventListener('canplay', () => {
+        if (this.shouldPlayMp3() && audio.paused && !this.endedFired) {
+          this.syncAudioVolume();
+          this.safePlayAudio(audio);
+        }
+      });
       audio.addEventListener('ended', () => {
         if (this.endedFired) return;
         this.endedFired = true;
+        this.pendingMp3Play = false;
         this.clearAudioSyncTimer();
         this.onTrackEnded?.();
       });
       this.audioEl = audio;
     }
     if (this.currentAudioUrl !== url) {
+      this.audioPlaySeq += 1;
       this.audioEl.pause();
       this.audioEl.src = url;
+      this.audioEl.load();
       this.currentAudioUrl = url;
       this.endedFired = false;
     }
@@ -981,8 +1279,7 @@ export class TetrisChiptunePlayer {
   }
 
   private isAudioAllowed(): boolean {
-    const { soundEnabled } = getFeedbackPreferences();
-    return soundEnabled && this.musicVolume > 0;
+    return this.musicVolume > 0;
   }
 
   private getVolumeScale(): number {
@@ -1010,7 +1307,7 @@ export class TetrisChiptunePlayer {
 
   public isPlaying(): boolean {
     if (this.playing) return true;
-    return Boolean(this.audioEl && !this.audioEl.paused);
+    return Boolean(this.audioEl && !this.audioEl.paused && !this.audioEl.ended);
   }
 
   public setMusicVolume(volume: number): void {
@@ -1113,11 +1410,15 @@ export class TetrisChiptunePlayer {
     }
 
     if (track === 'off') {
+      this.desiredActive = false;
+      this.pendingMp3Play = false;
       this.synthScheduledSec = 0;
       this.synthPausedAtSec = 0;
+      this.audioPlaySeq += 1;
       this.audioEl?.pause();
       return;
     }
+    this.desiredActive = true;
     if (meta?.audioUrl) {
       this.synthScheduledSec = 0;
       this.synthPausedAtSec = 0;
@@ -1137,9 +1438,10 @@ export class TetrisChiptunePlayer {
           void this.ctx.resume().catch(() => {});
         }
         if (audio.paused) {
-          void audio.play().catch(() => {});
+          this.safePlayAudio(audio);
         }
       } else {
+        this.pendingMp3Play = false;
         audio.pause();
       }
       this.audioSyncTimerId = window.setInterval(() => this.syncAudioVolume(), 750);
@@ -1147,12 +1449,15 @@ export class TetrisChiptunePlayer {
     }
 
     if (!this.isAudioAllowed()) {
+      this.pendingMp3Play = false;
       this.audioEl?.pause();
       return;
     }
 
     // Switching to a synthesized chiptune track pauses and rewinds any MP3 track
     if (this.audioEl) {
+      this.pendingMp3Play = false;
+      this.audioPlaySeq += 1;
       this.audioEl.pause();
       try {
         this.audioEl.currentTime = 0;
@@ -1180,7 +1485,9 @@ export class TetrisChiptunePlayer {
     this.nextLeadTime = startAt;
     this.nextBassTime = startAt;
 
-    this.scheduleLoop();
+    if (ctx.state === 'running') {
+      this.scheduleLoop();
+    }
     this.timerId = window.setInterval(() => this.scheduleLoop(), 80);
   }
 
@@ -1242,6 +1549,9 @@ export class TetrisChiptunePlayer {
   }
 
   public stop(): void {
+    this.desiredActive = false;
+    this.pendingMp3Play = false;
+    this.audioPlaySeq += 1;
     this.stopSynth();
     this.clearAudioSyncTimer();
     this.audioEl?.pause();
@@ -1339,10 +1649,17 @@ export class TetrisChiptunePlayer {
     let rmsLin = 0;
     let bassLin = 0;
     let midLin = 0;
+    let hiHarmsLin = 0;
     let kickLin = 0;
     let pshhLin = 0;
     let gotAudio = false;
-    const isMp3 = Boolean(this.audioEl && !this.audioEl.paused);
+    const isMp3 = Boolean(
+      this.audioEl &&
+        !this.audioEl.paused &&
+        !this.audioEl.ended &&
+        this.audioEl.readyState >= 2 &&
+        !this.audioEl.seeking,
+    );
     const hasLiveSpectrumCapture = Boolean(
       this.analyser &&
         this.floatFreqData &&
@@ -1387,6 +1704,16 @@ export class TetrisChiptunePlayer {
         }
         const rawMid = mEnd > mStart ? Math.sqrt(midSq / (mEnd - mStart)) : 0;
 
+        // Upper-harmonic chiptune high band: bins 24..64 (~2.1..5.5kHz) captures crisp square-wave highs
+        let hiSq = 0;
+        const hStart = Math.min(24, fLen);
+        const hEnd = Math.min(64, fLen);
+        for (let i = hStart; i < hEnd; i++) {
+          const m = toLin(this.floatFreqData[i]);
+          hiSq += m * m;
+        }
+        const rawHiHarms = hEnd > hStart ? Math.sqrt(hiSq / (hEnd - hStart)) : 0;
+
         // 3) Instant 4.8kHz+ high-pass side-chain RMS for hi-hats, cymbals, snares & 8-bit noise drums ("пшыки")
         let rawPshh = 0;
         if (this.pshhAnalyser && this.pshhTimeData) {
@@ -1415,12 +1742,13 @@ export class TetrisChiptunePlayer {
 
         // Normalize for slider volume so reactivity matches real loudness at quiet OR loud volume
         const volNorm = isMp3
-          ? Math.max(0.18, this.audioEl?.volume ?? 0.9)
-          : Math.max(0.02, this.getVolumeScale() * 3.8);
+          ? Math.max(0.008, this.audioEl?.volume ?? 0.9)
+          : Math.max(0.012, this.getVolumeScale() * 3.8);
 
         rmsLin = (rawRms / volNorm) * 100; // 8-bit: ~5..24, regular mastered: ~12..65
         bassLin = (rawBass / volNorm) * 1000; // 8-bit: ~2..58, regular: ~20..120
         midLin = (rawMid / volNorm) * 1000; // 8-bit: ~2..13, regular: ~4..35
+        hiHarmsLin = (rawHiHarms / volNorm) * 1000; // upper 2.1..5.5kHz harmonics for chiptune highs
         kickLin = (rawKick / volNorm) * 100; // isolated <=115Hz kick thump
         pshhLin = (rawPshh / volNorm) * 100;
 
@@ -1543,10 +1871,9 @@ export class TetrisChiptunePlayer {
         // - kickLin   (<=115Hz LP side-chain) + pshhLin (>=4.8kHz HP side-chain)
         const fLen = this.floatFreqData ? this.floatFreqData.length : 0;
         const toLin = (db: number) => (Number.isFinite(db) && db > -110 ? Math.pow(10, db / 20) : 0);
-        const isMp3 = Boolean(this.audioEl && !this.audioEl.paused);
         const volNorm = isMp3
-          ? Math.max(0.18, this.audioEl?.volume ?? 0.9)
-          : Math.max(0.02, this.getVolumeScale() * 3.8);
+          ? Math.max(0.008, this.audioEl?.volume ?? 0.9)
+          : Math.max(0.012, this.getVolumeScale() * 3.8);
 
         let crunchLin = midLin;
         let biteLin = pshhLin * 0.7;
@@ -1752,9 +2079,9 @@ export class TetrisChiptunePlayer {
         // --- 1. Sustained multi-instrument power ("шквал" & Drive color: Blue -> Orange -> Red) ---
         // Calibrated to exact Web Audio Blackman-windowed FFT + time-domain RMS measurements across 8-bit tracks.
         // Never uses a rising floor that would cancel out long choruses after 3 seconds!
-        const powerScore = Math.max(0, Math.min(1, (rmsLin - 8.0) / 10.5)); // <=8 quiet/blue, 13.2 mid, >=18.5 full
-        const richnessScore = Math.max(0, Math.min(1, (midLin - 3.6) / 3.4)); // <=3.6 sparse intro, >=7.0 dense wall of sound
-        const bassDrive = Math.max(0, Math.min(1, (bassLin - 11.0) / 15.0)); // <=11 light, >=26 heavy low-end
+        const powerScore = Math.max(0, Math.min(1, (rmsLin - 4.0) / 13.5)); // <=4 quiet/blue, ~11 mid, >=17.5 full
+        const richnessScore = Math.max(0, Math.min(1, (midLin - 2.4) / 4.8)); // <=2.4 sparse intro, >=7.2 dense wall of sound
+        const bassDrive = Math.max(0, Math.min(1, (bassLin - 6.0) / 18.0)); // <=6 light, >=24 heavy low-end
         const rawHeavy = Math.max(0, Math.min(1, powerScore * 0.45 + richnessScore * 0.4 + bassDrive * 0.15));
 
         const driveTau = rawHeavy > this.neonDriveFast ? 0.14 : 0.28;
@@ -1762,6 +2089,7 @@ export class TetrisChiptunePlayer {
         this.neonMood = Math.max(0, Math.min(1, this.neonDriveFast));
 
         // --- 2. Crisp 8-bit "пшык" noise drum + kick transient detector (with short cooldown) ---
+        const chiptuneHighLin = Math.max(pshhLin, hiHarmsLin * 1.35);
         this.neonDrumCooldownSec = Math.max(0, this.neonDrumCooldownSec - dt);
         const pshhTau = pshhLin < this.neonPshhAvg ? 0.08 : 0.22;
         this.neonPshhAvg += (pshhLin - this.neonPshhAvg) * lerpRate(pshhTau);
@@ -1770,19 +2098,19 @@ export class TetrisChiptunePlayer {
 
         const pshhJump = Math.max(
           0,
-          (pshhLin - this.neonPshhAvg * 1.12) / Math.max(0.55, this.neonPshhAvg * 0.52),
+          (pshhLin - this.neonPshhAvg * 1.12) / Math.max(0.45, this.neonPshhAvg * 0.52),
         );
         const pshhFlux = Math.max(
           0,
-          (pshhLin - this.neonPrevPshh) / Math.max(0.75, this.neonPrevPshh * 0.42),
+          (pshhLin - this.neonPrevPshh) / Math.max(0.6, this.neonPrevPshh * 0.42),
         );
         const kickJump = Math.max(
           0,
-          (bassLin - this.neonKickAvg * 1.18) / Math.max(12, this.neonKickAvg * 0.55),
+          (bassLin - this.neonKickAvg * 1.18) / Math.max(10, this.neonKickAvg * 0.55),
         );
         const kickFlux = Math.max(
           0,
-          (bassLin - this.neonPrevBass) / Math.max(16, this.neonPrevBass * 0.5),
+          (bassLin - this.neonPrevBass) / Math.max(12, this.neonPrevBass * 0.5),
         );
         this.neonPrevPshh = pshhLin;
         this.neonPrevBass = bassLin;
@@ -1815,9 +2143,9 @@ export class TetrisChiptunePlayer {
         }
 
         // --- 3. Bass, mid, high & sustained surge (holds bright for the ENTIRE duration of a heavy section!) ---
-        const bassRaw = Math.max(0, Math.min(1, (bassLin - 6) / 26 + kickJump * 0.55));
-        const midRaw = Math.max(0, Math.min(1, (midLin - 2.0) / 7.2));
-        const highRaw = Math.max(0, Math.min(1, pshhJump * 0.72 + Math.min(1, pshhLin / 6.5) * 0.45));
+        const bassRaw = Math.max(0, Math.min(1, (bassLin - 3.5) / 22.0 + kickJump * 0.58));
+        const midRaw = Math.max(0, Math.min(1, (midLin - 1.4) / 7.5 + gJump * 0.22));
+        const highRaw = Math.max(0, Math.min(1, pshhJump * 0.65 + Math.min(1, chiptuneHighLin / 5.5) * 0.52));
         const energyRaw = Math.max(0, Math.min(1, this.neonMood * 0.62 + bassRaw * 0.38));
         const surgeRaw = Math.max(0, Math.min(1, this.neonMood * 0.95 + Math.max(0, rawHeavy - this.neonMood) * 0.35));
 
@@ -2032,6 +2360,52 @@ export class TetrisChiptunePlayer {
       }
       this.pshhSilentGain = null;
     }
+    if (this.dspUnsubscribe) {
+      this.dspUnsubscribe();
+      this.dspUnsubscribe = null;
+    }
+    const dspNodes: (AudioNode | null)[] = [
+      this.dspInputGain,
+      this.dspPreamp,
+      ...this.dspEqBands,
+      this.dspBassFilter,
+      this.dspTrebleFilter,
+      this.dspMsSplitter,
+      this.dspMidSum,
+      this.dspSideL,
+      this.dspSideR,
+      this.dspSideGain,
+      this.dspSideNeg,
+      this.dspOutL,
+      this.dspOutR,
+      this.dspMsMerger,
+      this.dspLimiter,
+      this.dspOutputGain,
+    ];
+    for (const node of dspNodes) {
+      if (!node) continue;
+      try {
+        node.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
+    }
+    this.dspInputGain = null;
+    this.dspPreamp = null;
+    this.dspEqBands = [];
+    this.dspBassFilter = null;
+    this.dspTrebleFilter = null;
+    this.dspMsSplitter = null;
+    this.dspMidSum = null;
+    this.dspSideL = null;
+    this.dspSideR = null;
+    this.dspSideGain = null;
+    this.dspSideNeg = null;
+    this.dspOutL = null;
+    this.dspOutR = null;
+    this.dspMsMerger = null;
+    this.dspLimiter = null;
+    this.dspOutputGain = null;
     this.floatFreqData = null;
     this.floatFreqDataL = null;
     this.floatFreqDataR = null;
@@ -2048,6 +2422,11 @@ export class TetrisChiptunePlayer {
       this.audioEl.load();
       this.audioEl = null;
       this.currentAudioUrl = null;
+    }
+    this.unbindUnlockListeners();
+    if (this.ctx && this.onCtxStateChange) {
+      this.ctx.removeEventListener('statechange', this.onCtxStateChange);
+      this.onCtxStateChange = null;
     }
     if (this.ctx && this.ctx.state !== 'closed') {
       void this.ctx.close().catch(() => {});
@@ -2095,6 +2474,7 @@ export class TetrisChiptunePlayer {
 
   private scheduleLoop(): void {
     if (!this.playing || !this.ctx || this.endedFired) return;
+    if (this.ctx.state !== 'running') return;
     const data = TRACK_DATA[this.trackId];
     const secPerBeat = 60 / data.bpm;
     const horizon = this.ctx.currentTime + 0.45;
@@ -2410,6 +2790,7 @@ function syncSharedPlayback(options?: { restart?: boolean }): void {
   player.setCustomNeonProfile(musicState.customNeonProfile);
   if (musicState.isPlayingNow) {
     player.start(musicState.trackId, { restart: options?.restart });
+    player.unlock();
   } else {
     player.stop();
     if (options?.restart) {
@@ -2775,6 +3156,7 @@ export function toggleTetrisMusicMute(): void {
 }
 
 export function toggleTetrisMusicPause(): void {
+  getSharedTetrisPlayer().unlock();
   if (musicState.trackId === 'off') {
     lastBuiltInTrackId = 'theme_a';
     saveTetrisTrack('theme_a');
@@ -2787,6 +3169,12 @@ export function toggleTetrisMusicPause(): void {
     return;
   }
   if (musicState.musicPaused && musicState.musicVolume === 0) {
+    const restoredVol = lastNonZeroVolume || 65;
+    saveTetrisVolume(restoredVol);
+    updateMusicState({ musicPaused: false, musicVolume: restoredVol });
+    return;
+  }
+  if (!musicState.musicPaused && musicState.musicVolume === 0) {
     const restoredVol = lastNonZeroVolume || 65;
     saveTetrisVolume(restoredVol);
     updateMusicState({ musicPaused: false, musicVolume: restoredVol });

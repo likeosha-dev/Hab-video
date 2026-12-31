@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'reac
 import {
   ArrowDown,
   ArrowDownToLine,
+  AudioLines,
   Bookmark,
   BookmarkCheck,
   ChevronLeft,
@@ -28,6 +29,8 @@ import {
 import { NewYearGarland, type NewYearGarlandHandle } from '../NewYearGarland';
 import { TetrisSpeakers, type SpeakerRgbColor, type TetrisSpeakersHandle } from './TetrisSpeakers';
 import { ScrollingTrackText } from './ScrollingTrackText';
+import { SpeakerDspPanel } from './SpeakerDspPanel';
+import { useSpeakerDspStore } from './speakerDsp';
 import {
   playGameSfx,
   updateTetrisBest,
@@ -39,6 +42,7 @@ import {
   addOrReplaceCustomTrack,
   formatTrackDuration,
   getSharedTetrisPlayer,
+  getTetrisMusicSnapshot,
   getTetrisPlaybackProgress,
   getTetrisTrackMeta,
   isCustomTrackId,
@@ -504,6 +508,8 @@ export function TetrisGame({
   const [neonPrefs, setNeonPrefs] = useState<NeonPrefs>(() => loadNeonPrefs());
   const [garlandEnabled, setGarlandEnabled] = useState<boolean>(() => loadGarlandEnabled());
   const [neonSettingsOpen, setNeonSettingsOpen] = useState(false);
+  const [dspOpen, setDspOpen] = useState(false);
+  const dspStore = useSpeakerDspStore();
   const [customSongsOpen, setCustomSongsOpen] = useState(false);
   const [customError, setCustomError] = useState<string | null>(null);
   const customFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -540,8 +546,6 @@ export function TetrisGame({
   const trackTimeRef = useRef<HTMLSpanElement | null>(null);
   const topTrackTimeRef = useRef<HTMLSpanElement | null>(null);
   const trackTimeCacheRef = useRef('');
-  const musicPausedRef = useRef(musicPaused);
-  musicPausedRef.current = musicPaused;
   const holdRef = useRef<{
     dir: HoldDir | null;
     elapsedMs: number;
@@ -1088,10 +1092,12 @@ export function TetrisGame({
     setTetrisSpeakersMode(false);
     spawnNextPiece();
     const player = getSharedTetrisPlayer();
+    player.unlock();
     player.resetAudio();
     setSyncedPhase('PLAYING');
-    if (trackRef.current !== 'off' && !musicPausedRef.current) {
-      player.start(trackRef.current, { restart: true });
+    const latestMusic = getTetrisMusicSnapshot();
+    if (latestMusic.trackId !== 'off' && !latestMusic.musicPaused) {
+      player.start(latestMusic.trackId, { restart: true });
     }
   }, [pullKey, setSyncedPhase, spawnNextPiece]);
 
@@ -1114,22 +1120,32 @@ export function TetrisGame({
   }, [setSyncedPhase]);
 
   const handleSelectTrack = (nextTrack: TetrisTrackId) => {
+    getSharedTetrisPlayer().unlock();
     selectTetrisMusicTrack(nextTrack);
   };
 
   const handleStepTrack = (delta: -1 | 1) => {
+    getSharedTetrisPlayer().unlock();
     stepTetrisMusicTrack(delta);
   };
 
   const handleToggleMusicPause = () => {
+    getSharedTetrisPlayer().unlock();
+    const snap = getTetrisMusicSnapshot();
+    if (!snap.isPlayingNow && !snap.speakersMode && phaseRef.current !== 'PLAYING') {
+      setTetrisSpeakersMode(true);
+      return;
+    }
     toggleTetrisMusicPause();
   };
 
   const handleVolumeChange = (nextVol: number) => {
+    getSharedTetrisPlayer().unlock();
     setTetrisMusicVolumeLevel(nextVol);
   };
 
   const handleToggleMute = () => {
+    getSharedTetrisPlayer().unlock();
     toggleTetrisMusicMute();
   };
 
@@ -2262,15 +2278,15 @@ export function TetrisGame({
           <button
             type="button"
             onClick={handleToggleMusicPause}
-            aria-label={musicPaused || trackId === 'off' ? 'Включить трек' : 'Пауза трека'}
-            title={musicPaused || trackId === 'off' ? 'Продолжить трек' : 'Пауза трека'}
+            aria-label={!musicStore.isPlayingNow ? 'Включить трек' : 'Пауза трека'}
+            title={!musicStore.isPlayingNow ? 'Включить трек' : 'Пауза трека'}
             className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors ${
-              musicPaused || trackId === 'off'
+              !musicStore.isPlayingNow
                 ? 'border-amber-500/60 bg-amber-500/15 text-amber-600 dark:border-amber-400/60 dark:text-amber-300'
                 : 'kadr-control hover:border-[#1D4ED8]/50 dark:hover:border-blue-400/50'
             }`}
           >
-            {musicPaused || trackId === 'off' ? (
+            {!musicStore.isPlayingNow ? (
               <Play className="h-3.5 w-3.5" />
             ) : (
               <Pause className="h-3.5 w-3.5" />
@@ -2336,7 +2352,40 @@ export function TetrisGame({
           </button>
           <button
             type="button"
-            onClick={() => setNeonSettingsOpen((v) => !v)}
+            onClick={() => {
+              getSharedTetrisPlayer().unlock();
+              setDspOpen((v) => {
+                const next = !v;
+                if (next) setNeonSettingsOpen(false);
+                return next;
+              });
+            }}
+            aria-label="Эквалайзер и DSP"
+            aria-expanded={dspOpen}
+            title={dspStore.enabled ? 'Аудиопроцессор DSP вкл (настроить)' : 'Эквалайзер и обработка звука (DSP)'}
+            className={`relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors ${
+              dspOpen || dspStore.enabled
+                ? 'border-blue-500/70 bg-blue-500/15 text-blue-600 dark:border-blue-400/70 dark:text-blue-300'
+                : 'kadr-control hover:border-[#1D4ED8]/50 dark:hover:border-blue-400/50'
+            }`}
+          >
+            <AudioLines className="h-3.5 w-3.5" />
+            {dspStore.enabled && (
+              <span
+                aria-hidden="true"
+                className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-cyan-400"
+              />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setNeonSettingsOpen((v) => {
+                const next = !v;
+                if (next) setDspOpen(false);
+                return next;
+              })
+            }
             aria-label="Настройки подсветки"
             aria-expanded={neonSettingsOpen}
             title="Настройки подсветки и гирлянды"
@@ -2435,6 +2484,14 @@ export function TetrisGame({
             )}
           </button>
         </div>
+
+        {/* Floating Poweramp-style DSP / 10-band EQ Panel */}
+        {dspOpen && (
+          <SpeakerDspPanel
+            onClose={() => setDspOpen(false)}
+            onUserInteract={() => getSharedTetrisPlayer().unlock()}
+          />
+        )}
 
         {/* Floating Neon Settings Panel */}
         {neonSettingsOpen && (
@@ -2850,11 +2907,14 @@ export function TetrisGame({
         </div>
       </div>
 
-      {/* Tap-outside backdrop to close neon settings popover without closing modal */}
-      {neonSettingsOpen && (
+      {/* Tap-outside backdrop to close DSP or neon settings popovers without closing modal */}
+      {(neonSettingsOpen || dspOpen) && (
         <div
           aria-hidden="true"
-          onClick={() => setNeonSettingsOpen(false)}
+          onClick={() => {
+            setNeonSettingsOpen(false);
+            setDspOpen(false);
+          }}
           className="absolute inset-0 z-[25] bg-black/20 backdrop-blur-[1px]"
         />
       )}

@@ -26,7 +26,7 @@ export default defineConfig(() => {
           importScripts: ['/sw-notifications.js'],
           cleanupOutdatedCaches: true,
           clientsClaim: true,
-          navigateFallbackDenylist: [/^\/api\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/audio\//],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           runtimeCaching: [

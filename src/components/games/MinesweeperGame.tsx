@@ -97,7 +97,8 @@ function clampDim(value: number): number {
 }
 
 function maxMinesFor(rows: number, cols: number): number {
-  return Math.max(1, rows * cols - 9);
+  const total = rows * cols;
+  return Math.max(1, Math.min(total - 10, Math.floor(total * 0.75)));
 }
 
 function computePresetMines(rows: number, cols: number, diff: MinesweeperDifficulty): number {
@@ -350,10 +351,17 @@ export function MinesweeperGame({
     return true;
   };
 
+  const autoFlagMines = (grid: Cell[][]): Cell[][] =>
+    grid.map((row) =>
+      row.map((cell) => (cell.isMine && !cell.isFlagged ? { ...cell, isFlagged: true } : cell)),
+    );
+
   const handleWinComplete = () => {
     playGameSfx('win');
     setPhase('WON');
     const finalSec = Math.max(1, elapsedSecRef.current);
+    elapsedSecRef.current = finalSec;
+    setElapsedSec(finalSec);
     const prevBest = difficulty === 'custom' ? undefined : bestTimes[difficulty];
     onStatsUpdated(recordMinesweeperWin(difficulty, finalSec));
 
@@ -453,13 +461,15 @@ export function MinesweeperGame({
           if (res.hitMine) hit = true;
         }
       }
-      setBoard(working);
       if (hit) {
+        setBoard(working);
         playGameSfx('gameover');
         setPhase('GAME_OVER');
       } else if (checkWin(working)) {
+        setBoard(autoFlagMines(working));
         handleWinComplete();
       } else {
+        setBoard(working);
         playGameSfx('reveal');
       }
       return;
@@ -475,14 +485,16 @@ export function MinesweeperGame({
     }
 
     const { next, hitMine } = revealFlood(working, row, col);
-    setBoard(next);
 
     if (hitMine) {
+      setBoard(next);
       playGameSfx('gameover');
       setPhase('GAME_OVER');
     } else if (checkWin(next)) {
+      setBoard(autoFlagMines(next));
       handleWinComplete();
     } else {
+      setBoard(next);
       playGameSfx('reveal');
     }
   };
